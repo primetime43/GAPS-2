@@ -733,16 +733,15 @@ class TmdbService:
         """Return the previous scan result if it can seed an incremental scan,
         else None (caller falls back to a full scan).
 
-        Usable only when the persisted scan covered the *same* set of libraries
-        and carries an `owned_keys` fingerprint — scans saved before this feature
-        (no fingerprint) or for a different library selection can't be diffed.
+        Usable only when the persisted scan covered the same set of libraries,
+        carries an ownership fingerprint, and used the current removal behavior.
         """
         prior = config_store.get('last_scan')
         if not isinstance(prior, dict):
             return None
         # Old scans discarded low-rated titles. Rebuild once using the warm
         # cache instead of carrying an incomplete result set into quick updates.
-        if not prior.get('rating_filter_complete'):
+        if not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled'):
             return None
         if not isinstance(prior.get('gaps'), list) or not isinstance(prior.get('owned_keys'), list):
             return None
@@ -761,13 +760,14 @@ class TmdbService:
     ) -> bool:
         """Start a library scan in a background thread.
 
-        When `incremental` is set and a compatible previous scan exists, only the
-        movies added since that scan are looked up against TMDB and the result is
-        merged into the prior gaps; otherwise a full scan runs. Returns whether
-        the scan actually runs incrementally (False = fell back to a full scan).
+        An additions-only update can merge new movies into a compatible scan.
+        Deletions require rediscovering the collections from the remaining
+        library, using the warm TMDB cache. Returns whether the scan can merge.
         """
         libraries = list(library_names or [])
         prior = self._load_incremental_prior(libraries) if incremental else None
+        if prior and not set(prior['owned_keys']).issubset(self._movie_key(movie) for movie in owned_movies):
+            prior = None
         generation = self._scan.begin(
             total=len(owned_movies),
             total_owned=len(owned_tmdb_ids),
@@ -804,6 +804,7 @@ class TmdbService:
                 'completed_at': completed_at,
                 'owned_keys': [self._movie_key(m) for m in owned_movies],
                 'rating_filter_complete': True,
+                'ownership_reconciled': True,
             })
         except OSError as e:
             logger.warning("Failed to persist last_scan: %s", e)
@@ -935,24 +936,6 @@ class TmdbService:
         self._save_collection_cache()
         return gaps, None
 
-    def _removed_collection_id(self, key: str) -> int | None:
-        """Collection id of a movie that was removed since the last scan, if we
-        already know it from the persisted membership cache (no API call).
-
-        Lets a deletion resurface its collection's gaps without a full rescan.
-        Only id-keyed movies can be mapped; removed id-less (title|year) movies
-        can't be resolved here and are reconciled by the ownership recompute in
-        the merge (or, fully, by a later full scan).
-        """
-        if not key.startswith('tmdb:'):
-            return None
-        try:
-            movie_id = int(key[5:])
-        except ValueError:
-            return None
-        with self._cache_lock:
-            return self._movie_collection_cache.get(movie_id)
-
     def find_collection_gaps_incremental(
         self,
         api_key: str,
@@ -962,20 +945,13 @@ class TmdbService:
         show_existing: bool = False,
         generation: int | None = None,
     ) -> tuple[list[dict] | None, str | None]:
-        """Update the previous scan's gaps for the movies added/removed since.
+        """Update touched collections after additions, using the current library.
 
-        Every owned movie is resolved to a TMDB id (cheap when it already carries
-        one) so ownership is complete, but only *newly added* movies pay the
-        per-movie collection lookup — the dominant cost of a full scan. The
-        collections those new (and any known removed) movies touch are rebuilt
-        against the current library; gaps for untouched collections are carried
-        over from `prior`, re-flagging ownership so filled gaps drop out and
-        removed titles reappear. Collections are matched by name across runs
-        (TMDB collection names are effectively unique).
+        Only new movies need collection lookups. The remaining collections
+        keep their entries from the previous scan.
         """
         prior_keys = set(prior.get('owned_keys') or [])
         prior_gaps = prior.get('gaps') or []
-        current_keys = {self._movie_key(m) for m in owned_movies}
 
         # Title|year index of the whole owned library so rebuilt collections can
         # recognize an owned movie that lacks a TMDB id — without resolving every
@@ -1014,13 +990,6 @@ class TmdbService:
             if collection_id:
                 affected_collection_ids.add(collection_id)
 
-        # Re-check collections that lost a member since the last scan (only those
-        # whose id we already know — see _removed_collection_id).
-        for key in prior_keys - current_keys:
-            removed_collection_id = self._removed_collection_id(key)
-            if removed_collection_id:
-                affected_collection_ids.add(removed_collection_id)
-
         self._scan.update(generation, collections_found=len(affected_collection_ids))
 
         # Rebuild only the affected collections against the current library.
@@ -1036,9 +1005,7 @@ class TmdbService:
             rebuilt.extend(
                 self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing, owned_title_year))
 
-        # Carry over prior gaps from untouched collections unchanged: if no movie
-        # was added to or removed from a collection, its ownership can't have
-        # changed since the prior scan, so its entries are still valid.
+        # Collections untouched by additions retain their previous entries.
         merged: list[dict] = [g for g in prior_gaps if g.get("collectionName") not in affected_names]
         merged.extend(rebuilt)
 

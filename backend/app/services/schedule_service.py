@@ -230,14 +230,6 @@ class ScheduleService:
                         owned_movies.append(movie)
                 owned_ids.update(data.get('tmdbIds', []))
 
-            if not owned_movies:
-                logger.warning("Scheduled movie scan skipped: libraries %s have no movies", library_names)
-                self._record_last_run(
-                    status='skipped', libraries=library_names, source=source, server=server,
-                    message='libraries have no movies (server unreachable or empty)',
-                )
-                return
-
             gaps, error = tmdb.find_collection_gaps(
                 api_key=api_key, owned_movies=owned_movies, owned_tmdb_ids=owned_ids, show_existing=True,
             )
@@ -265,6 +257,8 @@ class ScheduleService:
                 collections=collections, total_owned=len(owned_ids),
                 gaps=missing,
             )
+            if not owned_movies:
+                return
             notification_gaps = tmdb.notification_gaps(missing)
             notification_collections = len({g['collectionName'] for g in notification_gaps})
             self._app.notification_service.notify_scan_results(
@@ -311,11 +305,11 @@ class ScheduleService:
                         owned_shows.append(show)
                 owned_ids.update(data.get('tvdbIds', []))
 
-            if not owned_ids:
+            if owned_shows and not owned_ids:
                 logger.warning("Scheduled TV scan skipped: libraries %s have no shows with TheTVDB IDs", library_names)
                 self._record_last_run(
                     status='skipped', libraries=library_names, source=source, server=server,
-                    message='libraries have no shows with TheTVDB IDs (server unreachable or empty)',
+                    message='libraries have no shows with TheTVDB IDs',
                     media_type='tv',
                 )
                 return
@@ -343,6 +337,8 @@ class ScheduleService:
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
                 gaps=missing,
             )
+            if not owned_shows:
+                return
             self._app.notification_service.notify_scan_results(
                 len(missing), franchises, label, media_type='tv'
             )
