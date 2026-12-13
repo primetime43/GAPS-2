@@ -5,7 +5,7 @@ import { Observable, of } from 'rxjs';
 import { catchError, map, switchMap, timeout } from 'rxjs/operators';
 import { TmdbService } from '../services/tmdb/tmdb.service';
 import { ActiveServerService } from '../services/active-server.service';
-import { ScheduleService, ScheduleConfig, ScheduleLastRun } from '../services/schedule.service';
+import { ScheduleService, ScheduleConfig, ScheduleLastRun, ScheduleType } from '../services/schedule.service';
 import { ScanHistoryEntry, ScanHistoryService } from '../services/scan-history.service';
 import { RadarrService } from '../services/radarr.service';
 import { SonarrService } from '../services/sonarr.service';
@@ -23,7 +23,7 @@ interface ConnectionStatus {
 }
 
 interface DashboardSchedule {
-  type: 'movie' | 'tv';
+  type: ScheduleType;
   label: string;
   enabled: boolean;
   frequency: string;
@@ -93,12 +93,14 @@ export class IndexComponent implements OnInit {
         const frequencies: Record<string, string> = {
           hourly: 'Hourly', daily: 'Daily', weekly: 'Weekly', biweekly: 'Twice monthly', monthly: 'Monthly',
         };
-        this.schedules = (['movie', 'tv'] as const).map(type => {
+        const types: ScheduleType[] = config.episodes ? ['movie', 'tv', 'episodes'] : ['movie', 'tv'];
+        const labels: Record<ScheduleType, string> = { movie: 'Movies', tv: 'TV Shows', episodes: 'TV Episodes' };
+        this.schedules = types.map(type => {
           const block = config[type];
           // Older schedule history predates TV support and has no mediaType.
           const lastRun = history.find(run => (run.mediaType || 'movie') === type) || null;
           return {
-            type, label: type === 'movie' ? 'Movies' : 'TV Shows',
+            type, label: labels[type],
             enabled: !!block?.enabled,
             frequency: frequencies[block?.preset] || 'Scheduled',
             libraries: block?.libraries?.join(', ') || block?.library || '',

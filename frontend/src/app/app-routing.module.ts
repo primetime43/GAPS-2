@@ -7,6 +7,7 @@ import { SimilarComponent } from './components/similar/similar.component';
 import { AboutComponent } from './components/about/about.component';
 import { LogsComponent } from './components/logs/logs.component';
 import { ScanHistoryComponent } from './components/scan-history/scan-history.component';
+import { TvCompletenessComponent } from './components/tv-completeness/tv-completeness.component';
 import { IndexComponent } from './index/index.component';
 
 //Settings
@@ -27,6 +28,7 @@ import { UpdateSettingsComponent } from './components/settings/update-settings/u
 const routes: Routes = [
   { path: '', component: IndexComponent },
   { path: 'recommended', component: RecommendedComponent, data: { reuse: true } },
+  { path: 'tv-completeness', component: TvCompletenessComponent },
   { path: 'similar', component: SimilarComponent },
   { path: 'actors', component: ActorsComponent, data: { reuse: true } },
   { path: 'about', component: AboutComponent },

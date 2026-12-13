@@ -6,12 +6,12 @@ describe('Schedule settings server selection', () => {
     const config = { movie: {}, tv: {}, presets: {}, days: {} };
     const service = { setSchedule: jasmine.createSpy().and.returnValue(of(config)) };
     const component = new ScheduleSettingsComponent(service as any, {} as any);
-    component.moviePreset = 'monthly';
-    component.selectedMovieLibraries = ['Movies'];
-    component.movieTime = '04:15';
-    component.tvPreset = 'monthly';
-    component.selectedTvLibraries = ['TV'];
-    component.tvTime = '05:30';
+    component.forms.movie.preset = 'monthly';
+    component.forms.movie.libraries = ['Movies'];
+    component.forms.movie.time = '04:15';
+    component.forms.tv.preset = 'monthly';
+    component.forms.tv.libraries = ['TV'];
+    component.forms.tv.time = '05:30';
     component.save('movie');
     component.save('tv');
     expect(service.setSchedule.calls.argsFor(0)[0]).toEqual(jasmine.objectContaining({
@@ -32,9 +32,9 @@ describe('Schedule settings server selection', () => {
     const component = new ScheduleSettingsComponent(service as any, { getActive: () => of(null) } as any);
     component.ngOnInit();
     const time = `${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`;
-    expect(component.movieTime).toBe(time);
-    expect(component.tvTime).toBe(time);
-    expect(component.movieDayOfWeek).toBe(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][next.getDay()]);
+    expect(component.forms.movie.time).toBe(time);
+    expect(component.forms.tv.time).toBe(time);
+    expect(component.forms.movie.dayOfWeek).toBe(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][next.getDay()]);
     expect(component.usesDifferentTimeZone(component.schedule?.movie)).toBeTrue();
     expect(service.setSchedule).not.toHaveBeenCalled();
     expect(block.hour).toBe(15);
@@ -57,25 +57,25 @@ describe('Schedule settings server selection', () => {
         const config = { movie: {}, tv: {}, presets: {}, days: {} };
         const schedule = { setSchedule: () => of(config), disableSchedule: () => of(config) };
         const component = new ScheduleSettingsComponent(schedule as any, {} as any);
-        component.moviePreset = 'weekly';
-        component.selectedMovieLibraries = ['Movies'];
-        component.movieTime = '19:30';
-        component.movieDayOfWeek = 'fri';
-        component.tvPreset = 'daily';
-        component.selectedTvLibraries = ['TV'];
-        component.tvTime = '21:45';
-        component.tvDayOfWeek = 'sat';
+        component.forms.movie.preset = 'weekly';
+        component.forms.movie.libraries = ['Movies'];
+        component.forms.movie.time = '19:30';
+        component.forms.movie.dayOfWeek = 'fri';
+        component.forms.tv.preset = 'daily';
+        component.forms.tv.libraries = ['TV'];
+        component.forms.tv.time = '21:45';
+        component.forms.tv.dayOfWeek = 'sat';
         component[operation](type);
         if (type === 'movie') {
-          expect(component.tvPreset).toBe('daily');
-          expect(component.selectedTvLibraries).toEqual(['TV']);
-          expect(component.tvTime).toBe('21:45');
-          expect(component.tvDayOfWeek).toBe('sat');
+          expect(component.forms.tv.preset).toBe('daily');
+          expect(component.forms.tv.libraries).toEqual(['TV']);
+          expect(component.forms.tv.time).toBe('21:45');
+          expect(component.forms.tv.dayOfWeek).toBe('sat');
         } else {
-          expect(component.moviePreset).toBe('weekly');
-          expect(component.selectedMovieLibraries).toEqual(['Movies']);
-          expect(component.movieTime).toBe('19:30');
-          expect(component.movieDayOfWeek).toBe('fri');
+          expect(component.forms.movie.preset).toBe('weekly');
+          expect(component.forms.movie.libraries).toEqual(['Movies']);
+          expect(component.forms.movie.time).toBe('19:30');
+          expect(component.forms.movie.dayOfWeek).toBe('fri');
         }
       });
     }
@@ -84,17 +84,17 @@ describe('Schedule settings server selection', () => {
     const service = { setHistoryLimit: jasmine.createSpy().and.returnValue(of({ historyLimit: 25, run_history: [] })) };
     const component = new ScheduleSettingsComponent(service as any, {} as any);
     component.schedule = { historyLimit: 50, movie: {}, tv: {} } as any;
-    component.moviePreset = 'weekly';
-    component.selectedMovieLibraries = ['Unsaved movies'];
-    component.tvTime = '23:30';
-    component.selectedTvLibraries = ['Unsaved TV'];
+    component.forms.movie.preset = 'weekly';
+    component.forms.movie.libraries = ['Unsaved movies'];
+    component.forms.tv.time = '23:30';
+    component.forms.tv.libraries = ['Unsaved TV'];
     component.saveHistoryLimit(25);
     expect(service.setHistoryLimit).toHaveBeenCalledWith(25);
     expect(component.schedule.historyLimit).toBe(25);
-    expect(component.moviePreset).toBe('weekly');
-    expect(component.selectedMovieLibraries).toEqual(['Unsaved movies']);
-    expect(component.tvTime).toBe('23:30');
-    expect(component.selectedTvLibraries).toEqual(['Unsaved TV']);
+    expect(component.forms.movie.preset).toBe('weekly');
+    expect(component.forms.movie.libraries).toEqual(['Unsaved movies']);
+    expect(component.forms.tv.time).toBe('23:30');
+    expect(component.forms.tv.libraries).toEqual(['Unsaved TV']);
     expect(component.savingHistory).toBeFalse();
   });
 

@@ -354,11 +354,11 @@ class PlexService:
         with self._shows_cache_lock:
             self._shows_cache = {}
 
-    def get_shows(self, library_name: str) -> tuple[list[dict] | None, str | None]:
+    def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
         with self._shows_cache_lock:
             cached = self._shows_cache.get(library_name)
-        if cached is not None:
+        if cached is not None and not fresh:
             return cached['shows'], None
 
         if not self._active_server:
@@ -403,6 +403,7 @@ class PlexService:
                                            self._active_server.get('token', ''), thumb=show.thumb)
 
                 show_data.append({
+                    'serverId': str(show.ratingKey),
                     'name': show.title,
                     'year': show.year,
                     'overview': getattr(show, 'summary', ''),
@@ -414,16 +415,37 @@ class PlexService:
                 if tvdb_id:
                     tvdb_ids.append(tvdb_id)
 
-            with self._shows_cache_lock:
-                self._shows_cache[library_name] = {
-                    'shows': show_data,
-                    'tvdbIds': tvdb_ids,
-                }
+            if not fresh:
+                with self._shows_cache_lock:
+                    self._shows_cache[library_name] = {
+                        'shows': show_data,
+                        'tvdbIds': tvdb_ids,
+                    }
 
             return show_data, None
 
         except Exception as e:
             return None, str(e)
+
+
+    def get_library_episodes(self, library_name: str):
+        active = self.get_active_server()
+        server = self._get_server(active['server']) if active else None
+        if server is None:
+            return None, 'No active Plex server'
+        library = server.library.section(library_name)
+        episodes = {}
+        for episode in library.search(libtype='episode'):
+            if episode.grandparentRatingKey is None:
+                return None, 'An episode did not have a series ID'
+            show_id = str(episode.grandparentRatingKey)
+            if episode.parentIndex is None or episode.index is None:
+                episodes[show_id] = None
+                continue
+            owned = episodes.setdefault(show_id, set())
+            if owned is not None:
+                owned.add((episode.parentIndex, episode.index))
+        return episodes, None
 
     @property
     def shows_cache(self) -> dict:

@@ -44,122 +44,71 @@
           Using {{ activeSource | titlecase }} server: {{ activeServerName }}
         </div>
 
-        <!-- Movie schedule -->
-        <div class="pref-card mb-4 p-3">
-          <h5 class="mb-2">Movies</h5>
-          <div class="status-indicator mb-2">
-            <span *ngIf="schedule?.movie?.enabled" class="status-ok">
-              ✓ Scheduled<span *ngIf="!usesDifferentTimeZone(schedule?.movie)">: {{ schedule?.movie?.description }}</span>
-            </span>
-            <span *ngIf="!schedule?.movie?.enabled" class="status-missing">✗ Not scheduled</span>
-          </div>
-          <div *ngIf="schedule?.movie?.enabled && schedule?.movie?.next_run" class="text-muted mb-3" style="font-size: 13px;">
-            Next scan: {{ schedule?.movie?.next_run | date:'medium' }} (local time)
-          </div>
-          <p *ngIf="usesDifferentTimeZone(schedule?.movie)" class="text-muted small">This schedule was saved in a different time zone. Review the local time and frequency below, then save to use {{ localTimeZone }} for future runs.</p>
+        <ng-container *ngFor="let type of types">
+          <ng-container *ngIf="forms[type] as form">
+            <div class="pref-card mb-4 p-3" *ngIf="type === 'movie' || tvLibraries.length || schedule?.[type]?.enabled">
+              <h5 class="mb-2">{{ labels[type] }}</h5>
+              <ng-container *ngIf="schedule?.[type] as block">
+                <div class="status-indicator mb-2">
+                  <span *ngIf="block.enabled" class="status-ok">
+                    ✓ Scheduled<span *ngIf="!usesDifferentTimeZone(block)">: {{ block.description }}</span>
+                  </span>
+                  <span *ngIf="!block.enabled" class="status-missing">✗ Not scheduled</span>
+                </div>
+                <div *ngIf="block.enabled && block.next_run" class="text-muted small mb-3">
+                  Next scan: {{ block.next_run | date:'medium' }} (local time)
+                </div>
+                <p *ngIf="usesDifferentTimeZone(block)" class="text-muted small">This schedule was saved in a different time zone. Review the local time and frequency below, then save to use {{ localTimeZone }} for future runs.</p>
+              </ng-container>
 
-          <div class="form-group mb-2">
-            <label class="form-label">Movie libraries</label>
-            <div class="d-flex flex-wrap gap-3">
-              <div class="form-check" *ngFor="let lib of movieLibraries">
-                <input class="form-check-input" type="checkbox"
-                       [id]="'sched-mov-' + lib.title"
-                       [checked]="isLibrarySelected('movie', lib.title)"
-                       (change)="toggleLibrary('movie', lib.title)">
-                <label class="form-check-label" [for]="'sched-mov-' + lib.title">{{ lib.title }}</label>
+              <fieldset class="mb-2">
+                <legend class="form-label fs-6">{{ type === 'movie' ? 'Movie libraries' : 'TV libraries' }}</legend>
+                <div class="d-flex flex-wrap gap-3">
+                  <label class="form-check" *ngFor="let lib of type === 'movie' ? movieLibraries : tvLibraries">
+                    <input class="form-check-input" type="checkbox" [checked]="form.libraries.includes(lib.title)"
+                      (change)="toggleLibrary(type, lib.title)">
+                    {{ lib.title }}
+                  </label>
+                </div>
+              </fieldset>
+              <div class="form-group mb-3">
+                <label class="form-label" [for]="'schedule-frequency-' + type">Frequency</label>
+                <select class="form-select dark-select" [id]="'schedule-frequency-' + type" [(ngModel)]="form.preset">
+                  <option value="" disabled hidden>Select frequency...</option>
+                  <option *ngFor="let key of presetKeys" [value]="key">{{ schedule?.presets?.[key] }}</option>
+                </select>
+              </div>
+              <div class="row g-2 mb-3" *ngIf="showTime(form.preset)">
+                <div class="col-auto" *ngIf="showDayOfWeek(form.preset)">
+                  <label class="form-label" [for]="'schedule-day-' + type">Day of week</label>
+                  <select class="form-select dark-select" [id]="'schedule-day-' + type" [(ngModel)]="form.dayOfWeek">
+                    <option *ngFor="let key of dayKeys" [value]="key">{{ days[key] }}</option>
+                  </select>
+                </div>
+                <div class="col-auto">
+                  <label class="form-label" [for]="'schedule-time-' + type">Time (local)</label>
+                  <input type="time" class="form-control dark-input schedule-time" [id]="'schedule-time-' + type"
+                    [(ngModel)]="form.time">
+                </div>
+              </div>
+              <p *ngIf="type === 'tv'" class="text-muted small mb-2">
+                TV franchise scans require <a routerLink="/settings/tvdb">TheTVDB</a>.
+              </p>
+              <p *ngIf="type === 'episodes'" class="text-muted small mb-2">
+                Episode scans require <a routerLink="/settings/tmdb">TMDB</a>. Enable
+                <a routerLink="/settings/notifications">email notifications</a> to receive an incomplete-show count after each scan.
+              </p>
+              <div class="d-flex gap-2">
+                <button class="btn btn-primary" type="button" (click)="save(type)"
+                  [disabled]="form.saving || !form.preset || !form.libraries.length">
+                  {{ form.saving ? 'Saving...' : 'Save schedule' }}
+                </button>
+                <button class="btn btn-outline-secondary" type="button" (click)="disable(type)"
+                  [disabled]="form.saving || !schedule?.[type]?.enabled">Disable</button>
               </div>
             </div>
-          </div>
-          <div class="form-group mb-3">
-            <label class="form-label">Frequency</label>
-            <select class="form-select dark-select" [(ngModel)]="moviePreset">
-              <option value="" disabled hidden>Select frequency...</option>
-              <option *ngFor="let key of presetKeys" [value]="key">{{ schedule?.presets?.[key] }}</option>
-            </select>
-          </div>
-          <div class="row g-2 mb-3" *ngIf="showTime(moviePreset) || showDayOfWeek(moviePreset)">
-            <div class="col-auto" *ngIf="showDayOfWeek(moviePreset)">
-              <label class="form-label">Day of week</label>
-              <select class="form-select dark-select" [(ngModel)]="movieDayOfWeek">
-                <option *ngFor="let key of dayKeys" [value]="key">{{ days[key] }}</option>
-              </select>
-            </div>
-            <div class="col-auto" *ngIf="showTime(moviePreset)">
-              <label class="form-label">Time (local)</label>
-              <input type="time" class="form-control dark-input schedule-time" [(ngModel)]="movieTime">
-            </div>
-          </div>
-          <div class="d-flex gap-2">
-            <button class="btn btn-primary" (click)="save('movie')"
-                    [disabled]="saving.movie || !moviePreset || !selectedMovieLibraries.length">
-              {{ saving.movie ? 'Saving...' : 'Save Movie Schedule' }}
-            </button>
-            <button class="btn btn-outline-secondary" (click)="disable('movie')"
-                    [disabled]="saving.movie || !schedule?.movie?.enabled">
-              Disable
-            </button>
-          </div>
-        </div>
-
-        <!-- TV schedule -->
-        <div class="pref-card mb-4 p-3" *ngIf="tvLibraries.length > 0">
-          <h5 class="mb-2">TV Shows</h5>
-          <div class="status-indicator mb-2">
-            <span *ngIf="schedule?.tv?.enabled" class="status-ok">
-              ✓ Scheduled<span *ngIf="!usesDifferentTimeZone(schedule?.tv)">: {{ schedule?.tv?.description }}</span>
-            </span>
-            <span *ngIf="!schedule?.tv?.enabled" class="status-missing">✗ Not scheduled</span>
-          </div>
-          <div *ngIf="schedule?.tv?.enabled && schedule?.tv?.next_run" class="text-muted mb-3" style="font-size: 13px;">
-            Next scan: {{ schedule?.tv?.next_run | date:'medium' }} (local time)
-          </div>
-          <p *ngIf="usesDifferentTimeZone(schedule?.tv)" class="text-muted small">This schedule was saved in a different time zone. Review the local time and frequency below, then save to use {{ localTimeZone }} for future runs.</p>
-
-          <div class="form-group mb-2">
-            <label class="form-label">TV libraries</label>
-            <div class="d-flex flex-wrap gap-3">
-              <div class="form-check" *ngFor="let lib of tvLibraries">
-                <input class="form-check-input" type="checkbox"
-                       [id]="'sched-tv-' + lib.title"
-                       [checked]="isLibrarySelected('tv', lib.title)"
-                       (change)="toggleLibrary('tv', lib.title)">
-                <label class="form-check-label" [for]="'sched-tv-' + lib.title">{{ lib.title }}</label>
-              </div>
-            </div>
-          </div>
-          <div class="form-group mb-3">
-            <label class="form-label">Frequency</label>
-            <select class="form-select dark-select" [(ngModel)]="tvPreset">
-              <option value="" disabled hidden>Select frequency...</option>
-              <option *ngFor="let key of presetKeys" [value]="key">{{ schedule?.presets?.[key] }}</option>
-            </select>
-          </div>
-          <div class="row g-2 mb-3" *ngIf="showTime(tvPreset) || showDayOfWeek(tvPreset)">
-            <div class="col-auto" *ngIf="showDayOfWeek(tvPreset)">
-              <label class="form-label">Day of week</label>
-              <select class="form-select dark-select" [(ngModel)]="tvDayOfWeek">
-                <option *ngFor="let key of dayKeys" [value]="key">{{ days[key] }}</option>
-              </select>
-            </div>
-            <div class="col-auto" *ngIf="showTime(tvPreset)">
-              <label class="form-label">Time (local)</label>
-              <input type="time" class="form-control dark-input schedule-time" [(ngModel)]="tvTime">
-            </div>
-          </div>
-          <div class="text-muted mb-2" style="font-size: 12px;">
-            TV scans require <a [routerLink]="['/settings/tvdb']" class="activeLink">TheTVDB</a> to be configured.
-          </div>
-          <div class="d-flex gap-2">
-            <button class="btn btn-primary" (click)="save('tv')"
-                    [disabled]="saving.tv || !tvPreset || !selectedTvLibraries.length">
-              {{ saving.tv ? 'Saving...' : 'Save TV Schedule' }}
-            </button>
-            <button class="btn btn-outline-secondary" (click)="disable('tv')"
-                    [disabled]="saving.tv || !schedule?.tv?.enabled">
-              Disable
-            </button>
-          </div>
-        </div>
+          </ng-container>
+        </ng-container>
       </div>
 
     </section>

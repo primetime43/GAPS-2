@@ -229,7 +229,7 @@ def save(data: dict) -> None:
 # existing plaintext tmdb_cache.json / tmdb_external_ids.json sidecars (and
 # written 0600 like config.enc). Installs predating the split migrate
 # transparently on first access (see _sidecar_get).
-_SIDECAR_KEYS = {'last_scan', 'last_tv_scan', 'scan_history'}
+_SIDECAR_KEYS = {'last_scan', 'last_tv_scan', 'scan_history', 'tv_completeness_results'}
 
 
 def _sidecar_path(key: str) -> str:

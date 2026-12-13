@@ -32,6 +32,7 @@ def create_app(config_name=None):
     from app.services.notification_service import NotificationService
     from app.services.radarr_service import RadarrService
     from app.services.sonarr_service import SonarrService
+    from app.services.tv_completeness import TvCompletenessService
 
     app.plex_service = PlexService()
     app.jellyfin_service = JellyfinService()
@@ -42,6 +43,7 @@ def create_app(config_name=None):
     app.notification_service = NotificationService()
     app.radarr_service = RadarrService()
     app.sonarr_service = SonarrService()
+    app.tv_completeness_service = TvCompletenessService(app.tmdb_service)
     app.schedule_service = ScheduleService()
     app.schedule_service.init_app(app)
 
@@ -64,6 +66,7 @@ def create_app(config_name=None):
     from app.blueprints.scan_history import scan_history_bp
     from app.blueprints.actors import actors_bp
     from app.blueprints.updates import updates_bp
+    from app.blueprints.tv_completeness import tv_completeness_bp
 
     app.register_blueprint(plex_bp, url_prefix='/api/plex')
     app.register_blueprint(jellyfin_bp, url_prefix='/api/jellyfin')
@@ -83,6 +86,7 @@ def create_app(config_name=None):
     app.register_blueprint(scan_history_bp, url_prefix='/api/scan-history')
     app.register_blueprint(actors_bp, url_prefix='/api/actors')
     app.register_blueprint(updates_bp, url_prefix='/api/updates')
+    app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
 
     # In production, serve Angular dist
     backend_dir = os.path.dirname(os.path.dirname(__file__))

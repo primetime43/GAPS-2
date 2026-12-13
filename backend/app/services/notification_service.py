@@ -72,6 +72,17 @@ class NotificationService:
             except Exception as e:
                 logger.warning("Failed to send %s notification: %s", service, e)
 
+    def email_tv_completeness(self, incomplete_count: int, unchecked_count: int, libraries: str) -> None:
+        if not self.get_config()['email']['enabled']:
+            return
+        title = 'GAPS TV Completeness Report'
+        message = f'Incomplete TV shows: {incomplete_count}\nLibraries: {libraries}'
+        if unchecked_count:
+            message += f'\nShows that could not be checked: {unchecked_count}'
+        ok, detail = self.notify('email', title, message)
+        if not ok:
+            logger.warning("Failed to send TV completeness report: %s", detail)
+
     def notify(self, service: str, title: str, message: str) -> tuple[bool, str]:
         config = self.get_config()
         svc_config = config.get(service, {})

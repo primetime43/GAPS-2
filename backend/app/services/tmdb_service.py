@@ -1165,6 +1165,24 @@ class TmdbService:
                 return None, 'Failed to resolve the TV show on TMDB. Please try again.'
         return None, 'This TV show has no matching series ID on TMDB.'
 
+    def get_tv_season_numbers(self, series_id: int) -> list[int] | None:
+        series = self._get_tv_metadata(f'/tv/{series_id}', allow_missing=True)
+        if series is None:
+            return None
+        return sorted({season['season_number'] for season in series['seasons']})
+
+    def get_tv_season_episodes(self, series_id: int, season_number: int) -> list[dict]:
+        return self._get_tv_metadata(f'/tv/{series_id}/season/{season_number}')['episodes']
+
+    def _get_tv_metadata(self, path: str, *, allow_missing: bool = False) -> dict | None:
+        response = self._session.get(
+            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
+        )
+        if allow_missing and response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.json()
+
     # -- Actor / actress gaps (issue #49) --
     # Unlike collection gaps (a background scan of the whole library), an actor
     # lookup is search-driven and synchronous: search a person, fetch their

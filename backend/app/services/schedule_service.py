@@ -8,6 +8,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from app.services import config_store, scan_history
 from app.services.media_servers import media_service_for, load_library_cache
+from app.services.tv_completeness import CompletenessError
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ DEFAULT_DOW = 'mon'
 
 MOVIE_JOB_ID = 'scheduled_movie_scan'
 TV_JOB_ID = 'scheduled_tv_scan'
+EPISODE_JOB_ID = 'scheduled_episode_scan'
 
 
 def _build_trigger(preset: str, hour: int, minute: int, day_of_week: str, time_zone: str | None = None):
@@ -82,7 +84,7 @@ def _describe(preset: str, hour: int, minute: int, day_of_week: str) -> str:
 
 
 class ScheduleService:
-    """Two independent scheduled scans — movies and TV — each with its own cadence."""
+    """Independent movie, TV franchise, and episode completeness schedules."""
 
     def __init__(self):
         self._scheduler = BackgroundScheduler(daemon=True)
@@ -93,18 +95,23 @@ class ScheduleService:
         """Store app reference and restore saved schedules."""
         self._app = app
         cfg = self._load_config()
-        movie = cfg.get('movie', {})
-        tv = cfg.get('tv', {})
-        if movie.get('enabled') and movie.get('preset') in SCHEDULE_FREQUENCIES:
-            self._add_job(MOVIE_JOB_ID, movie, self._run_movie_scan_job)
-        if tv.get('enabled') and tv.get('preset') in SCHEDULE_FREQUENCIES:
-            self._add_job(TV_JOB_ID, tv, self._run_tv_scan_job)
+        for key, (job_id, callback) in self._scan_jobs().items():
+            block = cfg.get(key, {})
+            if block.get('enabled') and block.get('preset') in SCHEDULE_FREQUENCIES:
+                self._add_job(job_id, block, callback)
+
+    def _scan_jobs(self):
+        return {
+            'movie': (MOVIE_JOB_ID, self._run_movie_scan_job),
+            'tv': (TV_JOB_ID, self._run_tv_scan_job),
+            'episodes': (EPISODE_JOB_ID, self._run_episode_scan_job),
+        }
 
     # -- Config (nested movie/tv shape, migrated from the old flat format) --
 
     def _load_config(self) -> dict:
         saved = config_store.get('schedule', {}) or {}
-        if 'movie' in saved or 'tv' in saved:
+        if any(key in saved for key in ('movie', 'tv', 'episodes')):
             return saved
         if not saved:
             return {'source': 'plex', 'movie': {}, 'tv': {}}
@@ -155,6 +162,34 @@ class ScheduleService:
             source = cfg.get('tv', {}).get('source', cfg.get('source', 'plex'))
             if libraries:
                 self._run_tv_scan(libraries, source)
+
+    def _run_episode_scan_job(self):
+        with self._app.app_context():
+            cfg = self._load_config()
+            block = cfg.get('episodes', {})
+            libraries = self._block_libraries(block)
+            if not libraries:
+                return
+            source = block.get('source', cfg.get('source', 'plex'))
+            media = self._get_media_service(source)
+            active = media.get_active_server() or {}
+            server = active.get('server', '')
+            context = dict(libraries=libraries, source=source, server=server, media_type='episodes')
+            try:
+                if not server:
+                    raise CompletenessError('No active media server.')
+                result, error = self._app.tv_completeness_service.run_scheduled(source, media, active, libraries)
+            except CompletenessError as error:
+                self._record_last_run(status='skipped', message=str(error), **context)
+                return
+            if error:
+                self._record_last_run(status='error', message=error, **context)
+                return
+            count = result['incompleteCount']
+            unchecked = result['uncheckedCount']
+            self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
+                                  message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
+            self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
 
     def _run_movie_scan(self, library_names: list[str], source: str):
         label = ', '.join(library_names)
@@ -353,6 +388,8 @@ class ScheduleService:
             logger.warning("Failed to persist scheduled scan history: %s", e)
         # Mirror into the unified scan history so the dashboard sees scheduled
         # runs alongside manual ones.
+        if media_type == 'episodes':
+            return
         scan_history.record(
             media_type=media_type,
             libraries=list(libraries),
@@ -419,7 +456,8 @@ class ScheduleService:
         time_zone: str | None = None,
     ) -> bool:
         """Enable a per-media-type schedule with its own cadence and time."""
-        if preset not in SCHEDULE_FREQUENCIES:
+        jobs = self._scan_jobs()
+        if media_type not in jobs or preset not in SCHEDULE_FREQUENCIES:
             return False
         libraries = [str(x) for x in (libraries or []) if x]
         if not libraries:
@@ -434,7 +472,7 @@ class ScheduleService:
         if day_of_week not in DAY_NAMES:
             day_of_week = DEFAULT_DOW
 
-        key = 'tv' if media_type == 'tv' else 'movie'
+        key = media_type
         cfg = self._load_config()
         # Older clients preserve the saved zone; legacy schedules keep the
         # server's zone until explicitly saved from a local-time-aware client.
@@ -447,7 +485,7 @@ class ScheduleService:
         except (ZoneInfoNotFoundError, ValueError):
             return False
         # Preserve each existing job's server when saving the other schedule.
-        for block in ('movie', 'tv'):
+        for block in jobs:
             if cfg.get(block):
                 cfg[block].setdefault('source', cfg.get('source', 'plex'))
         cfg['source'] = source
@@ -460,20 +498,19 @@ class ScheduleService:
         }
         config_store.put('schedule', cfg)
 
-        job_id = TV_JOB_ID if key == 'tv' else MOVIE_JOB_ID
-        func = self._run_tv_scan_job if key == 'tv' else self._run_movie_scan_job
+        job_id, func = jobs[key]
         self._add_job(job_id, cfg[key], func)
         return True
 
     def disable_schedule(self, media_type: str) -> None:
         """Disable a single media type's schedule (leaves the other intact)."""
-        key = 'tv' if media_type == 'tv' else 'movie'
+        key = media_type
         cfg = self._load_config()
         if isinstance(cfg.get(key), dict):
             cfg[key]['enabled'] = False
         config_store.put('schedule', cfg)
         try:
-            self._scheduler.remove_job(TV_JOB_ID if key == 'tv' else MOVIE_JOB_ID)
+            self._scheduler.remove_job(self._scan_jobs()[key][0])
         except Exception:
             pass
 
@@ -488,23 +525,26 @@ class ScheduleService:
         movie_block = self._block_view(movie, movie_job)
         tv_block = self._block_view(tv, tv_job)
 
-        # Earliest upcoming run across both, for the dashboard summary.
-        next_runs = [b['next_run'] for b in (movie_block, tv_block) if b['next_run']]
+        episode_block = self._block_view(cfg.get('episodes', {}), self._scheduler.get_job(EPISODE_JOB_ID))
+        blocks = (movie_block, tv_block, episode_block)
+        # Earliest upcoming run for the dashboard summary.
+        next_runs = [b['next_run'] for b in blocks if b['next_run']]
         next_run = min(next_runs) if next_runs else None
-        active = movie_block if movie_block['enabled'] else tv_block
+        active = next((block for block in blocks if block['enabled']), tv_block)
 
         return {
             'source': cfg.get('source', 'plex'),
             'movie': movie_block,
             'tv': tv_block,
+            'episodes': episode_block,
             'last_run': history[0] if history else None,
             'run_history': history,
             'historyLimit': ScheduleService.history_limit(),
             'presets': dict(SCHEDULE_FREQUENCIES),
             'days': dict(DAY_NAMES),
-            # Convenience fields for the dashboard (either schedule active).
-            'enabled': movie_block['enabled'] or tv_block['enabled'],
-            'preset': movie_block['preset'] or tv_block['preset'],
+            # Convenience fields for the dashboard.
+            'enabled': any(block['enabled'] for block in blocks),
+            'preset': next((block['preset'] for block in blocks if block['preset']), ''),
             'description': active['description'],
             'next_run': next_run,
         }

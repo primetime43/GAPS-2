@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ScheduleLastRun } from '../../services/schedule.service';
+import { ScheduleLastRun, SCHEDULE_LABELS } from '../../services/schedule.service';
 
 interface TrendPoint {
   run: ScheduleLastRun;
@@ -32,6 +32,7 @@ export class ScheduleHistoryComponent implements OnChanges {
   @Input() error = '';
   @Input() message = '';
   @Output() retentionChange = new EventEmitter<number>();
+  readonly labels = SCHEDULE_LABELS;
 
   draftLimit = 50;
   page = 1;
@@ -84,7 +85,7 @@ export class ScheduleHistoryComponent implements OnChanges {
   private groupLabel(run: ScheduleLastRun): string {
     const libraries = run.libraries?.length ? [...new Set(run.libraries)].sort().join(', ') : run.library || 'Unknown library';
     const origin = [run.source, run.server].filter(Boolean).join(' / ') || 'older scans';
-    return `${run.mediaType === 'tv' ? 'TV' : 'Movies'} · ${libraries} · ${origin}`;
+    return `${this.labels[run.mediaType || 'movie']} · ${libraries} · ${origin}`;
   }
 
   private buildChart(): void {

@@ -1,0 +1,106 @@
+import { fakeAsync, TestBed, tick } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of, throwError } from 'rxjs';
+import { ActiveServerService } from '../../services/active-server.service';
+import { CompletenessStatus, TvCompletenessService } from '../../services/tv-completeness.service';
+import { TvCompletenessComponent } from './tv-completeness.component';
+
+describe('TV completeness', () => {
+  const status: CompletenessStatus = {
+    scanning: false, error: null, exclusions: [],
+    result: {
+      incompleteCount: 2, checkedCount: 3, uncheckedCount: 1,
+      libraries: ['TV', 'Archive'], completedAt: '2026-01-01T00:00:00Z',
+      shows: [
+        {
+          tmdbId: 1, name: 'First Show', library: 'TV', year: 2020,
+          seasons: [{ number: 2, wholeSeason: true, episodes: [{ number: 3, name: 'Aired Episode', airDate: '2020-01-01' }] }],
+        },
+        { tmdbId: 2, name: 'Second Show', library: 'Archive', year: 2021, seasons: [] },
+      ],
+    },
+  };
+  let service: jasmine.SpyObj<TvCompletenessService>;
+
+  beforeEach(() => {
+    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion']);
+    service.status.and.returnValue(of(status));
+    TestBed.configureTestingModule({
+      imports: [TvCompletenessComponent],
+      providers: [
+        provideRouter([]),
+        { provide: TvCompletenessService, useValue: service },
+        { provide: ActiveServerService, useValue: { getActive: () => of({
+          source: 'jellyfin', server: 'Test', libraries: [{ title: 'TV', type: 'tvshows' }],
+        }) } },
+      ],
+    });
+  });
+
+  it('loads saved results and filters them by library and title', fakeAsync(() => {
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.library = 'Archive';
+    component.query = 'second';
+    fixture.detectChanges();
+    expect(component.visibleShows.map(show => show.name)).toEqual(['Second Show']);
+    expect(fixture.nativeElement.textContent).toContain('2 incomplete TV shows');
+    component.query = 'first';
+    expect(component.visibleShows).toEqual([]);
+  }));
+
+  it('polls a manual scan until the results are ready', fakeAsync(() => {
+    service.status.and.returnValues(of(status), of({ ...status, scanning: true }), of(status));
+    service.scan.and.returnValue(of({ scanning: true }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.scan();
+    tick();
+    expect(service.scan).toHaveBeenCalledOnceWith('jellyfin', ['TV']);
+    expect(fixture.componentInstance.scanning).toBeTrue();
+    tick(2000);
+    expect(fixture.componentInstance.scanning).toBeFalse();
+  }));
+
+  it('keeps the visible gaps if saving an exclusion fails', fakeAsync(() => {
+    service.setExclusion.and.returnValue(throwError(() => ({ error: { error: 'Storage unavailable' } })));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.exclude(status.result!.shows[0]);
+    expect(fixture.componentInstance.visibleShows.length).toBe(2);
+    expect(fixture.componentInstance.error).toBe('Storage unavailable');
+    expect(fixture.componentInstance.saving).toBeFalse();
+  }));
+
+  it('shows exact missing episodes and restores monitoring without rescanning', fakeAsync(() => {
+    const exclusion = { tmdbId: 1, name: 'First Show', season: 2, episode: 3 };
+    service.setExclusion.and.returnValues(
+      of({ ...status, exclusions: [exclusion], result: {
+        ...status.result!, incompleteCount: 1, shows: status.result!.shows.slice(1),
+      } }),
+      of(status),
+    );
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Season 2');
+    expect(fixture.nativeElement.textContent).toContain('Episode 3 · Aired Episode');
+    const click = (label: string) => {
+      const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+      buttons.find(button => button.textContent?.trim() === label)!.click();
+      fixture.detectChanges();
+    };
+    click('Exclude episode');
+    expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, true);
+    expect(fixture.nativeElement.textContent).toContain('1 incomplete TV show');
+    click('Restore monitoring');
+    expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, false);
+    expect(fixture.nativeElement.textContent).toContain('Episode 3 · Aired Episode');
+    expect(service.scan).not.toHaveBeenCalled();
+  }));
+});

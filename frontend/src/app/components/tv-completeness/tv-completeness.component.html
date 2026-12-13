@@ -1,0 +1,106 @@
+<main class="container top-margin pb-5">
+  <a routerLink="/recommended">Missing movies and franchise shows</a>
+  <h2 class="mt-3">Missing TV episodes</h2>
+  <p class="text-muted">Check shows in your media libraries for missing seasons and aired episodes listed on TMDB.</p>
+
+  <p *ngIf="loading" role="status">Loading episode scans…</p>
+  <p *ngIf="!loading && !server">Connect a media server in <a routerLink="/settings">Settings</a> to scan TV libraries.</p>
+  <p *ngIf="server && !libraries.length">No TV libraries found on {{ server.server }}.</p>
+
+  <ng-container *ngIf="server as active">
+    <fieldset *ngIf="libraries.length" class="mb-3" [disabled]="loading || scanning || saving">
+      <legend class="fs-6">Libraries on {{ active.server }}</legend>
+      <div class="d-flex flex-wrap gap-3">
+        <label class="form-check" *ngFor="let name of libraries">
+          <input class="form-check-input" type="checkbox" [checked]="selected.has(name)"
+            (change)="toggleLibrary(name, $any($event.target).checked)">
+          {{ name }}
+        </label>
+      </div>
+    </fieldset>
+    <div class="d-flex align-items-center gap-3 mb-3 flex-wrap">
+      <button *ngIf="libraries.length" type="button" class="btn btn-primary" (click)="scan()"
+        [disabled]="loading || scanning || saving || !selected.size">Scan selected libraries</button>
+      <button type="button" class="btn btn-outline-secondary" (click)="refresh()"
+        [disabled]="loading || scanning || saving">Refresh results</button>
+      <a routerLink="/settings/schedule">Schedule scans</a>
+    </div>
+  </ng-container>
+
+  <p *ngIf="scanning" role="status">Scanning TV episodes…</p>
+  <p *ngIf="error || status?.error" class="alert alert-danger" role="alert">{{ error || status?.error }}</p>
+
+  <ng-container *ngIf="status?.result as result">
+    <h3 class="h5" aria-live="polite">{{ result.incompleteCount | number }} incomplete TV {{ result.incompleteCount === 1 ? 'show' : 'shows' }}</h3>
+    <p class="text-muted small">
+      {{ result.checkedCount | number }} {{ result.checkedCount === 1 ? 'show' : 'shows' }} checked on {{ result.completedAt | date:'medium' }}.
+      <ng-container *ngIf="result.uncheckedCount">{{ result.uncheckedCount | number }} {{ result.uncheckedCount === 1 ? 'show' : 'shows' }} could not be checked.</ng-container>
+    </p>
+    <div class="row g-3 mb-3">
+      <div class="col-sm-6">
+        <label class="form-label" for="episode-library-filter">Library</label>
+        <select id="episode-library-filter" class="form-select dark-select" [(ngModel)]="library">
+          <option value="">All scanned libraries</option>
+          <option *ngFor="let name of result.libraries" [value]="name">{{ name }}</option>
+        </select>
+      </div>
+      <div class="col-sm-6">
+        <label class="form-label" for="episode-show-search">Search TV shows</label>
+        <input id="episode-show-search" type="search" class="form-control dark-input" [(ngModel)]="query">
+      </div>
+    </div>
+
+    <p *ngIf="!visibleShows.length">No incomplete shows match these results.</p>
+    @for (show of visibleShows; track show.tmdbId + '/' + show.library) {
+      <details class="pref-card mb-2 p-3">
+        <summary>
+          <strong>{{ show.name }}</strong><ng-container *ngIf="show.year"> ({{ show.year }})</ng-container>
+          <span class="text-muted"> · {{ show.library }} · {{ show.seasons.length }} affected {{ show.seasons.length === 1 ? 'season' : 'seasons' }}</span>
+        </summary>
+        <div class="mt-3">
+          <button type="button" class="btn btn-sm btn-outline-secondary" (click)="exclude(show)"
+            [disabled]="scanning || saving">Exclude show</button>
+          @for (season of show.seasons; track season.number) {
+            <details class="mt-3">
+              <summary>
+                {{ season.number === 0 ? 'Specials' : 'Season ' + season.number }}
+                <span class="text-muted">
+                  · {{ season.wholeSeason ? 'Missing season' : season.episodes.length + (season.episodes.length === 1 ? ' missing episode' : ' missing episodes') }}
+                </span>
+              </summary>
+              <div class="mt-2 ms-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" (click)="exclude(show, season.number)"
+                  [disabled]="scanning || saving">Exclude season</button>
+                <ul class="list-unstyled mb-0">
+                  @for (episode of season.episodes; track episode.number) {
+                    <li class="d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 border-bottom">
+                      <span>Episode {{ episode.number }}<ng-container *ngIf="episode.name"> · {{ episode.name }}</ng-container>
+                        <small class="text-muted ms-2">{{ episode.airDate }}</small>
+                      </span>
+                      <button type="button" class="btn btn-sm btn-outline-secondary"
+                        (click)="exclude(show, season.number, episode.number)" [disabled]="scanning || saving">Exclude episode</button>
+                    </li>
+                  }
+                </ul>
+              </div>
+            </details>
+          }
+        </div>
+      </details>
+    }
+  </ng-container>
+
+  <details *ngIf="status?.exclusions?.length" class="pref-card mt-4 p-3">
+    <summary>Monitoring exclusions ({{ status?.exclusions?.length }})</summary>
+    <p class="text-muted small mt-2">Exclusions apply across the TV libraries on this server.</p>
+    <ul class="list-unstyled mb-0">
+      <li *ngFor="let exclusion of status?.exclusions" class="d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+        <span>{{ exclusion.name }}<ng-container *ngIf="exclusion.season !== null">
+          · {{ exclusion.season === 0 ? 'Specials' : 'Season ' + exclusion.season }}<ng-container *ngIf="exclusion.episode !== null">
+            · Episode {{ exclusion.episode }}</ng-container></ng-container></span>
+        <button type="button" class="btn btn-sm btn-outline-primary" (click)="saveExclusion(exclusion, false)"
+          [disabled]="scanning || saving">Restore monitoring</button>
+      </li>
+    </ul>
+  </details>
+</main>

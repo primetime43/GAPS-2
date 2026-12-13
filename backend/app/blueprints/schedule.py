@@ -25,8 +25,8 @@ def set_schedule():
     day_of_week = data.get('dayOfWeek', 'mon')
     time_zone = data.get('timezone')
 
-    if media_type not in ('movie', 'tv'):
-        return jsonify(error='mediaType must be "movie" or "tv"'), 400
+    if media_type not in ('movie', 'tv', 'episodes'):
+        return jsonify(error='mediaType must be "movie", "tv", or "episodes"'), 400
     if not preset or not libraries:
         return jsonify(error='preset and at least one library are required'), 400
 
@@ -43,8 +43,8 @@ def set_schedule():
 def disable_schedule():
     # Accept mediaType via query (?mediaType=tv) or JSON body; default to movie.
     media_type = request.args.get('mediaType') or (request.get_json(silent=True) or {}).get('mediaType', 'movie')
-    if media_type not in ('movie', 'tv'):
-        return jsonify(error='mediaType must be "movie" or "tv"'), 400
+    if media_type not in ('movie', 'tv', 'episodes'):
+        return jsonify(error='mediaType must be "movie", "tv", or "episodes"'), 400
     current_app.schedule_service.disable_schedule(media_type)
     return jsonify(current_app.schedule_service.get_schedule())
 
