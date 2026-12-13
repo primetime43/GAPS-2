@@ -1,5 +1,6 @@
 <main class="container top-margin pb-5">
   @let result = status?.result;
+  @let showCount = incompleteCount;
   <a class="btn btn-sm btn-outline-light mb-3" routerLink="/recommended">&larr; Missing movies and TV shows</a>
 
   <app-discovery-header section="intro" idPrefix="episode-scan" mediaType="tv"
@@ -44,7 +45,7 @@
           <div>
             <h4 id="episode-results-title" class="mb-1" aria-live="polite">
               @if (result) {
-                {{ result.incompleteCount | number }} incomplete TV {{ result.incompleteCount === 1 ? 'show' : 'shows' }}
+                {{ showCount | number }} incomplete TV {{ showCount === 1 ? 'show' : 'shows' }}
               } @else {
                 Episode monitoring
               }
@@ -95,6 +96,11 @@
               <option value="">All scanned libraries</option>
               <option *ngFor="let name of result.libraries" [value]="name">{{ name }}</option>
             </select>
+            <div class="form-check mb-0 text-nowrap">
+              <input #specialsFilter id="include-specials" type="checkbox" class="form-check-input"
+                [checked]="includeSpecials" (change)="includeSpecials = specialsFilter.checked">
+              <label for="include-specials" class="form-check-label">Include specials</label>
+            </div>
           </div>
 
           @if (visibleShows; as shows) {
@@ -226,7 +232,7 @@
                 </table>
               </div>
             } @else {
-              <p class="text-muted">{{ result.incompleteCount ? 'No incomplete shows match these filters.' : 'No incomplete shows found.' }}</p>
+              <p class="text-muted">{{ showCount ? 'No incomplete shows match these filters.' : 'No incomplete shows found.' }}</p>
             }
           }
         }

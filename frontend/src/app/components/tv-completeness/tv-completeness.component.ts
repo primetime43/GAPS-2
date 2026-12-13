@@ -33,6 +33,7 @@ export class TvCompletenessComponent implements OnInit {
   error = '';
   library = '';
   query = '';
+  includeSpecials = true;
   expandedShow = '';
   readonly expandedSeasons = new Set<number>();
   showExclusions = false;
@@ -51,9 +52,31 @@ export class TvCompletenessComponent implements OnInit {
     });
   }
 
+  get incompleteShows(): IncompleteShow[] {
+    const shows = this.status?.result?.shows ?? [];
+    if (this.includeSpecials) return shows;
+    return shows.flatMap(show => {
+      const specials = show.seasons.find(season => season.number === 0);
+      if (!specials) return [show];
+      const missingEpisodeCount = show.missingEpisodeCount - specials.missingCount;
+      if (!missingEpisodeCount) return [];
+      return [{
+        ...show,
+        missingEpisodeCount,
+        affectedSeasonCount: show.affectedSeasonCount - Number(specials.missingCount > 0),
+        seasons: show.seasons.filter(season => season.number !== 0),
+      }];
+    });
+  }
+
+  get incompleteCount(): number {
+    if (this.includeSpecials) return this.status?.result?.incompleteCount ?? 0;
+    return new Set(this.incompleteShows.map(show => show.tmdbId)).size;
+  }
+
   get visibleShows(): IncompleteShow[] {
     const query = this.query.trim().toLowerCase();
-    return (this.status?.result?.shows ?? []).filter(show =>
+    return this.incompleteShows.filter(show =>
       (!this.library || show.library === this.library) && show.name.toLowerCase().includes(query));
   }
 

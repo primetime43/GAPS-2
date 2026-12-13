@@ -64,6 +64,47 @@ describe('TV completeness', () => {
     expect(component.visibleShows).toEqual([]);
   }));
 
+  it('hides specials-only shows and recalculates missing counts without rescanning', fakeAsync(() => {
+    const [first, second] = status.result!.shows;
+    const specials = { ...first.seasons[0], missingCount: 1, episodes: [
+      { ...first.seasons[0].episodes[0], owned: false },
+    ] };
+    const mixed = {
+      ...first, affectedSeasonCount: 2, missingEpisodeCount: 2,
+      seasons: [specials, ...first.seasons.slice(1)],
+    };
+    service.status.and.returnValue(of({ ...status, result: {
+      ...status.result!, shows: [mixed, { ...second, seasons: [specials] }, { ...mixed, library: 'Archive' }],
+    } }));
+
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const toggle = page.querySelector<HTMLInputElement>('#include-specials')!;
+    expect(toggle.checked).toBeTrue();
+    expect(page.querySelector('#episode-results-title')?.textContent).toContain('2 incomplete TV shows');
+    page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
+    fixture.detectChanges();
+    expect(page.querySelector('.episode-table')?.textContent).toContain('Specials');
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(page.querySelector('#episode-results-title')?.textContent).toContain('1 incomplete TV show');
+    expect(page.querySelectorAll('.show-row').length).toBe(2);
+    expect(page.querySelector('.show-row .count-col')?.textContent?.trim()).toBe('1');
+    expect(page.querySelector('.show-row .episode-count')?.textContent?.trim()).toBe('1');
+    expect(page.querySelector('.episode-table')?.textContent).not.toContain('Specials');
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.show-row').length).toBe(3);
+    expect(page.querySelector('.show-row .episode-count')?.textContent?.trim()).toBe('2');
+    expect(page.querySelector('.episode-table')?.textContent).toContain('Specials');
+    expect(service.scan).not.toHaveBeenCalled();
+  }));
+
   it('polls a manual scan until the results are ready', fakeAsync(() => {
     service.status.and.returnValues(of(status), of({ ...status, scanning: true }), of(status));
     service.scan.and.returnValue(of({ scanning: true }));
