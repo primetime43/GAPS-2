@@ -18,6 +18,7 @@ GAPS 2 connects to your Plex, Jellyfin, or Emby server, looks at what you own, a
 **Find what's missing**
 - **Multi-server support** — Plex (OAuth), Jellyfin, and Emby
 - **Find missing movies** from TMDB collections, and **missing TV shows** from TheTVDB's official franchise lists
+- **Find missing TV seasons and episodes** in shows already in your Plex, Jellyfin, or Emby libraries using TMDB
 - **Discover similar movies and TV shows** from a title you own, using TMDB recommendations with owned/missing status
 - **Unified "Missing" view** with a Movies / TV Shows toggle — browse a library, scan it for gaps, or click a single title to check just its collection/franchise
 - **Find gaps by actor/actress** — search a performer (e.g. *Will Smith*) on the **Actors** page and see their full filmography split into what you own and what you're missing
@@ -28,7 +29,7 @@ GAPS 2 connects to your Plex, Jellyfin, or Emby server, looks at what you own, a
 - **Export** gap lists to CSV/Excel
 
 **Automate & stay informed**
-- **Independent scheduled scans** for movies and TV, each with its own cadence
+- **Independent scheduled scans** for movie collections, TV franchises, and TV episodes, each with its own cadence
 - **Notifications** via Discord, Telegram, and Email
 - **User preferences** — default library, items per page, language, hide owned, and more
 
@@ -159,6 +160,14 @@ Saved scans restored from disk do not retain server identity, so their automatic
 In **Similar**, choose **Movies** or **TV Shows**, select the libraries to check, and pick a title you liked. Each mode remembers its library selection. Recommendations come from TMDB; movie rating and vote filters can use either TMDB or IMDb, while TV uses IMDb, with ascending or descending sorting.
 
 TV seeds can have a TMDB, TVDB, or IMDb series ID. GAPS resolves external IDs through TMDB and matches ownership across those IDs and title/year. **Send to Sonarr** requires a TVDB mapping; shows without one remain visible. Similar TV recommendations use your existing TMDB API key and do not require a separate TheTVDB API key.
+
+### TV library completeness
+
+Open **Missing > TV Episodes**, select your libraries, and run a scan. GAPS matches shows using the media server's TMDB ID or an exact IMDb lookup through TMDB. It compares season and episode numbers within each library, skips future and undated episodes, and reports how many shows couldn't be checked. Series using a different episode order from TMDB can show discrepancies.
+
+Search by show name or filter by library. Select an incomplete show to see its aired episodes by season, with **All**, **Owned**, and **Missing** views. You can exclude a show, season, or missing episode across the server's libraries and restore it under **Exclusions**.
+
+Set a cadence under **Settings > Schedule > Schedules > TV episodes**. When email notifications are enabled, each completed scheduled scan sends the number of incomplete shows.
 
 ### Sonarr destinations and tags
 

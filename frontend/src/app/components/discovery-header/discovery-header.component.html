@@ -4,6 +4,7 @@
             [attr.aria-pressed]="mediaType === 'movie'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('movie')">Movies</button>
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'tv'" [class.btn-outline-secondary]="mediaType !== 'tv'"
             [attr.aria-pressed]="mediaType === 'tv'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('tv')">TV Shows</button>
+    <ng-content select="[media-switch]"></ng-content>
   </div>
   <h3 class="regular-text">{{ title }}</h3>
   <p class="text-muted">{{ description }}</p>

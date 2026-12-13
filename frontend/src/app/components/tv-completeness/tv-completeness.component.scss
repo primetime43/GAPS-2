@@ -1,0 +1,170 @@
+.scan-details {
+  border-top: 1px solid #444;
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.result-filters input[type='search'] {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+.result-filters select {
+  flex: 0 1 240px;
+}
+
+.show-list {
+  border: 1px solid #444;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.show-table,
+.episode-table {
+  --bs-table-bg: #262626;
+  --bs-table-border-color: #414141;
+}
+
+.show-table > thead,
+.episode-table > thead {
+  --bs-table-bg: #303030;
+  font-size: .875rem;
+}
+
+.show-table > :not(caption) > * > * {
+  padding: .7rem .9rem;
+}
+
+.show-table > tbody > tr:last-child > * {
+  border-bottom: 0;
+}
+
+.show-row,
+.season-row {
+  cursor: pointer;
+}
+
+.show-row:hover,
+.show-open {
+  --bs-table-bg: #303837;
+}
+
+.show-toggle,
+.season-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .125rem 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-weight: 600;
+}
+
+.show-toggle:hover,
+.show-toggle:focus-visible,
+.season-toggle:hover,
+.season-toggle:focus-visible {
+  color: #73e5c8;
+}
+
+.show-chevron {
+  flex: none;
+  width: .45rem;
+  height: .45rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: -45deg;
+}
+
+.show-open .show-chevron,
+.season-open .show-chevron {
+  rotate: 45deg;
+}
+
+.count-col {
+  width: 10rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.episode-count {
+  display: inline-block;
+  min-width: 2rem;
+  padding: .1rem .45rem;
+  border-radius: 5px;
+  background-color: #414141;
+  text-align: center;
+}
+
+.show-table > tbody .episode-details {
+  --bs-table-bg: #202020;
+  padding: .85rem 1rem 1rem;
+}
+
+.episode-table th,
+.episode-table td {
+  padding: .45rem .65rem;
+}
+
+.season-row {
+  --bs-table-bg: #333;
+}
+
+.season-row:hover,
+.season-open {
+  --bs-table-bg: #393f3e;
+}
+
+.season-title,
+.season-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .65rem;
+}
+
+.season-counts {
+  font-variant-numeric: tabular-nums;
+}
+
+.season-action,
+.episode-action {
+  white-space: nowrap;
+}
+
+.episode-number {
+  display: inline-block;
+  min-width: 2ch;
+  margin-right: .35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.exclusion-row + .exclusion-row {
+  border-top: 1px solid #444;
+}
+
+@media (max-width: 575.98px) {
+  .result-filters select {
+    flex: 1 1 100%;
+  }
+
+  .count-col {
+    width: 6rem;
+  }
+
+  .show-table > tbody .episode-details {
+    padding: .75rem .5rem;
+  }
+
+  .episode-table th,
+  .episode-table td {
+    padding-inline: .4rem;
+  }
+
+  .season-title {
+    flex-direction: column;
+  }
+}

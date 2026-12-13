@@ -1,9 +1,19 @@
 import { Component, OnInit } from '@angular/core';
-import { ScheduleService, ScheduleConfig, ScheduleBlock } from '../../../services/schedule.service';
+import { ScheduleService, ScheduleConfig, ScheduleBlock, ScheduleType, SCHEDULE_LABELS } from '../../../services/schedule.service';
 import { ActiveServerService } from '../../../services/active-server.service';
 import { MediaLibrary } from '../../../models/media-server.model';
 
-type MediaType = 'movie' | 'tv';
+interface ScheduleForm {
+  preset: string;
+  libraries: string[];
+  time: string;
+  dayOfWeek: string;
+  saving: boolean;
+}
+
+function emptyForm(): ScheduleForm {
+  return { preset: '', libraries: [], time: '04:00', dayOfWeek: 'mon', saving: false };
+}
 
 @Component({
   selector: 'app-schedule-settings',
@@ -33,17 +43,9 @@ export class ScheduleSettingsComponent implements OnInit {
   historyError = '';
   historyMessage = '';
 
-  // Per-media-type form selections. Libraries are multi-select (checkboxes).
-  moviePreset = '';
-  selectedMovieLibraries: string[] = [];
-  movieTime = '04:00';
-  movieDayOfWeek = 'mon';
-  tvPreset = '';
-  selectedTvLibraries: string[] = [];
-  tvTime = '04:00';
-  tvDayOfWeek = 'mon';
-
-  saving: { movie: boolean; tv: boolean } = { movie: false, tv: false };
+  readonly types: ScheduleType[] = ['movie', 'tv', 'episodes'];
+  readonly labels = SCHEDULE_LABELS;
+  forms: Record<ScheduleType, ScheduleForm> = { movie: emptyForm(), tv: emptyForm(), episodes: emptyForm() };
   message = '';
   messageType: 'success' | 'error' | '' = '';
 
@@ -69,13 +71,8 @@ export class ScheduleSettingsComponent implements OnInit {
     return this.libraries.filter(l => l.type === 'show' || l.type === 'tvshows');
   }
 
-  isLibrarySelected(type: MediaType, title: string): boolean {
-    const arr = type === 'tv' ? this.selectedTvLibraries : this.selectedMovieLibraries;
-    return arr.includes(title);
-  }
-
-  toggleLibrary(type: MediaType, title: string): void {
-    const arr = type === 'tv' ? this.selectedTvLibraries : this.selectedMovieLibraries;
+  toggleLibrary(type: ScheduleType, title: string): void {
+    const arr = this.forms[type].libraries;
     const i = arr.indexOf(title);
     if (i >= 0) {
       arr.splice(i, 1);
@@ -111,17 +108,14 @@ export class ScheduleSettingsComponent implements OnInit {
     });
   }
 
-  private applyConfig(config: ScheduleConfig, type?: MediaType): void {
+  private applyConfig(config: ScheduleConfig, type?: ScheduleType): void {
     this.schedule = config;
-    if (!type || type === 'movie') {
-      this.moviePreset = config.movie?.preset || '';
-      this.selectedMovieLibraries = [...(config.movie?.libraries || [])];
-      [this.movieTime, this.movieDayOfWeek] = this.localFormTime(config.movie);
-    }
-    if (!type || type === 'tv') {
-      this.tvPreset = config.tv?.preset || '';
-      this.selectedTvLibraries = [...(config.tv?.libraries || [])];
-      [this.tvTime, this.tvDayOfWeek] = this.localFormTime(config.tv);
+    for (const key of type ? [type] : this.types) {
+      const block = config[key];
+      const form = this.forms[key];
+      form.preset = block?.preset || '';
+      form.libraries = [...(block?.libraries || [])];
+      [form.time, form.dayOfWeek] = this.localFormTime(block);
     }
     this.presetKeys = Object.keys(config.presets);
     this.days = config.days || {};
@@ -154,16 +148,15 @@ export class ScheduleSettingsComponent implements OnInit {
     return [isNaN(h) ? 4 : h, isNaN(m) ? 0 : m];
   }
 
-  save(type: MediaType): void {
-    const preset = type === 'tv' ? this.tvPreset : this.moviePreset;
-    const libraries = type === 'tv' ? this.selectedTvLibraries : this.selectedMovieLibraries;
+  save(type: ScheduleType): void {
+    const form = this.forms[type];
+    const { preset, libraries, time, dayOfWeek } = form;
     if (!preset || !libraries.length) {
-      this.showMessage(`Select a frequency and at least one library for the ${type === 'tv' ? 'TV' : 'movie'} schedule.`, 'error');
+      this.showMessage('Select a frequency and at least one library.', 'error');
       return;
     }
-    const [hour, minute] = this.parseTime(type === 'tv' ? this.tvTime : this.movieTime);
-    const dayOfWeek = type === 'tv' ? this.tvDayOfWeek : this.movieDayOfWeek;
-    this.saving[type] = true;
+    const [hour, minute] = this.parseTime(time);
+    form.saving = true;
     this.clearMessage();
     this.scheduleService.setSchedule({
       mediaType: type, preset, libraries: [...libraries], source: this.activeSource, hour, minute, dayOfWeek,
@@ -171,28 +164,29 @@ export class ScheduleSettingsComponent implements OnInit {
     }).subscribe({
       next: (config) => {
         this.applyConfig(config, type);
-        this.showMessage(`${type === 'tv' ? 'TV' : 'Movie'} schedule saved.`, 'success');
-        this.saving[type] = false;
+        this.showMessage(`${this.labels[type]} schedule saved.`, 'success');
+        form.saving = false;
       },
       error: () => {
         this.showMessage('Failed to save schedule.', 'error');
-        this.saving[type] = false;
+        form.saving = false;
       }
     });
   }
 
-  disable(type: MediaType): void {
-    this.saving[type] = true;
+  disable(type: ScheduleType): void {
+    const form = this.forms[type];
+    form.saving = true;
     this.clearMessage();
     this.scheduleService.disableSchedule(type).subscribe({
       next: (config) => {
         this.applyConfig(config, type);
-        this.showMessage(`${type === 'tv' ? 'TV' : 'Movie'} schedule disabled.`, 'success');
-        this.saving[type] = false;
+        this.showMessage(`${this.labels[type]} schedule disabled.`, 'success');
+        form.saving = false;
       },
       error: () => {
         this.showMessage('Failed to disable schedule.', 'error');
-        this.saving[type] = false;
+        form.saving = false;
       }
     });
   }

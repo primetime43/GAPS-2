@@ -830,8 +830,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.startScan(false);
   }
 
-  /** Quick update: only look up movies added since the last scan (movies only).
-   * Falls back to a full scan server-side if there's no compatible prior scan. */
+  /** Merge additions when possible. Rebuild from cached TMDB data after removals. */
   updateScan(): void {
     this.startScan(false, true);
   }

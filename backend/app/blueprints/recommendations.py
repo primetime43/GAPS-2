@@ -154,8 +154,7 @@ def scan_library_gaps():
     source = data.get('source', 'plex')
     show_existing = data.get('showExisting', False)
     fresh_scan = data.get('freshScan', False)
-    # Incremental: only look up movies added since the last scan and merge into
-    # the prior result. Ignored when freshScan is set (which clears everything).
+    # Request an incremental update when the previous scan can be reused.
     incremental = data.get('incremental', False) and not fresh_scan
 
     # Support both single and multiple library names
@@ -176,7 +175,7 @@ def scan_library_gaps():
 
     if fresh_scan:
         tmdb.clear_cache()
-    cache, error = load_library_cache(service, names, 'movie', refresh=fresh_scan or incremental)
+    cache, error = load_library_cache(service, names, 'movie', refresh=True)
     if error:
         return jsonify(error=error), 502
 
@@ -193,9 +192,6 @@ def scan_library_gaps():
                 seen_keys.add(key)
                 owned_movies.append(movie)
         owned_ids.update(library_data.get('tmdbIds', []))
-
-    if not owned_movies:
-        return jsonify(error='No movies found in the selected libraries.'), 400
 
     used_incremental = tmdb.start_scan(
         api_key=api_key,

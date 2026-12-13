@@ -133,7 +133,7 @@ def scan_tv_gaps():
 
     if fresh_scan:
         tvdb.clear_cache()
-    cache, error = load_library_cache(service, names, 'tv', refresh=fresh_scan)
+    cache, error = load_library_cache(service, names, 'tv', refresh=True)
     if error:
         return jsonify(error=error), 502
     owned_shows: list[dict] = []
@@ -148,7 +148,7 @@ def scan_tv_gaps():
                 owned_shows.append(show)
         owned_ids.update(data_for_lib.get('tvdbIds', []))
 
-    if not owned_ids:
+    if not owned_ids and any(cache.get(name, {}).get('shows') for name in names):
         return jsonify(
             error='No TV shows with TheTVDB IDs found in the selected libraries.'
         ), 400

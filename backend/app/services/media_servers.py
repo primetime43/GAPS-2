@@ -32,3 +32,37 @@ def load_library_cache(service, names: list[str], media_type: str, refresh: bool
             if error:
                 return None, f'Could not load library "{name}": {error}'
     return getattr(service, cache_name), None
+
+
+def load_item_episodes(service, library_name, url, timeout):
+    """Load Emby/Jellyfin episode numbers without accessing any media paths."""
+    libraries, error = service.fetch_libraries()
+    if error:
+        return None, 'Could not load media server libraries'
+    library_id = next((lib['id'] for lib in libraries or [] if lib['title'] == library_name), None)
+    if not library_id:
+        return None, 'TV library not found'
+    items, status = service._fetch_all_items(url, {
+        'ParentId': library_id, 'IncludeItemTypes': 'Episode', 'Recursive': 'true',
+        'ExcludeLocationTypes': 'Virtual',
+    }, timeout)
+    if status is not None:
+        return None, f'Could not load episodes (HTTP {status})'
+    episodes = {}
+    for item in items:
+        if item.get('LocationType') == 'Virtual' or item.get('IsVirtualItem'):
+            continue
+        show_id = item.get('SeriesId')
+        season = item.get('ParentIndexNumber')
+        start = item.get('IndexNumber')
+        if not show_id:
+            return None, 'An episode did not have a series ID'
+        if type(season) is not int or type(start) is not int:
+            episodes[show_id] = None
+            continue
+        owned = episodes.setdefault(show_id, set())
+        if owned is not None:
+            end = item.get('IndexNumberEnd')
+            end = max(start, end) if type(end) is int else start
+            owned.update((season, number) for number in range(start, end + 1))
+    return episodes, None

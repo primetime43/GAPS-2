@@ -67,7 +67,7 @@
                [class.schedule-error]="run.status === 'error'">
               Last scheduled run: {{ schedule.lastRunTime }} —
               <ng-container [ngSwitch]="run.status">
-                <span *ngSwitchCase="'success'">found <strong>{{ run.missing }}</strong> missing.</span>
+                <span *ngSwitchCase="'success'">found <strong>{{ run.missing }}</strong> {{ schedule.type === 'episodes' ? 'incomplete shows' : 'missing' }}.</span>
                 <span *ngSwitchCase="'skipped'">skipped.</span>
                 <span *ngSwitchCase="'error'">failed.</span>
               </ng-container>

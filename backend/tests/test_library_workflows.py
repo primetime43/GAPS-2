@@ -32,6 +32,12 @@ class LibraryWorkflowTests(unittest.TestCase):
     def load_library(self, name, media_type):
         if name == 'Broken':
             return None, 'HTTP 503'
+        if name == 'Empty':
+            if media_type == 'tv':
+                self.media.shows_cache[name] = {'shows': [], 'tvdbIds': []}
+            else:
+                self.media.movies_cache[name] = {'movies': [], 'tmdbIds': []}
+            return [], None
         item = {'name': name, 'year': 2020, 'tmdbId': 10, 'tvdbId': 20}
         if media_type == 'tv':
             self.media.shows_cache[name] = {'shows': [item], 'tvdbIds': [20]}
@@ -79,6 +85,34 @@ class LibraryWorkflowTests(unittest.TestCase):
                 })
                 self.assertEqual(response.status_code, 502)
         self.app.tmdb_service.start_scan.assert_not_called()
+
+    def test_manual_scans_refresh_warm_inventory_and_accept_an_emptied_library(self):
+        self.media.movies_cache['Empty'] = {'movies': [{'tmdbId': 10}], 'tmdbIds': [10]}
+        self.media.shows_cache['Empty'] = {'shows': [{'tvdbId': 20}], 'tvdbIds': [20]}
+        self.assertEqual(self.request_workflow('/api/recommendations/scan', ['Empty']).status_code, 200)
+        self.assertEqual(self.request_workflow('/api/tvdb/scan', ['Empty']).status_code, 200)
+        movie_args = self.app.tmdb_service.start_scan.call_args.kwargs
+        tv_args = self.app.tvdb_service.start_scan.call_args.kwargs
+        self.assertEqual(movie_args['owned_movies'], [])
+        self.assertEqual(movie_args['owned_tmdb_ids'], set())
+        self.assertEqual(tv_args['owned_shows'], [])
+        self.assertEqual(tv_args['owned_series_ids'], set())
+
+    @patch('app.services.schedule_service.config_store.put')
+    def test_scheduled_scans_store_empty_results_when_the_library_is_emptied(self, put):
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = self.app
+        scheduler._record_last_run = Mock()
+        self.app.tmdb_service.find_collection_gaps.return_value = ([], None)
+        self.app.tvdb_service.find_franchise_gaps.return_value = []
+        scheduler._run_movie_scan(['Empty'], 'plex')
+        self.assertEqual(self.app.tmdb_service.persist_last_scan.call_args.args[0], [])
+        scheduler._run_tv_scan(['Empty'], 'plex')
+        self.assertEqual(put.call_args.args[0], 'last_tv_scan')
+        self.assertEqual(put.call_args.args[1]['gaps'], [])
+        self.assertEqual([call.kwargs['status'] for call in scheduler._record_last_run.call_args_list],
+                         ['success', 'success'])
+        self.app.notification_service.notify_scan_results.assert_not_called()
 
     @patch('app.services.schedule_service.config_store.put')
     def test_scheduled_partial_failures_do_not_persist_results_or_notify(self, put):

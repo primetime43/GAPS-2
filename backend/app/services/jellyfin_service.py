@@ -331,11 +331,11 @@ class JellyfinService:
         with self._shows_cache_lock:
             self._shows_cache = {}
 
-    def get_shows(self, library_name: str) -> tuple[list[dict] | None, str | None]:
+    def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
         with self._shows_cache_lock:
             cached = self._shows_cache.get(library_name)
-        if cached is not None:
+        if cached is not None and not fresh:
             return cached['shows'], None
 
         if not self._server_url or not self._api_key:
@@ -403,6 +403,7 @@ class JellyfinService:
                                            item_id=item['Id'], image_tag=item['ImageTags']['Primary'])
 
                 show_data.append({
+                    'serverId': item.get('Id'),
                     'name': item.get('Name', ''),
                     'year': item.get('ProductionYear'),
                     'overview': item.get('Overview', ''),
@@ -414,16 +415,27 @@ class JellyfinService:
                 if tvdb_id:
                     tvdb_ids.append(tvdb_id)
 
-            with self._shows_cache_lock:
-                self._shows_cache[library_name] = {
-                    'shows': show_data,
-                    'tvdbIds': tvdb_ids,
-                }
+            if not fresh:
+                with self._shows_cache_lock:
+                    self._shows_cache[library_name] = {
+                        'shows': show_data,
+                        'tvdbIds': tvdb_ids,
+                    }
 
             return show_data, None
 
         except Exception as e:
             return None, str(e)
+
+
+    def get_library_episodes(self, library_name: str):
+        from app.services.media_servers import load_item_episodes
+
+        url = f"{self._base()}/Items"
+        if self._user_id:
+            url = f"{self._base()}/Users/{self._user_id}/Items"
+        timeout = config_store.get('preferences', {}).get('mediaServerTimeout', 30)
+        return load_item_episodes(self, library_name, url, timeout)
 
     @property
     def shows_cache(self) -> dict:

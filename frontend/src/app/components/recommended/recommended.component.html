@@ -45,6 +45,7 @@
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [showLibraries]="mediaType === 'movie' || tvdbEnabled" [librariesDisabled]="loadingGaps"
       libraryLabel="Libraries to check:" (libraryToggle)="toggleLibrarySelection($event)">
+      <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">TV Episodes</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
         TheTVDB is not configured.
         <a [routerLink]="['/settings/tvdb']" class="alert-link">Add your free API key in Settings</a>
@@ -61,7 +62,7 @@
         </button>
         <p id="scan-action-help" class="scan-help mb-0 mt-2">
           {{ canQuickUpdate
-            ? 'Quick update: checks newly added movies and updates your previous results.'
+            ? 'Quick update: checks for library changes and updates your previous results.'
             : mediaType === 'tv' ? 'Checks every selected show for missing franchise titles.'
             : 'Checks every selected movie for missing collection titles.' }}
         </p>

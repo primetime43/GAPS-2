@@ -3,6 +3,11 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
+export type ScheduleType = 'movie' | 'tv' | 'episodes';
+export const SCHEDULE_LABELS: Record<ScheduleType, string> = {
+  movie: 'Movies', tv: 'TV franchises', episodes: 'TV episodes',
+};
+
 export interface ScheduleLastRun {
   timestamp: string;
   status: 'success' | 'skipped' | 'error';
@@ -13,7 +18,7 @@ export interface ScheduleLastRun {
   missing: number;
   collections: number;
   message: string;
-  mediaType?: 'movie' | 'tv';
+  mediaType?: ScheduleType;
 }
 
 export interface ScheduleBlock {
@@ -33,6 +38,7 @@ export interface ScheduleConfig {
   source: string;
   movie: ScheduleBlock;
   tv: ScheduleBlock;
+  episodes?: ScheduleBlock;
   last_run: ScheduleLastRun | null;
   run_history: ScheduleLastRun[];
   historyLimit?: number;
@@ -46,7 +52,7 @@ export interface ScheduleConfig {
 }
 
 export interface SetScheduleRequest {
-  mediaType: 'movie' | 'tv';
+  mediaType: ScheduleType;
   preset: string;
   libraries: string[];
   source: string;
@@ -77,7 +83,7 @@ export class ScheduleService {
     );
   }
 
-  disableSchedule(mediaType: 'movie' | 'tv'): Observable<ScheduleConfig> {
+  disableSchedule(mediaType: ScheduleType): Observable<ScheduleConfig> {
     return this.http.delete<ScheduleConfig>(`${environment.apiUrl}/schedule?mediaType=${mediaType}`);
   }
 }
