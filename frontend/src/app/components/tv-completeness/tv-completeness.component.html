@@ -120,9 +120,9 @@
                     @for (show of shows; track show.tmdbId + '/' + show.library) {
                       @let key = show.tmdbId + '/' + show.library;
                       @let open = expandedShow === key;
-                      <tr class="show-row" [class.show-open]="open">
+                      <tr class="show-row" [class.show-open]="open" (click)="toggleShow(key)">
                         <th scope="row">
-                          <button type="button" class="show-toggle" (click)="toggleShow(key)" [attr.aria-expanded]="open"
+                          <button type="button" class="show-toggle" [attr.aria-expanded]="open"
                             [attr.aria-controls]="open ? 'missing-episodes-' + $index : null">
                             <span class="show-chevron" aria-hidden="true"></span>
                             <span>
@@ -168,9 +168,9 @@
                                 @let seasonOpen = expandedSeasons.has(season.number);
                                 @let seasonLabel = season.number === 0 ? 'Specials' : 'Season ' + season.number;
                                 <tbody>
-                                  <tr class="season-row" [class.season-open]="seasonOpen">
+                                  <tr class="season-row" [class.season-open]="seasonOpen" (click)="toggleSeason(season.number)">
                                     <th scope="row">
-                                      <button type="button" class="season-toggle" (click)="toggleSeason(season.number)"
+                                      <button type="button" class="season-toggle"
                                         [attr.aria-expanded]="seasonOpen"
                                         [attr.aria-controls]="seasonOpen ? 'season-episodes-' + season.number : null">
                                         <span class="show-chevron" aria-hidden="true"></span>
@@ -188,7 +188,8 @@
                                     <td class="d-none d-sm-table-cell"></td>
                                     <td class="d-none d-sm-table-cell"></td>
                                     <td class="text-end season-action">
-                                      <button *ngIf="season.missingCount" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number)"
+                                      <button *ngIf="season.missingCount" type="button" class="btn btn-sm btn-outline-light"
+                                        (click)="$event.stopPropagation(); exclude(show, season.number)"
                                         [disabled]="scanning || saving">{{ season.number === 0 ? 'Exclude specials' : 'Exclude season' }}</button>
                                     </td>
                                   </tr>

@@ -135,7 +135,7 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     tick();
     fixture.detectChanges();
-    fixture.nativeElement.querySelector('.show-toggle').click();
+    fixture.nativeElement.querySelector('.show-row td').click();
     fixture.detectChanges();
 
     const seasonButtons: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('.season-toggle'));
@@ -148,7 +148,7 @@ describe('TV completeness', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Bonus Episode');
     expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
 
-    specials.click();
+    specials.closest('tr')!.querySelector('td')!.click();
     seasonTwo.click();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Bonus Episode');
@@ -165,6 +165,35 @@ describe('TV completeness', () => {
     expect(seasonTwo.textContent).toContain('1/2 owned');
     expect(fixture.nativeElement.textContent).not.toContain('Owned Return');
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+  }));
+
+  it('collapses from the show counts and keeps season exclusion clicks separate', fakeAsync(() => {
+    service.setExclusion.and.returnValue(of(status));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const showCount = page.querySelector<HTMLElement>('.show-row .episode-count')!;
+    showCount.click();
+    fixture.detectChanges();
+    const seasonAction = page.querySelector<HTMLButtonElement>('.season-action button')!;
+    const seasonToggle = seasonAction.closest('tr')!.querySelector<HTMLButtonElement>('.season-toggle')!;
+    seasonToggle.click();
+    fixture.detectChanges();
+
+    seasonAction.click();
+    fixture.detectChanges();
+    expect(service.setExclusion).toHaveBeenCalledOnceWith(
+      'jellyfin', { tmdbId: 1, name: 'First Show', season: 2, episode: null }, true,
+    );
+    expect(seasonToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(page.textContent).toContain('Aired Episode');
+
+    showCount.click();
+    fixture.detectChanges();
+    expect(page.querySelector('.episode-details')).toBeNull();
   }));
 
   it('shows exact missing episodes and restores monitoring without rescanning', fakeAsync(() => {

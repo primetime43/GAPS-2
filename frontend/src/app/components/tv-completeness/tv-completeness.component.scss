@@ -39,6 +39,11 @@
   border-bottom: 0;
 }
 
+.show-row,
+.season-row {
+  cursor: pointer;
+}
+
 .show-row:hover,
 .show-open {
   --bs-table-bg: #303837;
@@ -106,6 +111,11 @@
 
 .season-row {
   --bs-table-bg: #333;
+}
+
+.season-row:hover,
+.season-open {
+  --bs-table-bg: #393f3e;
 }
 
 .season-title,
