@@ -8,7 +8,7 @@ import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import {
-  CompletenessStatus, EpisodeExclusion, EpisodeSeason, IncompleteShow, TvCompletenessService,
+  CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
 
 const EPISODE_VIEWS = ['all', 'owned', 'missing'] as const;
@@ -34,6 +34,7 @@ export class TvCompletenessComponent implements OnInit {
   library = '';
   query = '';
   expandedShow = '';
+  readonly expandedSeasons = new Set<number>();
   showExclusions = false;
   readonly episodeViews = EPISODE_VIEWS;
   episodeView: EpisodeView = 'all';
@@ -64,15 +65,21 @@ export class TvCompletenessComponent implements OnInit {
 
   toggleShow(key: string): void {
     this.expandedShow = this.expandedShow === key ? '' : key;
+    this.expandedSeasons.clear();
   }
 
-  visibleSeasons(show: IncompleteShow): EpisodeSeason[] {
-    if (this.episodeView === 'all' || !this.status?.result?.includesOwnedEpisodes) return show.seasons;
+  toggleSeason(number: number): void {
+    if (this.expandedSeasons.has(number)) this.expandedSeasons.delete(number);
+    else this.expandedSeasons.add(number);
+  }
+
+  seasonRows(show: IncompleteShow) {
+    const all = this.episodeView === 'all' || !this.status?.result?.includesOwnedEpisodes;
     const owned = this.episodeView === 'owned';
     return show.seasons.map(season => ({
-      ...season,
-      episodes: season.episodes.filter(episode => !!episode.owned === owned),
-    })).filter(season => season.episodes.length > 0);
+      season,
+      episodes: all ? season.episodes : season.episodes.filter(episode => !!episode.owned === owned),
+    })).filter(row => row.episodes.length > 0);
   }
 
   scan(): void {

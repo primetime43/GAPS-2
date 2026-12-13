@@ -44,7 +44,8 @@
   --bs-table-bg: #303837;
 }
 
-.show-toggle {
+.show-toggle,
+.season-toggle {
   display: inline-flex;
   align-items: center;
   gap: .75rem;
@@ -58,7 +59,9 @@
 }
 
 .show-toggle:hover,
-.show-toggle:focus-visible {
+.show-toggle:focus-visible,
+.season-toggle:hover,
+.season-toggle:focus-visible {
   color: #73e5c8;
 }
 
@@ -71,7 +74,8 @@
   rotate: -45deg;
 }
 
-.show-open .show-chevron {
+.show-open .show-chevron,
+.season-open .show-chevron {
   rotate: 45deg;
 }
 
@@ -102,6 +106,18 @@
 
 .season-row {
   --bs-table-bg: #333;
+}
+
+.season-title,
+.season-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .65rem;
+}
+
+.season-counts {
+  font-variant-numeric: tabular-nums;
 }
 
 .season-action,
@@ -138,8 +154,7 @@
     padding-inline: .4rem;
   }
 
-  .season-row small {
-    display: block;
-    margin-left: 0 !important;
+  .season-title {
+    flex-direction: column;
   }
 }

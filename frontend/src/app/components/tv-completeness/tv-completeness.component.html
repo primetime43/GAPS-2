@@ -157,44 +157,61 @@
                                   <th scope="col" class="text-end"><span class="visually-hidden">Monitoring</span></th>
                                 </tr>
                               </thead>
-                              @for (season of visibleSeasons(show); track season.number) {
+                              @for (row of seasonRows(show); track row.season.number) {
+                                @let season = row.season;
+                                @let seasonOpen = expandedSeasons.has(season.number);
+                                @let seasonLabel = season.number === 0 ? 'Specials' : 'Season ' + season.number;
                                 <tbody>
-                                  <tr class="season-row">
-                                    <th scope="rowgroup">
-                                      {{ season.number === 0 ? 'Specials' : 'Season ' + season.number }}
-                                      @if (season.wholeSeason && season.number !== 0) {
-                                        <small class="text-muted fw-normal ms-2">Missing season</small>
-                                      }
+                                  <tr class="season-row" [class.season-open]="seasonOpen">
+                                    <th scope="row">
+                                      <button type="button" class="season-toggle" (click)="toggleSeason(season.number)"
+                                        [attr.aria-expanded]="seasonOpen"
+                                        [attr.aria-controls]="seasonOpen ? 'season-episodes-' + season.number : null">
+                                        <span class="show-chevron" aria-hidden="true"></span>
+                                        <span class="season-title">
+                                          <span>{{ seasonLabel }}</span>
+                                          <small class="season-counts text-muted fw-normal">
+                                            @if (result.includesOwnedEpisodes) {
+                                              <span>{{ (season.episodes.length - season.missingCount) | number }}/{{ season.episodes.length | number }} owned</span>
+                                            }
+                                            <span [class.text-warning]="season.missingCount">{{ season.missingCount | number }} missing</span>
+                                          </small>
+                                        </span>
+                                      </button>
                                     </th>
                                     <td class="d-none d-sm-table-cell"></td>
                                     <td class="d-none d-sm-table-cell"></td>
                                     <td class="text-end season-action">
                                       <button *ngIf="season.missingCount" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number)"
-                                        [disabled]="scanning || saving">Exclude season</button>
+                                        [disabled]="scanning || saving">{{ season.number === 0 ? 'Exclude specials' : 'Exclude season' }}</button>
                                     </td>
                                   </tr>
-                                  @for (episode of season.episodes; track episode.number) {
-                                    <tr>
-                                      <td>
-                                        <span class="episode-number text-muted">{{ episode.number }}</span>
-                                        {{ episode.name || 'Episode ' + episode.number }}
-                                        <div class="d-flex flex-wrap gap-2 align-items-center d-sm-none mt-1">
-                                          <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
-                                          <small class="text-muted">{{ episode.airDate }}</small>
-                                        </div>
-                                      </td>
-                                      <td class="d-none d-sm-table-cell text-muted text-nowrap">{{ episode.airDate }}</td>
-                                      <td class="d-none d-sm-table-cell">
-                                        <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
-                                      </td>
-                                      <td class="text-end episode-action">
-                                        <button *ngIf="!episode.owned" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number, episode.number)"
-                                          [attr.aria-label]="'Exclude episode ' + episode.number + (episode.name ? ': ' + episode.name : '')"
-                                          [disabled]="scanning || saving">Exclude episode</button>
-                                      </td>
-                                    </tr>
-                                  }
                                 </tbody>
+                                @if (seasonOpen) {
+                                  <tbody [id]="'season-episodes-' + season.number" [attr.aria-label]="seasonLabel + ' episodes'">
+                                    @for (episode of row.episodes; track episode.number) {
+                                      <tr>
+                                        <td>
+                                          <span class="episode-number text-muted">{{ episode.number }}</span>
+                                          {{ episode.name || 'Episode ' + episode.number }}
+                                          <div class="d-flex flex-wrap gap-2 align-items-center d-sm-none mt-1">
+                                            <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
+                                            <small class="text-muted">{{ episode.airDate }}</small>
+                                          </div>
+                                        </td>
+                                        <td class="d-none d-sm-table-cell text-muted text-nowrap">{{ episode.airDate }}</td>
+                                        <td class="d-none d-sm-table-cell">
+                                          <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
+                                        </td>
+                                        <td class="text-end episode-action">
+                                          <button *ngIf="!episode.owned" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number, episode.number)"
+                                            [attr.aria-label]="'Exclude episode ' + episode.number + (episode.name ? ': ' + episode.name : '')"
+                                            [disabled]="scanning || saving">Exclude episode</button>
+                                        </td>
+                                      </tr>
+                                    }
+                                  </tbody>
+                                }
                               } @empty {
                                 <tbody>
                                   <tr><td colspan="4" class="text-muted">No {{ episodeView }} episodes in this scan.</td></tr>

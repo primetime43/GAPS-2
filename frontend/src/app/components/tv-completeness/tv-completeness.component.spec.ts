@@ -16,10 +16,14 @@ describe('TV completeness', () => {
           tmdbId: 1, name: 'First Show', library: 'TV', year: 2020,
           missingEpisodeCount: 1, affectedSeasonCount: 1,
           seasons: [
+            { number: 0, wholeSeason: false, missingCount: 0, episodes: [
+              { number: 1, name: 'Bonus Episode', airDate: '2018-01-01', owned: true },
+            ] },
             { number: 1, wholeSeason: false, missingCount: 0, episodes: [
               { number: 1, name: 'Owned Premiere', airDate: '2019-01-01', owned: true },
             ] },
-            { number: 2, wholeSeason: true, missingCount: 1, episodes: [
+            { number: 2, wholeSeason: false, missingCount: 1, episodes: [
+              { number: 1, name: 'Owned Return', airDate: '2020-01-01', owned: true },
               { number: 3, name: 'Aired Episode', airDate: '2020-01-01', owned: false },
             ] },
           ],
@@ -85,6 +89,43 @@ describe('TV completeness', () => {
     expect(fixture.componentInstance.saving).toBeFalse();
   }));
 
+  it('collapses Specials and seasons independently and keeps counts when filtering', fakeAsync(() => {
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.show-toggle').click();
+    fixture.detectChanges();
+
+    const seasonButtons: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('.season-toggle'));
+    const specials = seasonButtons[0];
+    const seasonTwo = seasonButtons[2];
+    expect(specials.textContent).toContain('Specials');
+    expect(specials.textContent).toContain('1/1 owned');
+    expect(seasonTwo.textContent).toContain('1/2 owned');
+    expect(seasonTwo.textContent).toContain('1 missing');
+    expect(fixture.nativeElement.textContent).not.toContain('Bonus Episode');
+    expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
+
+    specials.click();
+    seasonTwo.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Bonus Episode');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+    specials.click();
+    fixture.detectChanges();
+    expect(specials.getAttribute('aria-expanded')).toBe('false');
+    expect(seasonTwo.getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.nativeElement.textContent).not.toContain('Bonus Episode');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+
+    fixture.componentInstance.episodeView = 'missing';
+    fixture.detectChanges();
+    expect(seasonTwo.textContent).toContain('1/2 owned');
+    expect(fixture.nativeElement.textContent).not.toContain('Owned Return');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+  }));
+
   it('shows exact missing episodes and restores monitoring without rescanning', fakeAsync(() => {
     const exclusion = { tmdbId: 1, name: 'First Show', season: 2, episode: 3 };
     service.setExclusion.and.returnValues(
@@ -103,6 +144,10 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     expect(show.getAttribute('aria-expanded')).toBe('true');
     expect(fixture.nativeElement.textContent).toContain('Season 2');
+    const seasons = Array.from(fixture.nativeElement.querySelectorAll('.season-toggle')) as HTMLButtonElement[];
+    seasons.find(button => button.textContent?.includes('Season 1'))!.click();
+    seasons.find(button => button.textContent?.includes('Season 2'))!.click();
+    fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
     expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
     const click = (label: string) => {
