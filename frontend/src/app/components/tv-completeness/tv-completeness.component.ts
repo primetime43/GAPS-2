@@ -4,7 +4,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { exhaustMap, takeWhile, timer } from 'rxjs';
+import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
+import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import {
   CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
@@ -12,14 +14,15 @@ import {
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent],
   templateUrl: './tv-completeness.component.html',
+  styleUrl: './tv-completeness.component.scss',
 })
 export class TvCompletenessComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   server: ActiveServer | null = null;
-  libraries: string[] = [];
-  selected = new Set<string>();
+  libraries: MediaLibrary[] = [];
+  selected: string[] = [];
   status: CompletenessStatus | null = null;
   loading = true;
   scanning = false;
@@ -27,15 +30,16 @@ export class TvCompletenessComponent implements OnInit {
   error = '';
   library = '';
   query = '';
+  expandedShow = '';
+  showExclusions = false;
 
   constructor(private activeServer: ActiveServerService, private completeness: TvCompletenessService) {}
 
   ngOnInit(): void {
     this.activeServer.getActive().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(server => {
       this.server = server;
-      this.libraries = [...new Set(server?.libraries.filter(lib => lib.type === 'show' || lib.type === 'tvshows')
-        .map(lib => lib.title))];
-      this.selected = new Set(this.libraries);
+      this.libraries = server?.libraries.filter(lib => lib.type === 'show' || lib.type === 'tvshows') ?? [];
+      this.selected = [...new Set(this.libraries.map(lib => lib.title))];
       if (server) this.watchStatus(server);
       else this.loading = false;
     });
@@ -47,13 +51,22 @@ export class TvCompletenessComponent implements OnInit {
       (!this.library || show.library === this.library) && show.name.toLowerCase().includes(query));
   }
 
-  toggleLibrary(library: string, checked: boolean): void {
-    if (checked) this.selected.add(library);
-    else this.selected.delete(library);
+  toggleLibrary(library: string): void {
+    this.selected = this.selected.includes(library)
+      ? this.selected.filter(name => name !== library)
+      : [...this.selected, library];
+  }
+
+  toggleShow(key: string): void {
+    this.expandedShow = this.expandedShow === key ? '' : key;
+  }
+
+  episodeCount(show: IncompleteShow): number {
+    return show.seasons.reduce((total, season) => total + season.episodes.length, 0);
   }
 
   scan(): void {
-    if (!this.server || this.scanning || this.saving || !this.selected.size) return;
+    if (!this.server || this.loading || this.scanning || this.saving || !this.selected.length) return;
     const server = this.server;
     this.error = '';
     this.scanning = true;

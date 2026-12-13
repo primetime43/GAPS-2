@@ -88,8 +88,13 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     tick();
     fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
+    const show = fixture.nativeElement.querySelector('.show-toggle') as HTMLButtonElement;
+    show.click();
+    fixture.detectChanges();
+    expect(show.getAttribute('aria-expanded')).toBe('true');
     expect(fixture.nativeElement.textContent).toContain('Season 2');
-    expect(fixture.nativeElement.textContent).toContain('Episode 3 · Aired Episode');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
     const click = (label: string) => {
       const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
       buttons.find(button => button.textContent?.trim() === label)!.click();
@@ -98,9 +103,12 @@ describe('TV completeness', () => {
     click('Exclude episode');
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, true);
     expect(fixture.nativeElement.textContent).toContain('1 incomplete TV show');
+    click('Exclusions (1)');
     click('Restore monitoring');
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, false);
-    expect(fixture.nativeElement.textContent).toContain('Episode 3 · Aired Episode');
+    expect(fixture.nativeElement.textContent).toContain('No monitoring exclusions.');
+    click('Results');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
     expect(service.scan).not.toHaveBeenCalled();
   }));
 });

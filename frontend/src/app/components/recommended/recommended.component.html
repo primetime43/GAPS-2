@@ -21,7 +21,6 @@
 ></app-confirm-modal>
 
 <div class="container top-margin pb-5">
-  <a routerLink="/tv-completeness" class="btn btn-outline-primary mb-3">Find missing TV seasons and episodes</a>
   <!-- Loading -->
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
@@ -46,6 +45,7 @@
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [showLibraries]="mediaType === 'movie' || tvdbEnabled" [librariesDisabled]="loadingGaps"
       libraryLabel="Libraries to check:" (libraryToggle)="toggleLibrarySelection($event)">
+      <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">TV Episodes</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
         TheTVDB is not configured.
         <a [routerLink]="['/settings/tvdb']" class="alert-link">Add your free API key in Settings</a>
