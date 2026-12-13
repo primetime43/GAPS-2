@@ -44,16 +44,22 @@ def visible_results(result, exclusions):
         if exclusion_key(tmdb_id) in exclusions:
             continue
         seasons = []
+        missing_count = 0
+        affected_seasons = 0
         for season in show['seasons']:
             number = season['number']
-            if exclusion_key(tmdb_id, number) in exclusions:
-                continue
+            season_excluded = exclusion_key(tmdb_id, number) in exclusions
             episodes = [ep for ep in season['episodes']
-                        if exclusion_key(tmdb_id, number, ep['number']) not in exclusions]
+                        if ep.get('owned') or (not season_excluded
+                                               and exclusion_key(tmdb_id, number, ep['number']) not in exclusions)]
             if episodes:
-                seasons.append({**season, 'episodes': episodes})
-        if seasons:
-            shows.append({**show, 'seasons': seasons})
+                season_missing = sum(not episode.get('owned', False) for episode in episodes)
+                seasons.append({**season, 'episodes': episodes, 'missingCount': season_missing})
+                missing_count += season_missing
+                affected_seasons += int(season_missing > 0)
+        if missing_count:
+            shows.append({**show, 'seasons': seasons, 'missingEpisodeCount': missing_count,
+                          'affectedSeasonCount': affected_seasons})
     return {**result, 'shows': shows, 'incompleteCount': len({show['tmdbId'] for show in shows})}
 
 
@@ -112,7 +118,8 @@ class TvCompletenessService:
                         continue
                     if season is None or any(
                         entry['number'] == season and
-                        (episode is None or any(ep['number'] == episode for ep in entry['episodes']))
+                        any(not ep.get('owned') and (episode is None or ep['number'] == episode)
+                            for ep in entry['episodes'])
                         for entry in show['seasons']
                     ):
                         exclusions[key] = {'tmdbId': tmdb_id, 'name': show['name'],
@@ -185,10 +192,10 @@ class TvCompletenessService:
                     continue
                 checked += 1
                 for library, record in records.items():
-                    gaps = self._missing_seasons(seasons, record['owned'])
-                    if gaps:
+                    episode_seasons = self._episode_seasons(seasons, record['owned'])
+                    if any(not episode['owned'] for season in episode_seasons for episode in season['episodes']):
                         missing.append({'tmdbId': tmdb_id, 'name': record['name'], 'year': record['year'],
-                                        'library': library, 'seasons': gaps})
+                                        'library': library, 'seasons': episode_seasons})
         if media.get_active_server() is not active:
             raise CompletenessError('The media server connection changed during the scan. Run it again.')
         return {
@@ -196,6 +203,7 @@ class TvCompletenessService:
             'checkedCount': checked,
             'uncheckedCount': len(unchecked),
             'completedAt': datetime.now(timezone.utc).isoformat(),
+            'includesOwnedEpisodes': True,
             'shows': sorted(missing, key=lambda show: (show['name'].casefold(), show['library'])),
         }
 
@@ -207,11 +215,16 @@ class TvCompletenessService:
                 for season in seasons}
 
     @staticmethod
-    def _missing_seasons(seasons, owned):
+    def _episode_seasons(seasons, owned):
         owned_seasons = {season for season, _ in owned}
-        gaps = []
-        for season, episodes in seasons.items():
-            missing = [episode for episode in episodes if (season, episode['number']) not in owned]
-            if missing:
-                gaps.append({'number': season, 'wholeSeason': season not in owned_seasons, 'episodes': missing})
-        return gaps
+        return [
+            {
+                'number': season,
+                'wholeSeason': season not in owned_seasons,
+                'episodes': [
+                    {**episode, 'owned': (season, episode['number']) in owned}
+                    for episode in episodes
+                ],
+            }
+            for season, episodes in seasons.items() if episodes
+        ]

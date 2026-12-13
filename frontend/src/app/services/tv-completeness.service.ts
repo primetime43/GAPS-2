@@ -3,16 +3,18 @@ import { Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
 import { MediaServerSource } from './active-server.service';
 
-interface MissingEpisode {
+interface Episode {
   number: number;
   name: string;
   airDate: string;
+  owned?: boolean;
 }
 
-interface MissingSeason {
+export interface EpisodeSeason {
   number: number;
   wholeSeason: boolean;
-  episodes: MissingEpisode[];
+  missingCount: number;
+  episodes: Episode[];
 }
 
 export interface IncompleteShow {
@@ -20,7 +22,9 @@ export interface IncompleteShow {
   name: string;
   year: number | null;
   library: string;
-  seasons: MissingSeason[];
+  missingEpisodeCount: number;
+  affectedSeasonCount: number;
+  seasons: EpisodeSeason[];
 }
 
 export interface EpisodeExclusion {
@@ -40,6 +44,7 @@ export interface CompletenessStatus {
     uncheckedCount: number;
     incompleteCount: number;
     completedAt: string;
+    includesOwnedEpisodes?: boolean;
     shows: IncompleteShow[];
   } | null;
 }

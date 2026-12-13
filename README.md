@@ -165,7 +165,7 @@ TV seeds can have a TMDB, TVDB, or IMDb series ID. GAPS resolves external IDs th
 
 Open **Missing > TV Episodes**, select your libraries, and run a scan. GAPS matches shows using the media server's TMDB ID or an exact IMDb lookup through TMDB. It compares season and episode numbers within each library, skips future and undated episodes, and reports how many shows couldn't be checked. Series using a different episode order from TMDB can show discrepancies.
 
-Search by show name or filter by library. Select a show to see the missing episodes grouped by season. You can exclude a show, season, or episode across the server's libraries and restore it under **Exclusions**.
+Search by show name or filter by library. Select an incomplete show to see its aired episodes by season, with **All**, **Owned**, and **Missing** views. You can exclude a show, season, or missing episode across the server's libraries and restore it under **Exclusions**.
 
 Set a cadence under **Settings > Schedule > Schedules > TV episodes**. When email notifications are enabled, each completed scheduled scan sends the number of incomplete shows.
 

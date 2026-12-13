@@ -8,8 +8,11 @@ import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import {
-  CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
+  CompletenessStatus, EpisodeExclusion, EpisodeSeason, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
+
+const EPISODE_VIEWS = ['all', 'owned', 'missing'] as const;
+type EpisodeView = typeof EPISODE_VIEWS[number];
 
 @Component({
   selector: 'app-tv-completeness',
@@ -32,6 +35,8 @@ export class TvCompletenessComponent implements OnInit {
   query = '';
   expandedShow = '';
   showExclusions = false;
+  readonly episodeViews = EPISODE_VIEWS;
+  episodeView: EpisodeView = 'all';
 
   constructor(private activeServer: ActiveServerService, private completeness: TvCompletenessService) {}
 
@@ -61,8 +66,13 @@ export class TvCompletenessComponent implements OnInit {
     this.expandedShow = this.expandedShow === key ? '' : key;
   }
 
-  episodeCount(show: IncompleteShow): number {
-    return show.seasons.reduce((total, season) => total + season.episodes.length, 0);
+  visibleSeasons(show: IncompleteShow): EpisodeSeason[] {
+    if (this.episodeView === 'all' || !this.status?.result?.includesOwnedEpisodes) return show.seasons;
+    const owned = this.episodeView === 'owned';
+    return show.seasons.map(season => ({
+      ...season,
+      episodes: season.episodes.filter(episode => !!episode.owned === owned),
+    })).filter(season => season.episodes.length > 0);
   }
 
   scan(): void {

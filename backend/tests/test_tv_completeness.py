@@ -50,12 +50,20 @@ class TvCompletenessTests(unittest.TestCase):
         result, error = self.scan()
         self.assertIsNone(error)
         self.assertEqual(result['incompleteCount'], 1)
+        self.assertTrue(result['includesOwnedEpisodes'])
         self.assertEqual(result['checkedCount'], 1)
         self.assertEqual(result['uncheckedCount'], 1)
         archive, tv = result['shows']
         self.assertEqual(archive['library'], 'Archive')
-        self.assertEqual([episode['number'] for episode in archive['seasons'][0]['episodes']], [1])
-        self.assertEqual([episode['number'] for episode in tv['seasons'][0]['episodes']], [2])
+        self.assertEqual([(ep['number'], ep['owned']) for ep in archive['seasons'][0]['episodes']],
+                         [(1, False), (2, True)])
+        self.assertEqual([(ep['number'], ep['owned']) for ep in tv['seasons'][0]['episodes']],
+                         [(1, True), (2, False)])
+        self.assertEqual(archive['seasons'][1]['missingCount'], 0)
+        self.assertTrue(archive['seasons'][1]['episodes'][0]['owned'])
+        self.assertEqual(archive['affectedSeasonCount'], 1)
+        self.assertEqual(tv['affectedSeasonCount'], 2)
+        self.assertEqual(tv['missingEpisodeCount'], 2)
         self.assertFalse(tv['seasons'][0]['wholeSeason'])
         self.assertTrue(tv['seasons'][1]['wholeSeason'])
         self.assertEqual(self.tmdb.get_tv_season_numbers.call_count, 1)
@@ -64,7 +72,10 @@ class TvCompletenessTests(unittest.TestCase):
     def test_exclusions_apply_to_saved_results_and_can_be_restored(self):
         self.scan()
         status = self.service.set_exclusion(self.scope, 42, 1, 2, True)
-        self.assertEqual([season['number'] for season in status['result']['shows'][1]['seasons']], [2])
+        tv = status['result']['shows'][1]
+        self.assertEqual(tv['affectedSeasonCount'], 1)
+        self.assertEqual([(ep['number'], ep['owned']) for ep in tv['seasons'][0]['episodes']], [(1, True)])
+        self.assertTrue(status['result']['shows'][0]['seasons'][0]['episodes'][1]['owned'])
         status = self.service.set_exclusion(self.scope, 42, 2, None, True)
         self.assertEqual([show['library'] for show in status['result']['shows']], ['Archive'])
         status = self.service.set_exclusion(self.scope, 42, None, None, True)
@@ -73,6 +84,19 @@ class TvCompletenessTests(unittest.TestCase):
         status = self.service.set_exclusion(self.scope, 42, None, None, False)
         self.assertEqual(status['result']['incompleteCount'], 1)
         self.assertIsNone(self.service.status(server_scope('emby', self.active))['result'])
+
+    def test_legacy_saved_results_keep_missing_counts_and_exclusions(self):
+        self.saved['tv_completeness_results'] = {self.scope: {
+            'shows': [{'tmdbId': 42, 'name': 'Series', 'seasons': [{
+                'number': 1, 'episodes': [{'number': 3, 'name': 'Episode 3'}],
+            }]}],
+        }}
+        result = self.service.status(self.scope)['result']
+        self.assertEqual(result['shows'][0]['missingEpisodeCount'], 1)
+        self.assertEqual(result['shows'][0]['affectedSeasonCount'], 1)
+        self.assertFalse(result.get('includesOwnedEpisodes', False))
+        status = self.service.set_exclusion(self.scope, 42, 1, 3, True)
+        self.assertEqual(status['result']['incompleteCount'], 0)
 
     def test_failed_rescan_keeps_last_results(self):
         result, _ = self.scan()

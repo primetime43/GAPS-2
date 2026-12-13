@@ -10,13 +10,22 @@ describe('TV completeness', () => {
     scanning: false, error: null, exclusions: [],
     result: {
       incompleteCount: 2, checkedCount: 3, uncheckedCount: 1,
-      libraries: ['TV', 'Archive'], completedAt: '2026-01-01T00:00:00Z',
+      libraries: ['TV', 'Archive'], completedAt: '2026-01-01T00:00:00Z', includesOwnedEpisodes: true,
       shows: [
         {
           tmdbId: 1, name: 'First Show', library: 'TV', year: 2020,
-          seasons: [{ number: 2, wholeSeason: true, episodes: [{ number: 3, name: 'Aired Episode', airDate: '2020-01-01' }] }],
+          missingEpisodeCount: 1, affectedSeasonCount: 1,
+          seasons: [
+            { number: 1, wholeSeason: false, missingCount: 0, episodes: [
+              { number: 1, name: 'Owned Premiere', airDate: '2019-01-01', owned: true },
+            ] },
+            { number: 2, wholeSeason: true, missingCount: 1, episodes: [
+              { number: 3, name: 'Aired Episode', airDate: '2020-01-01', owned: false },
+            ] },
+          ],
         },
-        { tmdbId: 2, name: 'Second Show', library: 'Archive', year: 2021, seasons: [] },
+        { tmdbId: 2, name: 'Second Show', library: 'Archive', year: 2021, seasons: [],
+          missingEpisodeCount: 1, affectedSeasonCount: 1 },
       ],
     },
   };
@@ -95,11 +104,19 @@ describe('TV completeness', () => {
     expect(show.getAttribute('aria-expanded')).toBe('true');
     expect(fixture.nativeElement.textContent).toContain('Season 2');
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+    expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
     const click = (label: string) => {
       const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
       buttons.find(button => button.textContent?.trim() === label)!.click();
       fixture.detectChanges();
     };
+    click('Owned');
+    expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
+    expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
+    expect(fixture.nativeElement.querySelector('.episode-action button')).toBeNull();
+    click('Missing');
+    expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+    expect(fixture.nativeElement.textContent).not.toContain('Owned Premiere');
     click('Exclude episode');
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, true);
     expect(fixture.nativeElement.textContent).toContain('1 incomplete TV show');
@@ -109,6 +126,8 @@ describe('TV completeness', () => {
     expect(fixture.nativeElement.textContent).toContain('No monitoring exclusions.');
     click('Results');
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
+    click('All');
+    expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
     expect(service.scan).not.toHaveBeenCalled();
   }));
 });
