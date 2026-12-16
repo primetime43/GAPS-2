@@ -357,21 +357,21 @@
       <!-- Groups -->
       <p *ngIf="!filteredGroups.length" class="text-muted">{{ 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov' | translate }}</p>
       <div *ngFor="let group of visibleGroups; trackBy: trackByGroupName" class="collection-group mb-4">
-        <div class="d-flex align-items-center mb-2">
+        <div class="collection-heading mb-2">
           <h6 class="collection-name mb-0">{{ group.name }}</h6>
           <button
             *ngIf="collectionHasUnignoredGaps(group)"
             class="btn btn-sm btn-outline-warning ms-2 collection-ignore-btn"
             [title]="'recommended.ignoreAllHelp' | translate"
             (click)="ignoreCollection(group, $event)">
-            Ignore All
+            {{ 'recommended.ignoreAll' | translate }}
           </button>
           <button
             *ngIf="showIgnored && !collectionHasUnignoredGaps(group)"
             class="btn btn-sm btn-outline-secondary ms-2 collection-ignore-btn"
             [title]="'recommended.unignoreAllHelp' | translate"
             (click)="unignoreCollection(group, $event)">
-            Unignore All
+            {{ 'recommended.unignoreAll' | translate }}
           </button>
         </div>
         <div *ngIf="resultView === 'cards' || mediaType === 'tv'" class="rec-grid">
@@ -430,25 +430,28 @@
             <caption class="visually-hidden">Movies in {{ group.name }}</caption>
             <colgroup>
               <col>
+              <col>
               <col class="result-table-year">
               <col class="result-table-status">
               <col class="result-table-actions">
             </colgroup>
-            <thead><tr><th scope="col">{{ 'common.movie' | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
+            <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ 'common.movie' | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
             <tbody>
               <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
-                <th scope="row">
-                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">
+                <td class="result-row-poster">
+                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-poster-link">
                     <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="table-poster" loading="lazy"
                       decoding="async" (load)="onPosterLoad($event)" (error)="onPosterError($event, gap)">
                     <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span>
-                    <span>{{ gap.name }}</span>
                   </a>
+                </td>
+                <th scope="row" class="result-row-title">
+                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
                 </th>
-                <td>{{ gap.year }}</td>
-                <td>{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
-                <td class="text-end text-nowrap">
-                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light me-2"
+                <td class="result-row-year">{{ gap.year }}</td>
+                <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
+                <td class="result-row-actions">
+                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
                     (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                   <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
                     [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
