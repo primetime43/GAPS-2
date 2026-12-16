@@ -1122,6 +1122,8 @@ class TmdbService:
         gaps: list[dict] = []
 
         def fetch(show: dict):
+            if not self._tv_scan.is_current(generation):
+                return show, []
             entries, error = self.find_similar_shows(
                 self._api_key or '', show['tmdbId'], owned_tmdb_ids, title_year, pages=1,
             )
@@ -1134,6 +1136,8 @@ class TmdbService:
             futures = {pool.submit(fetch, show): show for show in shows}
             for future in as_completed(futures):
                 if not self._tv_scan.is_current(generation):
+                    for pending in futures:
+                        pending.cancel()
                     return []
                 source, entries = future.result()
                 processed += 1
