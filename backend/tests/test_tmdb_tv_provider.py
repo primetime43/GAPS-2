@@ -1,0 +1,95 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from flask import Flask
+
+from app.blueprints.tvdb import tvdb_bp
+from app.blueprints.sonarr import sonarr_bp
+
+
+class _MediaService:
+    def __init__(self):
+        self.shows_cache = {}
+
+    def clear_shows_cache(self):
+        self.shows_cache = {}
+
+    def get_shows(self, name):
+        self.shows_cache[name] = {
+            'shows': [{'name': 'Owned', 'year': 2020, 'tmdbId': 10, 'tvdbId': None}],
+            'tmdbIds': [10],
+            'tvdbIds': [],
+        }
+        return self.shows_cache[name]['shows'], None
+
+
+class TmdbTvProviderRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+        self.app.config['TESTING'] = True
+        self.app.register_blueprint(tvdb_bp, url_prefix='/api/tvdb')
+        self.app.register_blueprint(sonarr_bp, url_prefix='/api/sonarr')
+        self.app.tvdb_service = Mock(is_configured=False, scan_progress={'status': 'idle'})
+        self.app.tmdb_service = Mock(api_key='tmdb-key', tv_scan_progress={'status': 'idle'})
+        self.app.sonarr_service = Mock()
+        self.media = _MediaService()
+        self.app.plex_service = self.media
+        self.app.jellyfin_service = self.media
+        self.app.emby_service = self.media
+        self.client = self.app.test_client()
+        self.config = patch(
+            'app.blueprints.tvdb.config_store.get',
+            side_effect=lambda key, default=None: (
+                {'tvMetadataProvider': 'tmdb'} if key == 'preferences' else default
+            ),
+        )
+        self.config.start()
+
+    def tearDown(self):
+        self.config.stop()
+
+    def test_scan_uses_tmdb_ids_without_a_tvdb_key(self):
+        response = self.client.post('/api/tvdb/scan', json={
+            'libraryNames': ['TV'], 'source': 'plex', 'showExisting': True,
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.app.tmdb_service.start_tv_scan.assert_called_once_with(
+            owned_shows=[{'name': 'Owned', 'year': 2020, 'tmdbId': 10, 'tvdbId': None}],
+            owned_tmdb_ids={10}, show_existing=True, library_names=['TV'],
+        )
+        self.app.tvdb_service.start_scan.assert_not_called()
+
+    def test_single_show_lookup_uses_tmdb_recommendations_and_language_aware_service(self):
+        self.app.tmdb_service.find_similar_shows.return_value = ([{
+            'tmdbId': 20, 'name': 'Related', 'year': '2021',
+            'posterUrl': None, 'overview': '', 'owned': False,
+        }], None)
+
+        response = self.client.get('/api/tvdb/show', query_string={
+            'tmdbId': 10, 'libraryNames': 'TV', 'source': 'plex',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.app.tmdb_service.find_similar_shows.assert_called_once_with(
+            'tmdb-key', 10, {10}, {'owned|2020'}, pages=3,
+        )
+        self.assertEqual(response.json['gaps'][0]['tmdbId'], 20)
+        self.assertEqual(response.json['gaps'][0]['franchiseName'], 'TMDB Recommendations')
+        self.app.tmdb_service.get_tv_external_ids_batch.assert_not_called()
+
+    def test_sonarr_resolves_tmdb_id_only_when_a_show_is_added(self):
+        self.app.tmdb_service.get_tv_external_ids.return_value = {'tvdbId': 200}
+        self.app.sonarr_service.add_series.return_value = (True, 'Added')
+
+        response = self.client.post('/api/sonarr/add', json={'tmdb_id': 20, 'title': 'Related'})
+
+        self.assertEqual(response.status_code, 200)
+        self.app.tmdb_service.get_tv_external_ids.assert_called_once_with(20)
+        self.app.sonarr_service.add_series.assert_called_once_with(
+            200, title='Related', source='', server='', library_names=[], root_folder_path='',
+        )
+
+
+if __name__ == '__main__':
+    unittest.main()

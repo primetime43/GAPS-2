@@ -23,6 +23,7 @@ export interface UserPreferences {
   hideOwnedByDefault: boolean;
   hideFutureReleasesByDefault: boolean;
   language: string;
+  tvMetadataProvider: 'tvdb' | 'tmdb';
   posterPrefetch: boolean;
   imageCacheEnabled: boolean;
   mediaServerTimeout: number;
@@ -49,6 +50,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hideOwnedByDefault: false,
   hideFutureReleasesByDefault: false,
   language: 'en',
+  tvMetadataProvider: 'tvdb',
   posterPrefetch: false,
   imageCacheEnabled: false,
   mediaServerTimeout: 30,

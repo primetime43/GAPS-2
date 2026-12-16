@@ -18,6 +18,7 @@ import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { ScanHistoryService } from '../../services/scan-history.service';
 import { TmdbService, TmdbGenre } from '../../services/tmdb/tmdb.service';
 import { environment } from '../../../environments/environment';
+import { I18nService } from '../../services/i18n.service';
 
 type MediaType = 'movie' | 'tv';
 // "Downloaders" — the *arr integration a gap can be sent to. Movies → Radarr,
@@ -284,8 +285,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   activeServerName = '';
   downloaderLibraries: string[] = [];
 
-  // TheTVDB availability (TV mode)
+  // Selected metadata-provider availability (TV mode)
   tvdbEnabled = false;
+  tvProvider: 'tvdb' | 'tmdb' = 'tvdb';
 
   // UI
   loading = true;
@@ -325,6 +327,37 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   get lastCheckedAt(): string | null {
     return this.completedScans.get(this.scanKey(this.selectedLibraries))?.completedAt ?? null;
+  }
+
+  get freshScanMessage(): string {
+    const provider = this.mediaType === 'tv' && this.tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB';
+    return this.i18n.translate(
+      this.mediaType === 'tv' ? 'recommended.fullRescanTvMessage' : 'recommended.fullRescanMovieMessage',
+      { provider },
+    );
+  }
+
+  get resultsTitle(): string {
+    if (this.selectedItem) {
+      const key = this.mediaType === 'movie'
+        ? 'recommended.collectionFor'
+        : this.tvProvider === 'tmdb' ? 'recommended.recommendationsFor' : 'recommended.franchiseFor';
+      return this.i18n.translate(key, {
+        title: this.selectedItem.name,
+        year: this.selectedItem.year,
+      });
+    }
+    return this.i18n.translate(
+      this.mediaType === 'tv' ? 'recommended.foundMissingShows' : 'recommended.foundMissingMovies',
+      { count: this.missingCount },
+    );
+  }
+
+  browseItemAriaLabel(item: BrowseItem): string {
+    const key = this.mediaType === 'movie'
+      ? 'recommended.checkCollectionAria'
+      : this.tvProvider === 'tmdb' ? 'recommended.checkRecommendationsAria' : 'recommended.checkFranchiseAria';
+    return this.i18n.translate(key, { title: item.name });
   }
 
   get scanDisabled(): boolean {
@@ -385,6 +418,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     private gapView: GapViewService,
     private tmdbService: TmdbService,
     private scanHistoryService: ScanHistoryService,
+    private i18n: I18nService,
     private router: Router,
     private zone: NgZone,
   ) {}
@@ -552,13 +586,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.refreshDownloaderStatus('radarr');
     this.refreshDownloaderStatus('sonarr');
     this.tvdb.getConfig().pipe(catchError(() => of(null))).subscribe(cfg => {
-      this.tvdbEnabled = !!(cfg && cfg.enabled);
+      this.tvdbEnabled = !!(cfg && (cfg.selected_enabled ?? cfg.enabled));
+      if (cfg) this.tvProvider = cfg.provider || 'tvdb';
     });
 
     this.preferencesService.load().pipe(
       catchError(() => of(null))
     ).subscribe((prefs) => {
       if (prefs) {
+        this.tvProvider = prefs.tvMetadataProvider || 'tvdb';
+        if (this.mediaType === 'tv') this.loadIgnored();
         this.itemsPerPage = prefs.moviesPerPage || 50;
         this.view = prefs.hideOwnedByDefault ? 'missing' : 'all';
         this.showFuture = !prefs.hideFutureReleasesByDefault;
@@ -592,7 +629,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private loadIgnored(): void {
     this.ignoredIds = new Set();
-    const src$ = this.mediaType === 'tv' ? this.tvdb.getIgnored() : this.recommendationService.getIgnored();
+    const src$ = this.mediaType === 'tv' ? this.tvdb.getIgnored(this.tvProvider) : this.recommendationService.getIgnored();
     src$.pipe(catchError(() => of([])), takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe(ids => {
       this.ignoredIds = new Set(ids);
       this.applyFilter();
@@ -722,6 +759,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           this.mediaChanged$.next();
           this.pendingIgnoreGap = null;
           this.applyLibraryFilter();
+          this.loadIgnored();
+        }
+        if (resp.mediaType === 'tv' && resp.provider) {
+          this.tvProvider = resp.provider;
           this.loadIgnored();
         }
         // Reflect the scan's libraries in the toolbar (browse list stays empty
@@ -996,7 +1037,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         percent,
         currentLabel: phase === 'shows' ? (p.current_show || '') : '',
         groupsFound: p.franchises_found || 0,
-        groupsLabel: 'franchises found',
+        groupsLabel: this.i18n.translate(this.tvProvider === 'tmdb'
+          ? 'recommended.recommendationGroupsChecked'
+          : 'recommended.franchisesFound'),
       };
     }
 
@@ -1057,14 +1100,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.downloaderLibraries = [...this.selectedLibraries];
 
     if (this.mediaType === 'tv') {
-      const tvdbId = this.selectedItem.tvdbId;
-      if (typeof tvdbId !== 'number') {
-        this.errorMessage = `"${this.selectedItem.name}" has no TheTVDB ID, so its franchise can't be looked up.`;
+      const providerId = this.tvProvider === 'tmdb' ? this.selectedItem.tmdbId : this.selectedItem.tvdbId;
+      if (typeof providerId !== 'number') {
+        const providerName = this.tvProvider === 'tmdb' ? 'TMDB' : 'TheTVDB';
+        this.errorMessage = this.i18n.translate('recommended.missingProviderId', {
+          title: this.selectedItem.name,
+          provider: providerName,
+        });
         this.loadingGaps = false;
         return;
       }
       const libs = [...this.selectedLibraries];
-      this.tvdb.getShowGaps(tvdbId, libs, true, this.activeSource, this.selectedTvListId)
+      const request = this.tvProvider === 'tmdb'
+        ? this.tvdb.getShowGaps(providerId, libs, true, this.activeSource, null, 'tmdb')
+        : this.tvdb.getShowGaps(providerId, libs, true, this.activeSource, this.selectedTvListId);
+      request
         .pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: (result) => {
           this.customTvLists = result.customLists;
@@ -1111,7 +1161,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (!Array.isArray(raw)) return [];
     if (this.mediaType === 'tv') {
       return raw.map(g => ({
-        id: g.tvdbId,
+        id: this.tvProvider === 'tmdb' ? g.tmdbId : g.tvdbId,
         name: g.name,
         year: g.year,
         releaseDate: g.releaseDate,
@@ -1119,9 +1169,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         overview: g.overview || '',
         groupName: g.franchiseName || 'Unknown franchise',
         owned: !!g.owned,
-        externalUrl: g.slug ? `https://thetvdb.com/series/${g.slug}` : `https://thetvdb.com/dereferrer/series/${g.tvdbId}`,
+        externalUrl: this.tvProvider === 'tmdb'
+          ? `https://www.themoviedb.org/tv/${g.tmdbId}`
+          : g.slug ? `https://thetvdb.com/series/${g.slug}` : `https://thetvdb.com/dereferrer/series/${g.tvdbId}`,
         radarrEligible: false,
-        sonarrEligible: !!g.tvdbId,
+        sonarrEligible: !!g.tvdbId || (this.tvProvider === 'tmdb' && !!g.tmdbId),
+        tmdbId: g.tmdbId,
+        tvdbId: g.tvdbId,
+        imdbId: g.imdbId,
       }));
     }
     return raw.map(g => ({
@@ -1369,16 +1424,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private ignoreAdd(id: number) {
-    return this.mediaType === 'tv' ? this.tvdb.addIgnored(id) : this.recommendationService.addIgnored(id);
+    return this.mediaType === 'tv' ? this.tvdb.addIgnored(id, this.tvProvider) : this.recommendationService.addIgnored(id);
   }
   private ignoreAddBulk(ids: number[]) {
-    return this.mediaType === 'tv' ? this.tvdb.addIgnoredBulk(ids) : this.recommendationService.addIgnoredBulk(ids);
+    return this.mediaType === 'tv' ? this.tvdb.addIgnoredBulk(ids, this.tvProvider) : this.recommendationService.addIgnoredBulk(ids);
   }
   private ignoreRemove(id: number) {
-    return this.mediaType === 'tv' ? this.tvdb.removeIgnored(id) : this.recommendationService.removeIgnored(id);
+    return this.mediaType === 'tv' ? this.tvdb.removeIgnored(id, this.tvProvider) : this.recommendationService.removeIgnored(id);
   }
   private ignoreRemoveBulk(ids: number[]) {
-    return this.mediaType === 'tv' ? this.tvdb.removeIgnoredBulk(ids) : this.recommendationService.removeIgnoredBulk(ids);
+    return this.mediaType === 'tv' ? this.tvdb.removeIgnoredBulk(ids, this.tvProvider) : this.recommendationService.removeIgnoredBulk(ids);
   }
 
   clearResults(): void {
@@ -1570,10 +1625,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         getConfig: () => this.sonarrService.getConfig(),
         ownedIds: () => this.sonarrService.getLibraryTvdbIds().pipe(
           map(res => res.tvdb_ids || []), catchError(() => of([] as number[]))),
-        add: (gap: Gap) => this.sonarrService.addSeries(gap.id, gap.name, {
-          source: this.activeSource, server: this.activeServerName,
-          library_names: this.downloaderLibraries,
-        }),
+        add: (gap: Gap) => {
+          const context = {
+            source: this.activeSource, server: this.activeServerName,
+            library_names: this.downloaderLibraries,
+          };
+          return this.tvProvider === 'tmdb'
+            ? this.sonarrService.addSeries(gap.tvdbId || 0, gap.name, context, gap.tmdbId)
+            : this.sonarrService.addSeries(gap.tvdbId || gap.id, gap.name, context);
+        },
         eligible: (gap: Gap) => gap.sonarrEligible,
       };
     }

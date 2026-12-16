@@ -91,9 +91,10 @@ export class SonarrService {
     return this.http.get<SonarrLibrary[]>(`${environment.apiUrl}/sonarr/libraries`);
   }
 
-  addSeries(tvdbId: number, title: string, context?: SonarrAddContext): Observable<ApiMessage> {
+  addSeries(tvdbId: number, title: string, context?: SonarrAddContext, tmdbId?: number): Observable<ApiMessage> {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/sonarr/add`, {
       tvdb_id: tvdbId,
+      tmdb_id: tmdbId,
       title,
       ...context,
     });

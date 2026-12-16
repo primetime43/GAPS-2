@@ -11,10 +11,16 @@ export interface TvdbConfig {
   api_key: string;
   pin: string;
   language: string;
+  provider?: 'tvdb' | 'tmdb';
+  tvdb_enabled?: boolean;
+  tmdb_enabled?: boolean;
+  selected_enabled?: boolean;
 }
 
 export interface TvdbGap {
   tvdbId: number;
+  tmdbId?: number;
+  imdbId?: string;
   name: string;
   year: string | number;
   releaseDate?: string;
@@ -97,14 +103,16 @@ export class TvdbService {
   }
 
   getShowGaps(
-    tvdbId: number,
+    providerId: number,
     libraryNames: string[],
     showExisting: boolean,
     source: string = 'plex',
     listId: number | null = null,
+    provider: 'tvdb' | 'tmdb' = 'tvdb',
   ): Observable<TvdbShowGaps> {
     let params = new HttpParams()
-      .set('tvdbId', tvdbId.toString())
+      .set(provider === 'tmdb' ? 'tmdbId' : 'tvdbId', providerId.toString())
+      .set('provider', provider)
       .set('showExisting', showExisting.toString())
       .set('source', source);
     if (listId !== null) params = params.set('listId', listId.toString());
@@ -128,25 +136,29 @@ export class TvdbService {
     return this.http.post<{ cancelled: boolean }>(`${environment.apiUrl}/tvdb/scan/cancel`, {});
   }
 
-  getIgnored(): Observable<number[]> {
+  getIgnored(provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<number[]> {
     return this.http
-      .get<{ ignored: number[] }>(`${environment.apiUrl}/tvdb/ignored`)
+      .get<{ ignored: number[] }>(`${environment.apiUrl}/tvdb/ignored`, { params: { provider } })
       .pipe(map((res) => res.ignored));
   }
 
-  addIgnored(tvdbId: number): Observable<any> {
-    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, { tvdbId });
+  addIgnored(id: number, provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, provider === 'tmdb'
+      ? { provider, tmdbId: id } : { provider, tvdbId: id });
   }
 
-  addIgnoredBulk(tvdbIds: number[]): Observable<any> {
-    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, { tvdbIds });
+  addIgnoredBulk(ids: number[], provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, provider === 'tmdb'
+      ? { provider, tmdbIds: ids } : { provider, tvdbIds: ids });
   }
 
-  removeIgnored(tvdbId: number): Observable<any> {
-    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: { tvdbId } });
+  removeIgnored(id: number, provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: provider === 'tmdb'
+      ? { provider, tmdbId: id } : { provider, tvdbId: id } });
   }
 
-  removeIgnoredBulk(tvdbIds: number[]): Observable<any> {
-    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: { tvdbIds } });
+  removeIgnoredBulk(ids: number[], provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: provider === 'tmdb'
+      ? { provider, tmdbIds: ids } : { provider, tvdbIds: ids } });
   }
 }

@@ -106,8 +106,11 @@ def get_series():
 def add_series():
     data = request.get_json() or {}
     tvdb_id = data.get('tvdb_id')
+    tmdb_id = data.get('tmdb_id')
+    if (not isinstance(tvdb_id, int) or tvdb_id <= 0) and isinstance(tmdb_id, int) and tmdb_id > 0:
+        tvdb_id = current_app.tmdb_service.get_tv_external_ids(tmdb_id).get('tvdbId')
     if not isinstance(tvdb_id, int) or tvdb_id <= 0:
-        return jsonify(error='tvdb_id is required'), 400
+        return jsonify(error='This TMDB show has no TheTVDB ID available for Sonarr'), 400
 
     title = data.get('title', '')
     source = data.get('source', '')

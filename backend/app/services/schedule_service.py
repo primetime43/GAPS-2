@@ -276,16 +276,26 @@ class ScheduleService:
         server = ''
         try:
             logger.info("Scheduled TV scan started for libraries %s (source=%s)", library_names, source)
+            provider = (config_store.get('preferences', {}) or {}).get('tvMetadataProvider', 'tvdb')
+            provider = provider if provider in ('tvdb', 'tmdb') else 'tvdb'
             tvdb = self._app.tvdb_service
+            tmdb = self._app.tmdb_service
             media_service = self._get_media_service(source)
             active = media_service.get_active_server()
             server = active.get('server', '') if isinstance(active, dict) else ''
 
-            if not tvdb.is_configured:
+            if provider == 'tvdb' and not tvdb.is_configured:
                 logger.warning("Scheduled TV scan skipped: TheTVDB not configured")
                 self._record_last_run(
                     status='skipped', libraries=library_names, source=source, server=server,
-                    message='TheTVDB not configured', media_type='tv',
+                    message='TheTVDB not configured', media_type='tv', provider=provider,
+                )
+                return
+            if provider == 'tmdb' and not tmdb.api_key:
+                logger.warning("Scheduled TV scan skipped: TMDB not configured")
+                self._record_last_run(
+                    status='skipped', libraries=library_names, source=source, server=server,
+                    message='TMDB not configured', media_type='tv', provider=provider,
                 )
                 return
 
@@ -293,7 +303,7 @@ class ScheduleService:
             # loaded; merge owned shows across all selected libraries.
             cache, error = load_library_cache(media_service, library_names, 'tv', refresh=True)
             if error:
-                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv')
+                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv', provider=provider)
                 return
 
             owned_shows: list[dict] = []
@@ -302,24 +312,27 @@ class ScheduleService:
             for name in library_names:
                 data = cache.get(name, {})
                 for show in data.get('shows', []):
-                    key = show.get('tvdbId') or f"{show.get('name')}|{show.get('year')}"
+                    key = show.get('tmdbId' if provider == 'tmdb' else 'tvdbId') or f"{show.get('name')}|{show.get('year')}"
                     if key not in seen_keys:
                         seen_keys.add(key)
                         owned_shows.append(show)
-                owned_ids.update(data.get('tvdbIds', []))
+                owned_ids.update(data.get('tmdbIds' if provider == 'tmdb' else 'tvdbIds', []))
 
             if owned_shows and not owned_ids:
-                logger.warning("Scheduled TV scan skipped: libraries %s have no shows with TheTVDB IDs", library_names)
+                logger.warning("Scheduled TV scan skipped: libraries %s have no shows with %s IDs", library_names, provider.upper())
                 self._record_last_run(
                     status='skipped', libraries=library_names, source=source, server=server,
-                    message='libraries have no shows with TheTVDB IDs',
-                    media_type='tv',
+                    message=f'libraries have no shows with {"TMDB" if provider == "tmdb" else "TheTVDB"} IDs',
+                    media_type='tv', provider=provider,
                 )
                 return
 
-            gaps = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
+            gaps = (tmdb.find_tv_recommendation_gaps(owned_shows, owned_ids, show_existing=True)
+                    if provider == 'tmdb'
+                    else tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True))
             try:
                 config_store.put('last_tv_scan', {
+                    'provider': provider,
                     'gaps': gaps,
                     'total_owned': len(owned_ids),
                     'libraries': library_names,
@@ -329,7 +342,7 @@ class ScheduleService:
                 logger.warning("Failed to persist last_tv_scan: %s", e)
 
             missing = [g for g in (gaps or []) if not g.get('owned')]
-            missing = scan_history.actionable_missing('tv', missing)
+            missing = scan_history.actionable_missing('tv', missing, provider)
             franchises = len(set(g['franchiseName'] for g in missing)) if missing else 0
             logger.info(
                 "Scheduled TV scan complete for %s: %d missing across %d franchises",
@@ -338,7 +351,7 @@ class ScheduleService:
             self._record_last_run(
                 status='success', libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
-                gaps=missing,
+                gaps=missing, provider=provider,
             )
             if not owned_shows:
                 return
@@ -347,7 +360,7 @@ class ScheduleService:
             )
         except Exception as e:
             logger.exception("Scheduled TV scan crashed unexpectedly")
-            self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(e), media_type='tv')
+            self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(e), media_type='tv', provider=locals().get('provider'))
 
     # -- Run history --
 
@@ -363,6 +376,7 @@ class ScheduleService:
         gaps: list[dict] | None = None,
         source: str = '',
         server: str = '',
+        provider: str | None = None,
     ) -> None:
         timestamp = datetime.now(timezone.utc).isoformat()
         entry = {
@@ -376,6 +390,7 @@ class ScheduleService:
             'collections': collections,
             'message': message,
             'mediaType': media_type,
+            'provider': provider,
         }
         try:
             with _HISTORY_LOCK:
@@ -397,6 +412,7 @@ class ScheduleService:
             status=status,
             trigger='scheduled',
             message=message,
+            provider=provider,
             completed_at=timestamp,
             gaps=gaps,
         )

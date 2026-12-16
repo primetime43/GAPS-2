@@ -391,6 +391,7 @@ class PlexService:
 
             show_data = []
             tvdb_ids = []
+            tmdb_ids = []
 
             for show in shows:
                 imdb_id = None
@@ -430,12 +431,15 @@ class PlexService:
                 })
                 if tvdb_id:
                     tvdb_ids.append(tvdb_id)
+                if tmdb_id:
+                    tmdb_ids.append(tmdb_id)
 
             if not fresh:
                 with self._shows_cache_lock:
                     self._shows_cache[library_name] = {
                         'shows': show_data,
                         'tvdbIds': tvdb_ids,
+                        'tmdbIds': tmdb_ids,
                     }
 
             return show_data, None
