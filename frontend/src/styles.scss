@@ -74,6 +74,11 @@ hr.thin {
   background-color: #343a40;
 }
 
+.segmented-control > .btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
 .text-muted {
   color: #999 !important;
 }
