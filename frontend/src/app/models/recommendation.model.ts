@@ -8,6 +8,7 @@ export interface CollectionGap {
   posterUrl: string | null;
   overview: string;
   collectionName: string;
+  libraries?: string[];
   owned: boolean;
   voteAverage?: number;
   voteCount?: number;
@@ -27,6 +28,7 @@ export interface Gap {
   posterUrl: string | null;
   overview: string;
   groupName: string;     // collection name (movies) or franchise name (TV)
+  libraries?: string[];  // scanned movie libraries that discovered this collection
   owned: boolean;
   externalUrl: string;   // TMDB or TheTVDB page for the title
   radarrEligible: boolean; // movies → Radarr

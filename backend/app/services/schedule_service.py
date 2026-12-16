@@ -220,14 +220,17 @@ class ScheduleService:
 
             owned_movies: list[dict] = []
             owned_ids: set = set()
-            seen_keys: set = set()
+            seen_movies: dict = {}
             for name in library_names:
                 data = cache.get(name, {})
                 for movie in data.get('movies', []):
                     key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        owned_movies.append(movie)
+                    if key not in seen_movies:
+                        tagged = {**movie, 'libraries': [name]}
+                        seen_movies[key] = tagged
+                        owned_movies.append(tagged)
+                    elif name not in seen_movies[key]['libraries']:
+                        seen_movies[key]['libraries'].append(name)
                 owned_ids.update(data.get('tmdbIds', []))
 
             gaps, error = tmdb.find_collection_gaps(

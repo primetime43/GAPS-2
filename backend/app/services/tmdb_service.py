@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import requests
 from app.services import config_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
@@ -597,6 +597,7 @@ class TmdbService:
         owned_tmdb_ids: set[int],
         show_existing: bool,
         owned_title_year: set[str] | None = None,
+        libraries: set[str] | None = None,
     ) -> list[dict]:
         """Build gap entry dicts from collection data.
 
@@ -622,6 +623,8 @@ class TmdbService:
             # filters. Scheduled notifications apply their thresholds separately.
             poster = part.get("poster_path")
             release_date = part.get("release_date") or ""
+            if not is_owned and (not release_date or release_date > date.today().isoformat()):
+                continue
             entries.append({
                 "tmdbId": part_id,
                 "name": part.get("title", "Unknown"),
@@ -630,6 +633,7 @@ class TmdbService:
                 "posterUrl": f"{self._image_base_url}{poster}" if poster else None,
                 "overview": part.get("overview", ""),
                 "collectionName": collection_name,
+                "libraries": sorted(libraries or []),
                 "owned": is_owned,
                 "voteAverage": part.get("vote_average") or 0,
                 "voteCount": part.get("vote_count") or 0,
@@ -741,7 +745,8 @@ class TmdbService:
             return None
         # Old scans discarded low-rated titles. Rebuild once using the warm
         # cache instead of carrying an incomplete result set into quick updates.
-        if not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled'):
+        if (not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled')
+                or not prior.get('release_filter_complete') or not prior.get('library_provenance_complete')):
             return None
         if not isinstance(prior.get('gaps'), list) or not isinstance(prior.get('owned_keys'), list):
             return None
@@ -805,6 +810,8 @@ class TmdbService:
                 'owned_keys': [self._movie_key(m) for m in owned_movies],
                 'rating_filter_complete': True,
                 'ownership_reconciled': True,
+                'release_filter_complete': True,
+                'library_provenance_complete': True,
             })
         except OSError as e:
             logger.warning("Failed to persist last_scan: %s", e)
@@ -897,7 +904,7 @@ class TmdbService:
                 processed['n'] += 1
                 done = processed['n']
             self._scan.update(generation, processed=done, current_movie=movie.get('name', ''))
-            return tmdb_id, collection_id
+            return tmdb_id, collection_id, set(movie.get('libraries') or [])
 
         # Phase 1: resolve ids + collection membership for every owned movie.
         with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
@@ -907,30 +914,35 @@ class TmdbService:
             return [], None
 
         collection_ids: set[int] = set()
+        collection_libraries: dict[int, set[str]] = {}
         for result in results:
             if not result:
                 continue
-            tmdb_id, collection_id = result
+            tmdb_id, collection_id, movie_libraries = result
             if tmdb_id:
                 owned_tmdb_ids.add(tmdb_id)
             if collection_id:
                 collection_ids.add(collection_id)
+                collection_libraries.setdefault(collection_id, set()).update(movie_libraries)
         self._scan.update(generation, collections_found=len(collection_ids))
 
         # Phase 2: fetch the unique collections concurrently, then build gaps
         # against the now-complete owned set.
         def fetch_collection(collection_id: int):
             if not self._scan.is_current(generation):
-                return None
-            return self._get_collection(api_key, collection_id)
+                return collection_id, None
+            return collection_id, self._get_collection(api_key, collection_id)
 
         with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
             coll_datas = list(pool.map(fetch_collection, collection_ids))
 
         gaps: list[dict] = []
-        for coll_data in coll_datas:
+        for collection_id, coll_data in coll_datas:
             if coll_data:
-                gaps.extend(self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing))
+                gaps.extend(self._build_gap_entries(
+                    coll_data, owned_tmdb_ids, show_existing,
+                    libraries=collection_libraries.get(collection_id),
+                ))
 
         gaps.sort(key=lambda g: (g["collectionName"], g["year"]))
         self._save_collection_cache()
@@ -970,6 +982,7 @@ class TmdbService:
         self._scan.update(generation, total=len(new_movies), processed=0)
 
         affected_collection_ids: set[int] = set()
+        affected_collection_libraries: dict[int, set[str]] = {}
         for i, movie in enumerate(new_movies):
             if not self._scan.is_current(generation):
                 break
@@ -989,6 +1002,7 @@ class TmdbService:
             collection_id = self._get_collection_id(api_key, tmdb_id)
             if collection_id:
                 affected_collection_ids.add(collection_id)
+                affected_collection_libraries.setdefault(collection_id, set()).update(movie.get('libraries') or [])
 
         self._scan.update(generation, collections_found=len(affected_collection_ids))
 
@@ -1002,8 +1016,16 @@ class TmdbService:
             if not coll_data:
                 continue
             affected_names.add(coll_data.get("name", "Unknown Collection"))
+            previous_libraries = {
+                library for gap in prior_gaps
+                if gap.get('collectionName') == coll_data.get("name", "Unknown Collection")
+                for library in gap.get('libraries', [])
+            }
             rebuilt.extend(
-                self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing, owned_title_year))
+                self._build_gap_entries(
+                    coll_data, owned_tmdb_ids, show_existing, owned_title_year,
+                    previous_libraries | affected_collection_libraries.get(collection_id, set()),
+                ))
 
         # Collections untouched by additions retain their previous entries.
         merged: list[dict] = [g for g in prior_gaps if g.get("collectionName") not in affected_names]
