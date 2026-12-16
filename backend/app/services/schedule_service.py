@@ -331,7 +331,7 @@ class ScheduleService:
                     if provider == 'tmdb'
                     else tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True))
             try:
-                config_store.put('last_tv_scan', {
+                config_store.put(f'last_tv_scan_{provider}', {
                     'provider': provider,
                     'gaps': gaps,
                     'total_owned': len(owned_ids),

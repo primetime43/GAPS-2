@@ -62,6 +62,21 @@ class ScanProgressTests(unittest.TestCase):
         self.assertEqual(tvdb.snapshot['status'], 'done')
         self.assertEqual(tmdb.snapshot['status'], 'idle')
 
+    def test_both_providers_restore_after_one_writes_a_separate_snapshot(self):
+        stored = {
+            'last_tv_scan': {'gaps': [{'tvdbId': 20}]},
+            'last_tv_scan_tmdb': {'provider': 'tmdb', 'gaps': [{'tmdbId': 10}]},
+        }
+        with patch('app.services.scan_progress.config_store.get', side_effect=stored.get):
+            tvdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan_tvdb', seed_provider='tvdb',
+            )
+            tmdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan_tmdb', seed_provider='tmdb',
+            )
+        self.assertEqual(tvdb.snapshot['gaps'], [{'tvdbId': 20}])
+        self.assertEqual(tmdb.snapshot['gaps'], [{'tmdbId': 10}])
+
     @patch('app.services.scan_history.record')
     def test_errors_from_cancelled_workers_do_not_create_failed_history(self, record):
         for cls in (TmdbService, TvdbService):

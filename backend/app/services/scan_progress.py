@@ -51,6 +51,8 @@ class ScanProgressTracker:
     def _initial_progress(self) -> dict:
         progress = self._base_progress()
         last = config_store.get(self._seed_key)
+        if last is None and self._seed_provider and self._seed_key != 'last_tv_scan':
+            last = config_store.get('last_tv_scan')
         if last and self._seed_provider:
             # Provider-less TV scan records predate the provider selector and
             # were always produced by TheTVDB.

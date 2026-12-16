@@ -118,7 +118,7 @@ class LibraryWorkflowTests(unittest.TestCase):
         scheduler._run_movie_scan(['Empty'], 'plex')
         self.assertEqual(self.app.tmdb_service.persist_last_scan.call_args.args[0], [])
         scheduler._run_tv_scan(['Empty'], 'plex')
-        self.assertEqual(put.call_args.args[0], 'last_tv_scan')
+        self.assertEqual(put.call_args.args[0], 'last_tv_scan_tvdb')
         self.assertEqual(put.call_args.args[1]['gaps'], [])
         self.assertEqual([call.kwargs['status'] for call in scheduler._record_last_run.call_args_list],
                          ['success', 'success'])
