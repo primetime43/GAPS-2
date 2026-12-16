@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import requests
 
+from app.models.language import normalize_language
 from app.services import config_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
 
@@ -108,7 +109,7 @@ class TvdbService:
 
     @staticmethod
     def _preferred_language() -> str:
-        language = (config_store.get('preferences', {}) or {}).get('language', 'en')
+        language = normalize_language((config_store.get('preferences', {}) or {}).get('language'))
         return _PREFERENCE_TO_TVDB_LANGUAGE.get(language, 'eng')
 
     def reload_preferences(self) -> None:

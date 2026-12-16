@@ -7,6 +7,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 import requests
+
+from app.models.language import normalize_language
 from app.services import config_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
 
@@ -151,7 +153,7 @@ class TmdbService:
 
     def _apply_preferences(self) -> None:
         prefs = config_store.get('preferences', {})
-        self._language = prefs.get('language', 'en')
+        self._language = normalize_language(prefs.get('language'))
         self._quality_filter_enabled = bool(prefs.get('qualityFilterEnabled', False))
         try:
             self._min_rating = float(prefs.get('minRating', 0) or 0)

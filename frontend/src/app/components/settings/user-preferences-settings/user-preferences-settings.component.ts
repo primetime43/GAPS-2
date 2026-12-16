@@ -20,20 +20,7 @@ export class UserPreferencesSettingsComponent implements OnInit {
 
   languages = [
     { code: 'en', nameKey: 'language.en' },
-    { code: 'es', nameKey: 'language.es' },
     { code: 'fr', nameKey: 'language.fr' },
-    { code: 'de', nameKey: 'language.de' },
-    { code: 'it', nameKey: 'language.it' },
-    { code: 'pt', nameKey: 'language.pt' },
-    { code: 'ja', nameKey: 'language.ja' },
-    { code: 'ko', nameKey: 'language.ko' },
-    { code: 'zh', nameKey: 'language.zh' },
-    { code: 'ru', nameKey: 'language.ru' },
-    { code: 'nl', nameKey: 'language.nl' },
-    { code: 'sv', nameKey: 'language.sv' },
-    { code: 'da', nameKey: 'language.da' },
-    { code: 'no', nameKey: 'language.no' },
-    { code: 'pl', nameKey: 'language.pl' },
   ];
 
   pageSizeOptions = [25, 50, 100, 200];

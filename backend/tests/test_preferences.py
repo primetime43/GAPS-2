@@ -52,6 +52,24 @@ class PreferencesTests(unittest.TestCase):
         self.app.tmdb_service.reload_preferences.assert_called_once_with()
         self.app.tvdb_service.reload_preferences.assert_called_once_with()
 
+    def test_unsupported_saved_language_falls_back_to_english(self):
+        self.saved['preferences']['language'] = 'es'
+
+        response = self.client.get('/api/preferences')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['language'], 'en')
+
+    def test_unsupported_language_cannot_be_saved(self):
+        response = self.client.post('/api/preferences', json={'language': 'es'})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Unsupported language', response.json['error'])
+        self.assertEqual(self.saved['preferences']['language'], 'fr')
+        self.put.assert_not_called()
+        self.app.tmdb_service.reload_preferences.assert_not_called()
+        self.app.tvdb_service.reload_preferences.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

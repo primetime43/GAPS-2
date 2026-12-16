@@ -99,9 +99,10 @@ describe('UserPreferencesSettingsComponent', () => {
   }));
 
   it('should have expected language options', () => {
-    expect(component.languages.length).toBeGreaterThan(5);
-    expect(component.languages.some(l => l.code === 'en' && l.nameKey === 'language.en')).toBeTrue();
-    expect(component.languages.some(l => l.code === 'fr' && l.nameKey === 'language.fr')).toBeTrue();
+    expect(component.languages).toEqual([
+      { code: 'en', nameKey: 'language.en' },
+      { code: 'fr', nameKey: 'language.fr' },
+    ]);
   });
 
   it('should have expected page size options', () => {
