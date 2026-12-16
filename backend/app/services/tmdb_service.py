@@ -126,7 +126,7 @@ class TmdbService:
         )
         self._tv_scan = ScanProgressTracker(
             extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
-            seed_key='last_tv_scan',
+            seed_key='last_tv_scan_tmdb',
             seed_provider='tmdb',
         )
 
@@ -1197,7 +1197,7 @@ class TmdbService:
                 generation, gaps=gaps, total_owned=len(owned_tmdb_ids), completed_at=completed_at,
             ):
                 return
-            config_store.put('last_tv_scan', {
+            config_store.put('last_tv_scan_tmdb', {
                 'provider': 'tmdb', 'gaps': gaps, 'total_owned': len(owned_tmdb_ids),
                 'libraries': libraries, 'completed_at': completed_at,
             })

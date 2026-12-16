@@ -82,7 +82,7 @@ class TvdbService:
         # franchises, titles) keep the bar moving across the scan.
         self._scan = ScanProgressTracker(
             extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
-            seed_key='last_tv_scan',
+            seed_key='last_tv_scan_tvdb',
             seed_provider='tvdb',
         )
 
@@ -672,7 +672,7 @@ class TvdbService:
                                      total_owned=len(owned_series_ids), completed_at=completed_at):
                 return
             try:
-                config_store.put('last_tv_scan', {
+                config_store.put('last_tv_scan_tvdb', {
                     'provider': 'tvdb',
                     'gaps': gaps,
                     'total_owned': len(owned_series_ids),
