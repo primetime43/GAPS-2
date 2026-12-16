@@ -633,6 +633,41 @@ describe('RecommendedComponent', () => {
     expect(item.posterUrl).toBeNull();
   }));
 
+  it('renders the responsive movie table with localized collection actions', () => {
+    fixture.detectChanges();
+    TestBed.inject(I18nService).use('fr');
+    component.hasServer = true;
+    component.mediaType = 'movie';
+    component.scanMode = true;
+    component.resultView = 'table';
+    component.view = 'all';
+    const movie = gap({
+      id: 1,
+      name: 'Aliens',
+      year: 1986,
+      groupName: 'Alien Collection',
+      posterUrl: '/aliens.jpg',
+    });
+    component.allGaps = [movie];
+    component.filteredGroups = [{ name: 'Alien Collection', gaps: [movie] }];
+    expect(component.visibleGroups.length).toBe(1);
+    fixture.detectChanges();
+
+    expect(component.loadingGaps).toBeFalse();
+    expect(component.scanMode).toBeTrue();
+    expect(component.mediaType).toBe('movie');
+    expect(component.allGaps.length).toBe(1);
+    expect(component.resultView).toBe('table');
+    const table = fixture.nativeElement.querySelector('.result-table');
+    expect(table).not.toBeNull();
+    expect(table.querySelector('.result-row-poster .table-poster')).not.toBeNull();
+    expect(table.querySelector('.result-row-title').textContent).toContain('Aliens');
+    expect(table.querySelector('.result-row-year').textContent).toContain('1986');
+    expect(table.querySelector('.result-row-status').textContent).toContain('Manquants');
+    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Ignorer tout');
+    TestBed.inject(I18nService).use('en');
+  });
+
   it('applyFilter should hide ignored items when showIgnored is false', () => {
     component.allGaps = [
       gap({ id: 1, name: 'Movie A', groupName: 'Coll', owned: false }),
