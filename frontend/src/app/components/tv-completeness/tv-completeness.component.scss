@@ -199,12 +199,72 @@
     flex: 1 1 100%;
   }
 
-  .count-col {
-    width: 6rem;
+  .episode-table {
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+
+  .show-table,
+  .show-table > thead,
+  .show-table > tbody {
+    display: block;
+  }
+
+  .show-table > thead > tr,
+  .show-table > tbody > .show-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5rem;
+  }
+
+  .show-table > tbody > tr:not(.show-row),
+  .show-table > tbody .episode-details {
+    display: block;
+  }
+
+  .show-table > :not(caption) > * > * {
+    padding-inline: .5rem;
+    min-width: 0;
+    align-content: center;
+    overflow-wrap: anywhere;
+  }
+
+  .show-table .count-col {
+    width: auto;
+  }
+
+  .show-cell {
+    gap: .35rem .75rem;
+  }
+
+  .show-toggle {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .show-table > tbody .episode-details {
     padding: .75rem .5rem;
+  }
+
+  .episode-toolbar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center !important;
+  }
+
+  .episode-status-filter {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    margin-left: 0 !important;
+
+    .btn {
+      min-width: 0;
+    }
+  }
+
+  .exclude-show-button {
+    grid-column: 2;
+    grid-row: 1;
   }
 
   .episode-table th,
@@ -212,7 +272,30 @@
     padding-inline: .4rem;
   }
 
+  .episode-table thead th:last-child {
+    width: 6.75rem;
+  }
+
   .season-title {
     flex-direction: column;
+    min-width: 0;
+  }
+
+  .season-toggle {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .season-action .btn,
+  .episode-action .btn {
+    max-width: 100%;
+    padding-inline: .4rem;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .show-cell {
+    flex-wrap: wrap;
   }
 }

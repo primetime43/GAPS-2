@@ -164,10 +164,10 @@
                       @if (open) {
                         <tr>
                           <td colspan="4" class="episode-details" [id]="'missing-episodes-' + $index">
-                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="episode-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                               <h5 class="mb-0 fs-6">{{ (result.includesOwnedEpisodes ? 'tvCompleteness.episodes' : 'tvCompleteness.missingEpisodes') | translate }}</h5>
                               @if (result.includesOwnedEpisodes) {
-                                <div class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
+                                <div class="episode-status-filter btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
                                   @for (view of episodeViews; track view) {
                                     <button type="button" class="btn" [class.btn-primary]="episodeView === view"
                                       [class.btn-outline-light]="episodeView !== view" [attr.aria-pressed]="episodeView === view"
@@ -175,7 +175,7 @@
                                   }
                                 </div>
                               }
-                              <button type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show)"
+                              <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="exclude(show)"
                                 [disabled]="scanning || saving">{{ 'tvCompleteness.excludeShow' | translate }}</button>
                             </div>
                             <table class="table table-dark align-middle mb-0 episode-table">
