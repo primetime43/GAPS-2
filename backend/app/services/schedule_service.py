@@ -343,7 +343,8 @@ class ScheduleService:
 
             missing = [g for g in (gaps or []) if not g.get('owned')]
             missing = scan_history.actionable_missing('tv', missing, provider)
-            franchises = len(set(g['franchiseName'] for g in missing)) if missing else 0
+            group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
+            franchises = len({g.get(group_key) for g in missing}) if missing else 0
             logger.info(
                 "Scheduled TV scan complete for %s: %d missing across %d franchises",
                 library_names, len(missing), franchises,

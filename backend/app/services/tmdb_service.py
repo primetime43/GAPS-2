@@ -1136,11 +1136,12 @@ class TmdbService:
                     return []
                 source, entries = future.result()
                 processed += 1
-                group = f"Recommended from {source.get('name') or 'Unknown show'}"
+                source_name = source.get('name') or ''
                 for entry in entries:
                     if entry.get('owned') and not show_existing:
                         continue
-                    entry['franchiseName'] = group
+                    entry['recommendationSource'] = source_name
+                    entry['franchiseName'] = ''
                     gaps.append(entry)
                 self._tv_scan.update(
                     generation,
@@ -1149,7 +1150,9 @@ class TmdbService:
                     franchises_found=processed,
                 )
 
-        gaps.sort(key=lambda gap: (gap['franchiseName'].casefold(), str(gap.get('year', ''))))
+        gaps.sort(key=lambda gap: (
+            gap.get('recommendationSource', '').casefold(), str(gap.get('year', '')),
+        ))
         return gaps
 
     @property

@@ -398,6 +398,17 @@ describe('RecommendedComponent', () => {
     expect(component.selectedLibraries).toEqual(['TV']);
   });
 
+  it('formats TMDB recommendation groups through translations', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tmdb';
+
+    const normalized = (component as any).normalizeGaps([{
+      tmdbId: 10, name: 'Related', year: 2020, recommendationSource: 'Owned', owned: false,
+    }]);
+
+    expect(normalized[0].groupName).toBe('Recommended from Owned');
+  });
+
   it('loads the library when leaving results opened from a dashboard link', () => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({

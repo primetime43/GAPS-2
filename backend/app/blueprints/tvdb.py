@@ -117,9 +117,15 @@ def get_gaps_for_show():
             return jsonify(error=error), 502
         owned_ids = set()
         owned_title_year = set()
+        source_name = None
         for name in names:
             library = cache.get(name, {})
             owned_ids.update(library.get('tmdbIds', []))
+            if source_name is None:
+                source_name = next((
+                    show.get('name') for show in library.get('shows', [])
+                    if show.get('tmdbId') == provider_id
+                ), None)
             owned_title_year.update(
                 f"{(show.get('name') or '').strip().lower()}|{show.get('year') or ''}"
                 for show in library.get('shows', [])
@@ -130,7 +136,8 @@ def get_gaps_for_show():
         if error:
             return jsonify(error=error), 502
         for gap in gaps or []:
-            gap['franchiseName'] = 'TMDB Recommendations'
+            gap['recommendationSource'] = source_name
+            gap['franchiseName'] = ''
         return jsonify(gaps=gaps or [], hasOfficialList=True, customLists=[])
 
     choices, error = current_app.tvdb_service.get_lists_for_show(series_id)
