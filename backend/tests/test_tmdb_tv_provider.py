@@ -90,6 +90,19 @@ class TmdbTvProviderRouteTests(unittest.TestCase):
             200, title='Related', source='', server='', library_names=[], root_folder_path='',
         )
 
+    def test_progress_and_cancel_use_explicit_provider(self):
+        self.app.tmdb_service.tv_scan_progress = {'status': 'scanning', 'gaps': ['tmdb']}
+        self.app.tvdb_service.scan_progress = {'status': 'scanning', 'gaps': ['tvdb']}
+        self.app.tvdb_service.cancel_scan.return_value = True
+
+        progress = self.client.get('/api/tvdb/scan/progress?provider=tvdb')
+        cancelled = self.client.post('/api/tvdb/scan/cancel', json={'provider': 'tvdb'})
+
+        self.assertEqual(progress.json['gaps'], ['tvdb'])
+        self.assertTrue(cancelled.json['cancelled'])
+        self.app.tvdb_service.cancel_scan.assert_called_once_with()
+        self.app.tmdb_service.cancel_tv_scan.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

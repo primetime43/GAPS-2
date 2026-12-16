@@ -58,6 +58,7 @@ export interface TvdbScanProgress {
 }
 
 export interface TvdbScanRequest {
+  provider?: 'tvdb' | 'tmdb';
   source?: string;
   libraryName?: string;
   libraryNames?: string[];
@@ -122,18 +123,21 @@ export class TvdbService {
     return this.http.get<TvdbShowGaps>(`${environment.apiUrl}/tvdb/show`, { params });
   }
 
-  getScanProgress(): Observable<TvdbScanProgress> {
-    return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`);
+  getScanProgress(provider?: 'tvdb' | 'tmdb'): Observable<TvdbScanProgress> {
+    const params = provider ? { provider } : undefined;
+    return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`, { params });
   }
 
-  getScanStatus(): Observable<ScanStatus> {
+  getScanStatus(provider?: 'tvdb' | 'tmdb'): Observable<ScanStatus> {
     return this.http.get<ScanStatus>(`${environment.apiUrl}/tvdb/scan/progress`, {
-      params: { summary: 'true' },
+      params: provider ? { summary: 'true', provider } : { summary: 'true' },
     });
   }
 
-  cancelScan(): Observable<{ cancelled: boolean }> {
-    return this.http.post<{ cancelled: boolean }>(`${environment.apiUrl}/tvdb/scan/cancel`, {});
+  cancelScan(provider?: 'tvdb' | 'tmdb'): Observable<{ cancelled: boolean }> {
+    return this.http.post<{ cancelled: boolean }>(
+      `${environment.apiUrl}/tvdb/scan/cancel`, provider ? { provider } : {},
+    );
   }
 
   getIgnored(provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<number[]> {

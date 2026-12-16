@@ -491,7 +491,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.view = 'missing';
     this.genreFilter = null;
     const progress$: Observable<ScanProgress | TvdbScanProgress> = this.mediaType === 'tv'
-      ? this.tvdb.getScanProgress() : this.recommendationService.getScanProgress();
+      ? this.tvdb.getScanProgress(this.tvProvider) : this.recommendationService.getScanProgress();
     progress$.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       next: progress => {
         this.selectedLibraries = (progress.libraries || []).filter(name => this.libraries.some(lib => lib.title === name));
@@ -537,7 +537,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // running on the backend after we switch away from it.
     if (this.loadingGaps && this.scanMode) {
       const cancel$ = this.mediaType === 'tv'
-        ? this.tvdb.cancelScan()
+        ? this.tvdb.cancelScan(this.tvProvider)
         : this.recommendationService.cancelScan();
       cancel$.subscribe({ next: () => {}, error: () => {} });
     }
@@ -935,6 +935,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     if (this.mediaType === 'tv') {
       this.tvdb.startScan({
+        provider: this.tvProvider,
         source: this.activeSource,
         libraryNames: scanLibraries,
         showExisting: true,
@@ -969,7 +970,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.pollSub = timer(0, this.mediaType === 'tv' ? 1500 : 1000).pipe(
       takeUntil(this.destroy$),
       switchMap(() => this.mediaType === 'tv'
-        ? this.tvdb.getScanProgress()
+        ? this.tvdb.getScanProgress(this.tvProvider)
         : this.recommendationService.getScanProgress()),
     ).subscribe({
         next: (progress: any) => {
@@ -1007,7 +1008,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   stopScan(): void {
     this.cancelResultRequests();
-    const cancel$ = this.mediaType === 'tv' ? this.tvdb.cancelScan() : this.recommendationService.cancelScan();
+    const cancel$ = this.mediaType === 'tv'
+      ? this.tvdb.cancelScan(this.tvProvider)
+      : this.recommendationService.cancelScan();
     cancel$.subscribe({ next: () => {}, error: () => {} });
     this.stopPolling();
     this.loadingGaps = false;
