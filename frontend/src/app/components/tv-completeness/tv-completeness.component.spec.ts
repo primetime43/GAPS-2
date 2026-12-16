@@ -6,6 +6,7 @@ import { CompletenessStatus, TvCompletenessService } from '../../services/tv-com
 import { TvCompletenessComponent } from './tv-completeness.component';
 
 describe('TV completeness', () => {
+  const includeSpecialsKey = 'gaps-tv-completeness-include-specials';
   const status: CompletenessStatus = {
     scanning: false, error: null, exclusions: [],
     result: {
@@ -13,7 +14,7 @@ describe('TV completeness', () => {
       libraries: ['TV', 'Archive'], completedAt: '2026-01-01T00:00:00Z', includesOwnedEpisodes: true,
       shows: [
         {
-          tmdbId: 1, name: 'First Show', library: 'TV', year: 2020,
+          tmdbId: 1, name: 'First Show', library: 'TV', year: 2020, posterUrl: '/first-poster.jpg',
           missingEpisodeCount: 1, affectedSeasonCount: 1,
           seasons: [
             { number: 0, wholeSeason: false, missingCount: 0, episodes: [
@@ -36,6 +37,7 @@ describe('TV completeness', () => {
   let service: jasmine.SpyObj<TvCompletenessService>;
 
   beforeEach(() => {
+    localStorage.removeItem(includeSpecialsKey);
     service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion']);
     service.status.and.returnValue(of(status));
     TestBed.configureTestingModule({
@@ -50,6 +52,8 @@ describe('TV completeness', () => {
     });
   });
 
+  afterEach(() => localStorage.removeItem(includeSpecialsKey));
+
   it('loads saved results and filters them by library and title', fakeAsync(() => {
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();
@@ -59,12 +63,16 @@ describe('TV completeness', () => {
     component.query = 'second';
     fixture.detectChanges();
     expect(component.visibleShows.map(show => show.name)).toEqual(['Second Show']);
-    expect(fixture.nativeElement.textContent).toContain('2 incomplete TV shows');
+    expect(fixture.nativeElement.textContent).toContain('1 incomplete TV show');
     component.query = 'first';
+    fixture.detectChanges();
     expect(component.visibleShows).toEqual([]);
+    expect(fixture.nativeElement.textContent).toContain('0 incomplete TV shows');
+    expect(fixture.nativeElement.querySelector('.show-poster')?.getAttribute('src')).toBeUndefined();
   }));
 
   it('hides specials-only shows and recalculates missing counts without rescanning', fakeAsync(() => {
+    localStorage.setItem(includeSpecialsKey, 'true');
     const [first, second] = status.result!.shows;
     const specials = { ...first.seasons[0], missingCount: 1, episodes: [
       { ...first.seasons[0].episodes[0], owned: false },
@@ -84,14 +92,14 @@ describe('TV completeness', () => {
     const page: HTMLElement = fixture.nativeElement;
     const toggle = page.querySelector<HTMLInputElement>('#include-specials')!;
     expect(toggle.checked).toBeTrue();
-    expect(page.querySelector('#episode-results-title')?.textContent).toContain('2 incomplete TV shows');
+    expect(page.querySelector('#episode-results-title')?.textContent).toContain('3 incomplete TV shows');
     page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
     fixture.detectChanges();
     expect(page.querySelector('.episode-table')?.textContent).toContain('Specials');
 
     toggle.click();
     fixture.detectChanges();
-    expect(page.querySelector('#episode-results-title')?.textContent).toContain('1 incomplete TV show');
+    expect(page.querySelector('#episode-results-title')?.textContent).toContain('2 incomplete TV shows');
     expect(page.querySelectorAll('.show-row').length).toBe(2);
     expect(page.querySelector('.show-row .count-col')?.textContent?.trim()).toBe('1');
     expect(page.querySelector('.show-row .episode-count')?.textContent?.trim()).toBe('1');
@@ -103,6 +111,48 @@ describe('TV completeness', () => {
     expect(page.querySelector('.show-row .episode-count')?.textContent?.trim()).toBe('2');
     expect(page.querySelector('.episode-table')?.textContent).toContain('Specials');
     expect(service.scan).not.toHaveBeenCalled();
+  }));
+
+  it('excludes specials by default and remembers the last selection', fakeAsync(() => {
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const toggle = page.querySelector<HTMLInputElement>('#include-specials')!;
+    expect(toggle.checked).toBeFalse();
+    toggle.click();
+    expect(localStorage.getItem(includeSpecialsKey)).toBe('true');
+
+    const nextFixture = TestBed.createComponent(TvCompletenessComponent);
+    nextFixture.detectChanges();
+    tick();
+    nextFixture.detectChanges();
+    const nextPage: HTMLElement = nextFixture.nativeElement;
+    expect(nextPage.querySelector<HTMLInputElement>('#include-specials')!.checked).toBeTrue();
+  }));
+
+  it('shows poster thumbnails, scan progress, and missing episodes by default', fakeAsync(() => {
+    service.status.and.returnValue(of({
+      ...status, scanning: true, progress: { processed: 1, total: 4, currentShow: 'First Show' },
+    }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const progress = page.querySelector('[role="progressbar"]');
+    expect(progress?.getAttribute('aria-valuenow')).toBe('25');
+    expect(page.textContent).toContain('1 / 4 shows checked');
+    expect(page.querySelector<HTMLImageElement>('.show-poster')?.getAttribute('src')).toBe('/first-poster.jpg');
+
+    page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.episodeView).toBe('missing');
+    page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
+    fixture.detectChanges();
+    expect(page.textContent).toContain('Aired Episode');
+    expect(page.textContent).not.toContain('Owned Premiere');
   }));
 
   it('polls a manual scan until the results are ready', fakeAsync(() => {
@@ -131,9 +181,11 @@ describe('TV completeness', () => {
   }));
 
   it('collapses Specials and seasons independently and keeps counts when filtering', fakeAsync(() => {
+    localStorage.setItem(includeSpecialsKey, 'true');
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();
     tick();
+    fixture.componentInstance.episodeView = 'all';
     fixture.detectChanges();
     fixture.nativeElement.querySelector('.show-row td').click();
     fixture.detectChanges();
@@ -207,6 +259,7 @@ describe('TV completeness', () => {
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();
     tick();
+    fixture.componentInstance.episodeView = 'all';
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
     const show = fixture.nativeElement.querySelector('.show-toggle') as HTMLButtonElement;

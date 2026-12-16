@@ -18,7 +18,9 @@ class TvCompletenessTests(unittest.TestCase):
         self.media = Mock()
         self.media.get_active_server.return_value = self.active
         self.tmdb = Mock(api_key='configured')
-        self.tmdb.get_tv_season_numbers.return_value = [1, 2]
+        self.tmdb.get_tv_scan_metadata.return_value = {
+            'seasons': [1, 2], 'posterUrl': 'https://image.tmdb.org/t/p/w500/poster.jpg',
+        }
         self.tmdb.resolve_tv_tmdb_id.return_value = (42, None)
         self.tmdb.get_tv_season_episodes.side_effect = [
             [{'episode_number': n, 'air_date': air_date} for n, air_date in (
@@ -53,7 +55,11 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertTrue(result['includesOwnedEpisodes'])
         self.assertEqual(result['checkedCount'], 1)
         self.assertEqual(result['uncheckedCount'], 1)
+        self.assertEqual(self.service.status(self.scope)['progress'], {
+            'processed': 1, 'total': 1, 'currentShow': 'Series',
+        })
         archive, tv = result['shows']
+        self.assertEqual(archive['posterUrl'], 'https://image.tmdb.org/t/p/w500/poster.jpg')
         self.assertEqual(archive['library'], 'Archive')
         self.assertEqual([(ep['number'], ep['owned']) for ep in archive['seasons'][0]['episodes']],
                          [(1, False), (2, True)])
@@ -66,7 +72,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertEqual(tv['missingEpisodeCount'], 2)
         self.assertFalse(tv['seasons'][0]['wholeSeason'])
         self.assertTrue(tv['seasons'][1]['wholeSeason'])
-        self.assertEqual(self.tmdb.get_tv_season_numbers.call_count, 1)
+        self.assertEqual(self.tmdb.get_tv_scan_metadata.call_count, 1)
         self.tmdb.resolve_tv_tmdb_id.assert_called_once_with(imdb_id='tt123')
 
     def test_exclusions_apply_to_saved_results_and_can_be_restored(self):
@@ -113,7 +119,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(result['uncheckedCount'], 1)
         self.assertEqual(result['incompleteCount'], 0)
-        self.tmdb.get_tv_season_numbers.assert_not_called()
+        self.tmdb.get_tv_scan_metadata.assert_not_called()
 
     def test_api_returns_saved_result_and_validates_exclusions(self):
         self.scan()

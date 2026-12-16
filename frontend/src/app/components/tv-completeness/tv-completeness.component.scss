@@ -4,6 +4,19 @@
   padding-top: 12px;
 }
 
+.scan-progress {
+  flex-basis: 100%;
+}
+
+.scan-progress .progress {
+  height: 8px;
+  background: #50555a;
+}
+
+.scan-progress .progress-bar {
+  background-color: #00bc8c;
+}
+
 .result-filters input[type='search'] {
   flex: 1 1 240px;
   width: auto;
@@ -61,6 +74,27 @@
   color: inherit;
   text-align: left;
   font-weight: 600;
+}
+
+.show-poster,
+.show-poster-placeholder {
+  flex: none;
+  width: 40px;
+  height: 60px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.show-poster-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .2rem;
+  background: #414141;
+  color: #aaa;
+  font-size: .6rem;
+  line-height: 1.1;
+  text-align: center;
 }
 
 .show-toggle:hover,

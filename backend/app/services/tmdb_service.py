@@ -1132,11 +1132,20 @@ class TmdbService:
                 return None, 'Failed to resolve the TV show on TMDB. Please try again.'
         return None, 'This TV show has no matching series ID on TMDB.'
 
-    def get_tv_season_numbers(self, series_id: int) -> list[int] | None:
+    def get_tv_scan_metadata(self, series_id: int) -> dict | None:
+        """Return the TMDB fields needed by an episode-completeness scan."""
         series = self._get_tv_metadata(f'/tv/{series_id}', allow_missing=True)
         if series is None:
             return None
-        return sorted({season['season_number'] for season in series['seasons']})
+        poster = series.get('poster_path')
+        return {
+            'seasons': sorted({season['season_number'] for season in series['seasons']}),
+            'posterUrl': f'{self._image_base_url}{poster}' if poster else None,
+        }
+
+    def get_tv_season_numbers(self, series_id: int) -> list[int] | None:
+        metadata = self.get_tv_scan_metadata(series_id)
+        return metadata['seasons'] if metadata else None
 
     def get_tv_season_episodes(self, series_id: int, season_number: int) -> list[dict]:
         return self._get_tv_metadata(f'/tv/{series_id}/season/{season_number}')['episodes']

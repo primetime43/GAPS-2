@@ -69,6 +69,7 @@ class TvCompletenessService:
         self._lock = threading.Lock()
         self._running = set()
         self._errors = {}
+        self._progress = {}
 
     def _begin(self, scope):
         if not self._tmdb.api_key:
@@ -78,6 +79,7 @@ class TvCompletenessService:
                 raise CompletenessError('An episode scan is already running for this server.')
             self._running.add(scope)
             self._errors.pop(scope, None)
+            self._progress[scope] = {'processed': 0, 'total': 0, 'currentShow': ''}
 
     def start(self, source, media, active, libraries):
         scope = server_scope(source, active)
@@ -102,6 +104,7 @@ class TvCompletenessService:
             return {
                 'scanning': scope in self._running,
                 'error': self._errors.get(scope),
+                'progress': self._progress.get(scope),
                 'result': visible_results(result, exclusions),
                 'exclusions': list(exclusions.values()),
             }
@@ -134,7 +137,7 @@ class TvCompletenessService:
 
     def _run(self, scope, media, active, libraries):
         try:
-            result = self._scan(media, active, libraries)
+            result = self._scan(scope, media, active, libraries)
             with self._lock:
                 results = config_store.get(RESULTS_KEY, {})
                 results[scope] = result
@@ -152,7 +155,7 @@ class TvCompletenessService:
             with self._lock:
                 self._running.discard(scope)
 
-    def _scan(self, media, active, libraries):
+    def _scan(self, scope, media, active, libraries):
         inventory = {}
         unchecked = set()
         resolved = {}
@@ -182,20 +185,30 @@ class TvCompletenessService:
                 record['owned'].update(owned)
 
         today = date.today()
+        with self._lock:
+            self._progress[scope] = {'processed': 0, 'total': len(inventory), 'currentShow': ''}
         with ThreadPoolExecutor(max_workers=5) as pool:
             catalog = pool.map(lambda tmdb_id: self._aired_catalog(tmdb_id, today), inventory)
             missing = []
             checked = 0
-            for (tmdb_id, records), seasons in zip(inventory.items(), catalog):
-                if seasons is None:
+            for processed, ((tmdb_id, records), metadata) in enumerate(zip(inventory.items(), catalog), 1):
+                with self._lock:
+                    self._progress[scope] = {
+                        'processed': processed,
+                        'total': len(inventory),
+                        'currentShow': next(iter(records.values()))['name'],
+                    }
+                if metadata is None:
                     unchecked.add(tmdb_id)
                     continue
                 checked += 1
+                seasons = metadata['seasons']
                 for library, record in records.items():
                     episode_seasons = self._episode_seasons(seasons, record['owned'])
                     if any(not episode['owned'] for season in episode_seasons for episode in season['episodes']):
                         missing.append({'tmdbId': tmdb_id, 'name': record['name'], 'year': record['year'],
-                                        'library': library, 'seasons': episode_seasons})
+                                        'posterUrl': metadata['posterUrl'], 'library': library,
+                                        'seasons': episode_seasons})
         if media.get_active_server() is not active:
             raise CompletenessError('The media server connection changed during the scan. Run it again.')
         return {
@@ -208,11 +221,16 @@ class TvCompletenessService:
         }
 
     def _aired_catalog(self, tmdb_id, today):
-        seasons = self._tmdb.get_tv_season_numbers(tmdb_id)
-        if seasons is None:
+        metadata = self._tmdb.get_tv_scan_metadata(tmdb_id)
+        if metadata is None:
             return None
-        return {season: list(aired_episodes(self._tmdb.get_tv_season_episodes(tmdb_id, season), today))
-                for season in seasons}
+        return {
+            'posterUrl': metadata['posterUrl'],
+            'seasons': {
+                season: list(aired_episodes(self._tmdb.get_tv_season_episodes(tmdb_id, season), today))
+                for season in metadata['seasons']
+            },
+        }
 
     @staticmethod
     def _episode_seasons(seasons, owned):
