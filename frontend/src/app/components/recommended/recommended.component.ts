@@ -288,6 +288,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Selected metadata-provider availability (TV mode)
   tvdbEnabled = false;
   tvProvider: 'tvdb' | 'tmdb' = 'tvdb';
+  private configuredTvProvider: 'tvdb' | 'tmdb' = 'tvdb';
+  private viewingSavedScan = false;
 
   // UI
   loading = true;
@@ -377,6 +379,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   browseLibrary(): void {
+    this.restoreConfiguredTvProvider();
     this.clearResults();
     // Dashboard and history links can open results without loading the library.
     if (!this.items.length && !this.loadingItems) this.loadItems(false);
@@ -541,6 +544,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         : this.recommendationService.cancelScan();
       cancel$.subscribe({ next: () => {}, error: () => {} });
     }
+    this.restoreConfiguredTvProvider();
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.mediaChanged$.next();
@@ -587,14 +591,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.refreshDownloaderStatus('sonarr');
     this.tvdb.getConfig().pipe(catchError(() => of(null))).subscribe(cfg => {
       this.tvdbEnabled = !!(cfg && (cfg.selected_enabled ?? cfg.enabled));
-      if (cfg) this.tvProvider = cfg.provider || 'tvdb';
+      if (cfg) this.setConfiguredTvProvider(cfg.provider || 'tvdb');
     });
 
     this.preferencesService.load().pipe(
       catchError(() => of(null))
     ).subscribe((prefs) => {
       if (prefs) {
-        this.tvProvider = prefs.tvMetadataProvider || 'tvdb';
+        this.setConfiguredTvProvider(prefs.tvMetadataProvider || 'tvdb');
         if (this.mediaType === 'tv') this.loadIgnored();
         this.itemsPerPage = prefs.moviesPerPage || 50;
         this.view = prefs.hideOwnedByDefault ? 'missing' : 'all';
@@ -634,6 +638,18 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.ignoredIds = new Set(ids);
       this.applyFilter();
     });
+  }
+
+  private setConfiguredTvProvider(provider: 'tvdb' | 'tmdb'): void {
+    this.configuredTvProvider = provider;
+    if (!this.viewingSavedScan) this.tvProvider = provider;
+  }
+
+  private restoreConfiguredTvProvider(): void {
+    this.viewingSavedScan = false;
+    if (this.tvProvider === this.configuredTvProvider) return;
+    this.tvProvider = this.configuredTvProvider;
+    if (this.mediaType === 'tv') this.loadIgnored();
   }
 
   private allServerLibraries: MediaLibrary[] = [];
@@ -740,6 +756,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
    * aren't stored), so the Owned toggle reads 0.
    */
   private loadSavedScan(id: string): void {
+    this.viewingSavedScan = true;
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.items = [];
@@ -784,6 +801,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.loadingGaps = false;
         this.scanMode = false;
         this.savedScanInfo = null;
+        this.restoreConfiguredTvProvider();
       },
     });
   }
@@ -917,6 +935,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private startScan(freshScan: boolean, incremental = false): void {
+    this.restoreConfiguredTvProvider();
     this.showAdvanced = false;
     this.cancelResultRequests();
     this.freshScanActive = freshScan;
