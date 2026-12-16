@@ -415,6 +415,18 @@ describe('RecommendedComponent', () => {
     expect(recommendationService.startScan).not.toHaveBeenCalled();
   });
 
+  it('restores the configured TV provider when leaving historical results', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    (component as any).configuredTvProvider = 'tmdb';
+    (component as any).viewingSavedScan = true;
+
+    component.browseLibrary();
+
+    expect(component.tvProvider).toBe('tmdb');
+    expect(tvdbService.getIgnored).toHaveBeenCalledWith('tmdb');
+  });
+
   it('should detect Plex as active source and load movie libraries', fakeAsync(() => {
     activeServerService.getActive.and.returnValue(of(activeServer('plex', 'My Plex',
       [{ title: 'Movies', type: 'movie' }, { title: 'TV', type: 'show' }])));
