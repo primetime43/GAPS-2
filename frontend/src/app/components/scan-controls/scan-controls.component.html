@@ -6,10 +6,10 @@
   <a class="btn btn-outline-light" routerLink="/recommended" [queryParams]="{ latest: '1', type: 'movie' }">{{ 'scanControls.viewMissing' | translate }}</a>
 </div>
 
-<section *ngIf="picker" class="library-picker" aria-label="Choose scan libraries">
+<section *ngIf="picker" class="library-picker" [attr.aria-label]="'scanControls.chooseLibraries' | translate">
   <h5>{{ 'scanControls.scan' | translate }} {{ picker.label | translate }}</h5>
   <p *ngIf="loadingLibraries" role="status">{{ 'scanControls.loadingLibraries' | translate }}</p>
-  <p *ngIf="libraryError" role="alert">{{ libraryError }}</p>
+  <p *ngIf="libraryError" role="alert">{{ libraryError | translate:libraryErrorParams }}</p>
   <fieldset *ngIf="libraries.length" [disabled]="picker.starting">
     <legend>{{ 'scanControls.librariesOn' | translate }} {{ active?.server }}</legend>
     <label *ngFor="let library of libraries" class="library-option">
@@ -30,7 +30,8 @@
   <ng-container *ngFor="let scan of scans">
     <div *ngIf="scan.visible || scan.pollError" class="scan-panel">
       <p *ngIf="scan.pollError" class="scan-error" role="status">{{ scan.label }}: {{ scan.pollError }}</p>
-      <section *ngIf="scan.visible" class="scan-status" [attr.aria-label]="scan.label + ' scan'">
+      <section *ngIf="scan.visible" class="scan-status"
+        [attr.aria-label]="'scanControls.scanStatus' | translate:{ media: (scan.label | translate) }">
         <div class="scan-heading">
           <h5>{{ scan.label | translate }} <span aria-live="polite">— {{ phase(scan) | translate }}</span></h5>
           <button *ngIf="scan.progress?.status === 'scanning' && !scan.starting" type="button"
@@ -40,7 +41,8 @@
         </div>
         <p *ngIf="scan.progress?.libraries?.length" class="scan-help">{{ scan.progress?.libraries?.join(', ') }}</p>
         <ng-container *ngIf="scan.progress?.status === 'scanning' && !scan.starting">
-          <div class="progress" role="progressbar" [attr.aria-label]="scan.label + ': ' + phase(scan)"
+          <div class="progress" role="progressbar"
+               [attr.aria-label]="'scanControls.progress' | translate:{ media: (scan.label | translate), phase: (phase(scan) | translate) }"
                aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="scan.progress?.total ? percent(scan) : null">
             <div class="progress-bar" [class.progress-bar-striped]="!scan.progress?.total"
                  [style.width.%]="scan.progress?.total ? percent(scan) : 100"></div>

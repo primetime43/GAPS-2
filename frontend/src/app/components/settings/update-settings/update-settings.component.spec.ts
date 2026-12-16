@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { of, Subject, throwError } from 'rxjs';
 import { UpdateService, UpdateStatus } from '../../../services/update.service';
 import { UpdateSettingsComponent } from './update-settings.component';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 import { ConfirmModalComponent } from '../../confirm-modal/confirm-modal.component';
 
 describe('UpdateSettingsComponent', () => {
@@ -161,7 +162,7 @@ describe('Updates tab', () => {
     service.getReleases.and.returnValue(of({ versions: [] }));
     service.apply.and.returnValue(of({ requestId: 'develop-job', message: 'Queued' }));
     await TestBed.configureTestingModule({
-      imports: [FormsModule],
+      imports: [FormsModule, TranslatePipe],
       declarations: [UpdateSettingsComponent, ConfirmModalComponent],
       providers: [{ provide: UpdateService, useValue: service }],
     }).compileComponents();

@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { of, Subject, throwError } from 'rxjs';
 import { RadarrService, RadarrTag } from '../../../services/radarr.service';
 import { RadarrSettingsComponent } from './radarr-settings.component';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 
 describe('Radarr default tags', () => {
   let fixture: ComponentFixture<RadarrSettingsComponent>;
@@ -19,7 +20,7 @@ describe('Radarr default tags', () => {
     service.getTags.and.returnValue(of([{ id: 7, label: 'gaps' }, { id: 2, label: 'requests' }]));
     service.getLibraries.and.returnValue(of([{ source: 'plex', server: 'Plex', library: 'Movies' }]));
     await TestBed.configureTestingModule({
-      imports: [CommonModule, FormsModule],
+      imports: [CommonModule, FormsModule, TranslatePipe],
       declarations: [RadarrSettingsComponent],
       providers: [{ provide: RadarrService, useValue: service }],
     }).compileComponents();

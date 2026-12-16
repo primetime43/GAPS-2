@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testin
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { FormsModule } from '@angular/forms';
 import { JellyfinSettingsComponent } from './jellyfin-settings.component';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 import { environment } from '../../../../environments/environment';
 
 describe('JellyfinSettingsComponent', () => {
@@ -11,7 +12,7 @@ describe('JellyfinSettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, FormsModule],
+      imports: [HttpClientTestingModule, FormsModule, TranslatePipe],
       declarations: [JellyfinSettingsComponent],
     }).compileComponents();
 

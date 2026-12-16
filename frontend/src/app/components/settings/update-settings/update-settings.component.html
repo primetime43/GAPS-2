@@ -1,18 +1,18 @@
 <div class="pref-card mb-4">
-  <h4>Updates</h4>
-  <p *ngIf="!status && !reconnecting" class="text-muted">Loading build information…</p>
+  <h4>{{ 'updates.title' | translate }}</h4>
+  <p *ngIf="!status && !reconnecting" class="text-muted">{{ 'updates.loadingBuild' | translate }}</p>
   <div *ngIf="status as current">
     <p>
-      <strong>{{ current.build.installType === 'docker' ? 'Docker' : 'Source checkout' }}</strong>
+      <strong>{{ (current.build.installType === 'docker' ? 'updates.docker' : 'updates.sourceCheckout') | translate }}</strong>
       <span *ngIf="current.build.registry"> · {{ current.build.registry }}</span>
       · {{ current.build.version }} · {{ current.build.channel | titlecase }}
       <code *ngIf="current.build.commit !== 'dev'"> · {{ current.build.commit | slice:0:7 }}</code>
     </p>
-    <p class="text-muted" *ngIf="current.build.buildSource === 'github-actions'">Built by GitHub Actions</p>
-    <p class="text-muted text-break" *ngIf="current.updater.currentImage">Image: {{ current.updater.currentImage }}</p>
+    <p class="text-muted" *ngIf="current.build.buildSource === 'github-actions'">{{ 'about.builtByGithubActions' | translate }}</p>
+    <p class="text-muted text-break" *ngIf="current.updater.currentImage">{{ 'updates.image' | translate }}: {{ current.updater.currentImage }}</p>
     <p *ngIf="!current.updater.available" class="alert alert-info">
       {{ current.updater.reason }}
-      <a href="https://github.com/primetime43/GAPS-2/blob/develop/docs/release-switching.md" target="_blank" rel="noopener">Setup instructions</a>
+      <a href="https://github.com/primetime43/GAPS-2/blob/develop/docs/release-switching.md" target="_blank" rel="noopener">{{ 'updates.setupInstructions' | translate }}</a>
     </p>
     <p *ngIf="current.updater.available && current.updater.message && !reconnecting" role="status" class="update-status"
        [class.text-danger]="current.updater.state === 'error'">
@@ -21,44 +21,44 @@
       {{ current.updater.message }}
     </p>
     <p *ngIf="current.updater.completedAt" class="text-muted small">
-      Last completed check: {{ current.updater.completedAt * 1000 | date:'medium' }}
+      {{ 'updates.lastCheck' | translate:{ date: (current.updater.completedAt * 1000 | date:'medium') || '' } }}
     </p>
     <div *ngIf="current.build.channel === 'develop' || choice.channel === 'develop'" class="mb-3">
-      <p *ngIf="checkingDevelop && !develop" class="text-muted small">Checking the Develop branch on GitHub…</p>
+      <p *ngIf="checkingDevelop && !develop" class="text-muted small">{{ 'updates.checkingDevelop' | translate }}</p>
       <div *ngIf="develop as latest" [class.text-warning]="!matchesDevelop">
-        <p class="mb-1">Develop on GitHub: <a [href]="'https://github.com/primetime43/GAPS-2/commit/' + latest.commit" target="_blank" rel="noopener"><code>{{ latest.commit | slice:0:7 }}</code></a></p>
-        <p class="mb-1">{{ matchesDevelop ? 'The running build matches this Develop commit.' : 'The running build does not match this Develop commit.' }}</p>
-        <p *ngIf="!matchesDevelop" class="small mb-1">Get latest Develop checks for a published image. If this commit is still building, try again after its <a href="https://github.com/primetime43/GAPS-2/actions/workflows/build-develop.yml" target="_blank" rel="noopener">Docker build</a> finishes.</p>
-        <p class="text-muted small mb-1">GitHub checked: {{ latest.checkedAt * 1000 | date:'medium' }}</p>
+        <p class="mb-1">{{ 'updates.developOnGithub' | translate }}: <a [href]="'https://github.com/primetime43/GAPS-2/commit/' + latest.commit" target="_blank" rel="noopener"><code>{{ latest.commit | slice:0:7 }}</code></a></p>
+        <p class="mb-1">{{ (matchesDevelop ? 'updates.matchesDevelop' : 'updates.doesNotMatchDevelop') | translate }}</p>
+        <p *ngIf="!matchesDevelop" class="small mb-1">{{ 'updates.developBuildHelp' | translate }} <a href="https://github.com/primetime43/GAPS-2/actions/workflows/build-develop.yml" target="_blank" rel="noopener">{{ 'updates.dockerBuild' | translate }}</a>.</p>
+        <p class="text-muted small mb-1">{{ 'updates.githubChecked' | translate:{ date: (latest.checkedAt * 1000 | date:'medium') || '' } }}</p>
       </div>
       <p *ngIf="developError" class="text-warning small" role="status">{{ developError }}</p>
-      <button class="btn btn-sm btn-outline-secondary" type="button" (click)="checkDevelop()" [disabled]="checkingDevelop">Check Develop commit</button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" (click)="checkDevelop()" [disabled]="checkingDevelop">{{ 'updates.checkDevelop' | translate }}</button>
     </div>
   </div>
   <p *ngIf="reconnecting" role="status" class="alert alert-info">
-    {{ busy ? 'Waiting for GAPS to restart. This page will reconnect automatically.' : 'Could not reach GAPS. Retrying…' }}
+    {{ (busy ? 'updates.waitingRestart' : 'updates.reconnecting') | translate }}
   </p>
   <p *ngIf="error" role="alert" class="alert alert-danger">{{ error }}</p>
 
-  <label for="update-channel" class="form-label">Release channel</label>
+  <label for="update-channel" class="form-label">{{ 'updates.releaseChannel' | translate }}</label>
   <select id="update-channel" class="form-select dark-select mb-3" [(ngModel)]="choice.channel" (ngModelChange)="checkDevelop()" [disabled]="busy">
-    <option value="stable">Stable — latest release</option>
-    <option value="develop">Develop — latest development build</option>
-    <option value="version">Specific version</option>
+    <option value="stable">{{ 'updates.stableChannel' | translate }}</option>
+    <option value="develop">{{ 'updates.developChannel' | translate }}</option>
+    <option value="version">{{ 'updates.specificVersion' | translate }}</option>
   </select>
   <div *ngIf="choice.channel === 'version'">
-    <label for="update-version" class="form-label">Release version</label>
+    <label for="update-version" class="form-label">{{ 'updates.releaseVersion' | translate }}</label>
     <input id="update-version" class="form-control dark-input mb-2" list="release-versions"
            [(ngModel)]="choice.version" [disabled]="busy" placeholder="2.11.0">
     <datalist id="release-versions"><option *ngFor="let version of versions" [value]="version"></option></datalist>
-    <p class="text-muted">Releases from before in-app switching was introduced need a manual install.</p>
+    <p class="text-muted">{{ 'updates.manualInstall' | translate }}</p>
     <p *ngIf="releasesError" class="text-muted">{{ releasesError }}</p>
   </div>
-  <p *ngIf="choice.channel === 'develop'" class="text-warning">Development builds contain unreleased changes and may be less stable.</p>
-  <p *ngIf="choice.channel === 'develop'" class="text-muted small">Get latest Develop checks the registry even when you already use Develop. New commits become available after their Docker image is published. Update results describe the last completed check.</p>
-  <p class="text-muted">Updates run when you apply them. Your choice is kept across restarts.</p>
+  <p *ngIf="choice.channel === 'develop'" class="text-warning">{{ 'updates.developWarning' | translate }}</p>
+  <p *ngIf="choice.channel === 'develop'" class="text-muted small">{{ 'updates.developDetails' | translate }}</p>
+  <p class="text-muted">{{ 'updates.applyHelp' | translate }}</p>
   <button class="btn btn-primary" [disabled]="!canApply" (click)="confirmVisible = true">
-    {{ busy ? 'Update in progress…' : actionLabel }}
+    {{ busy ? ('updates.inProgress' | translate) : actionLabel }}
   </button>
 </div>
 <app-confirm-modal [visible]="confirmVisible" [title]="choice.channel === 'develop' ? 'Get latest Develop' : 'Switch release'"

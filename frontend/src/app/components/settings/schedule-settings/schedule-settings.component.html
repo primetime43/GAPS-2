@@ -1,20 +1,20 @@
 <div class="top-margin regular-text">
-  <p>Track missing titles over time and manage automatic scans for movies and TV shows.</p>
+  <p>{{ 'schedule.description' | translate }}</p>
 
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
   </div>
 
   <div *ngIf="!loading">
-    <div class="scan-view-tabs nav nav-pills gap-2 mb-4" role="tablist" aria-label="Scan history and schedules" (keydown)="onTabKeydown($event)">
+    <div class="scan-view-tabs nav nav-pills gap-2 mb-4" role="tablist" [attr.aria-label]="'schedule.tabsLabel' | translate" (keydown)="onTabKeydown($event)">
       <button id="scan-history-tab" type="button" class="nav-link" role="tab"
         [class.active]="activeTab === 'history'" [attr.aria-selected]="activeTab === 'history'"
         [attr.tabindex]="activeTab === 'history' ? 0 : -1" aria-controls="scan-history-panel"
-        (click)="activeTab = 'history'">History &amp; trends</button>
+        (click)="activeTab = 'history'">{{ 'schedule.historyTrends' | translate }}</button>
       <button id="scan-schedules-tab" type="button" class="nav-link" role="tab"
         [class.active]="activeTab === 'schedules'" [attr.aria-selected]="activeTab === 'schedules'"
         [attr.tabindex]="activeTab === 'schedules' ? 0 : -1" aria-controls="scan-schedules-panel"
-        (click)="activeTab = 'schedules'">Schedules</button>
+        (click)="activeTab = 'schedules'">{{ 'schedule.schedules' | translate }}</button>
     </div>
 
     <section id="scan-history-panel" role="tabpanel" aria-labelledby="scan-history-tab" tabindex="0" [hidden]="activeTab !== 'history'">
@@ -25,7 +25,7 @@
     </section>
 
     <section id="scan-schedules-panel" role="tabpanel" aria-labelledby="scan-schedules-tab" tabindex="0" [hidden]="activeTab !== 'schedules'">
-      <p class="text-muted small">Times are local to this machine ({{ localTimeZone }}). Saved schedules follow this time zone, including daylight-saving changes.</p>
+      <p class="text-muted small">{{ 'schedule.timeZoneHelp' | translate:{ zone: localTimeZone } }}</p>
       <!-- Message -->
       <div *ngIf="message"
            class="alert"
@@ -36,33 +36,33 @@
 
       <!-- No libraries warning -->
       <div *ngIf="libraries.length === 0" class="text-muted">
-        No libraries found. Configure a media server first.
+        {{ 'schedule.noLibraries' | translate }}
       </div>
 
       <div *ngIf="libraries.length > 0">
         <div class="text-muted mb-3" style="font-size: 13px;">
-          Using {{ activeSource | titlecase }} server: {{ activeServerName }}
+          {{ 'schedule.usingServer' | translate:{ source: (activeSource | titlecase), server: activeServerName } }}
         </div>
 
         <ng-container *ngFor="let type of types">
           <ng-container *ngIf="forms[type] as form">
             <div class="pref-card mb-4 p-3" *ngIf="type === 'movie' || tvLibraries.length || schedule?.[type]?.enabled">
-              <h5 class="mb-2">{{ labels[type] }}</h5>
+              <h5 class="mb-2">{{ ('schedule.type.' + type) | translate }}</h5>
               <ng-container *ngIf="schedule?.[type] as block">
                 <div class="status-indicator mb-2">
                   <span *ngIf="block.enabled" class="status-ok">
-                    ✓ Scheduled<span *ngIf="!usesDifferentTimeZone(block)">: {{ block.description }}</span>
+                    ✓ {{ 'schedule.scheduled' | translate }}<span *ngIf="!usesDifferentTimeZone(block)">: {{ block.description }}</span>
                   </span>
-                  <span *ngIf="!block.enabled" class="status-missing">✗ Not scheduled</span>
+                  <span *ngIf="!block.enabled" class="status-missing">✗ {{ 'dashboard.notScheduled' | translate }}</span>
                 </div>
                 <div *ngIf="block.enabled && block.next_run" class="text-muted small mb-3">
-                  Next scan: {{ block.next_run | date:'medium' }} (local time)
+                  {{ 'schedule.nextScan' | translate:{ date: (block.next_run | date:'medium') || '' } }}
                 </div>
-                <p *ngIf="usesDifferentTimeZone(block)" class="text-muted small">This schedule was saved in a different time zone. Review the local time and frequency below, then save to use {{ localTimeZone }} for future runs.</p>
+                <p *ngIf="usesDifferentTimeZone(block)" class="text-muted small">{{ 'schedule.differentTimeZone' | translate:{ zone: localTimeZone } }}</p>
               </ng-container>
 
               <fieldset class="mb-2">
-                <legend class="form-label fs-6">{{ type === 'movie' ? 'Movie libraries' : 'TV libraries' }}</legend>
+                <legend class="form-label fs-6">{{ (type === 'movie' ? 'mediaServer.movieLibraries' : 'mediaServer.tvLibraries') | translate }}</legend>
                 <div class="d-flex flex-wrap gap-3">
                   <label class="form-check" *ngFor="let lib of type === 'movie' ? movieLibraries : tvLibraries">
                     <input class="form-check-input" type="checkbox" [checked]="form.libraries.includes(lib.title)"
@@ -72,39 +72,39 @@
                 </div>
               </fieldset>
               <div class="form-group mb-3">
-                <label class="form-label" [for]="'schedule-frequency-' + type">Frequency</label>
+                <label class="form-label" [for]="'schedule-frequency-' + type">{{ 'schedule.frequency' | translate }}</label>
                 <select class="form-select dark-select" [id]="'schedule-frequency-' + type" [(ngModel)]="form.preset">
-                  <option value="" disabled hidden>Select frequency...</option>
-                  <option *ngFor="let key of presetKeys" [value]="key">{{ schedule?.presets?.[key] }}</option>
+                  <option value="" disabled hidden>{{ 'schedule.selectFrequency' | translate }}</option>
+                  <option *ngFor="let key of presetKeys" [value]="key">{{ ('dashboard.frequency.' + key) | translate }}</option>
                 </select>
               </div>
               <div class="row g-2 mb-3" *ngIf="showTime(form.preset)">
                 <div class="col-auto" *ngIf="showDayOfWeek(form.preset)">
-                  <label class="form-label" [for]="'schedule-day-' + type">Day of week</label>
+                  <label class="form-label" [for]="'schedule-day-' + type">{{ 'schedule.dayOfWeek' | translate }}</label>
                   <select class="form-select dark-select" [id]="'schedule-day-' + type" [(ngModel)]="form.dayOfWeek">
-                    <option *ngFor="let key of dayKeys" [value]="key">{{ days[key] }}</option>
+                    <option *ngFor="let key of dayKeys" [value]="key">{{ ('schedule.day.' + key) | translate }}</option>
                   </select>
                 </div>
                 <div class="col-auto">
-                  <label class="form-label" [for]="'schedule-time-' + type">Time (local)</label>
+                  <label class="form-label" [for]="'schedule-time-' + type">{{ 'schedule.localTime' | translate }}</label>
                   <input type="time" class="form-control dark-input schedule-time" [id]="'schedule-time-' + type"
                     [(ngModel)]="form.time">
                 </div>
               </div>
               <p *ngIf="type === 'tv'" class="text-muted small mb-2">
-                TV franchise scans require <a routerLink="/settings/tvdb">TheTVDB</a>.
+                {{ 'schedule.tvRequires' | translate }} <a routerLink="/settings/tvdb">TheTVDB</a>.
               </p>
               <p *ngIf="type === 'episodes'" class="text-muted small mb-2">
-                Episode scans require <a routerLink="/settings/tmdb">TMDB</a>. Enable
-                <a routerLink="/settings/notifications">email notifications</a> to receive an incomplete-show count after each scan.
+                {{ 'schedule.episodesRequire' | translate }} <a routerLink="/settings/tmdb">TMDB</a>.
+                <a routerLink="/settings/notifications">{{ 'schedule.emailNotifications' | translate }}</a> {{ 'schedule.episodeEmailHelp' | translate }}
               </p>
               <div class="d-flex gap-2">
                 <button class="btn btn-primary" type="button" (click)="save(type)"
                   [disabled]="form.saving || !form.preset || !form.libraries.length">
-                  {{ form.saving ? 'Saving...' : 'Save schedule' }}
+                  {{ (form.saving ? 'common.saving' : 'schedule.save') | translate }}
                 </button>
                 <button class="btn btn-outline-secondary" type="button" (click)="disable(type)"
-                  [disabled]="form.saving || !schedule?.[type]?.enabled">Disable</button>
+                  [disabled]="form.saving || !schedule?.[type]?.enabled">{{ 'schedule.disable' | translate }}</button>
               </div>
             </div>
           </ng-container>

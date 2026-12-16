@@ -30,7 +30,7 @@
       </div>
       @if (scanning && status?.progress; as progress) {
         <div class="scan-progress mt-3" aria-live="polite">
-          <div class="progress" role="progressbar" aria-label="TV episode scan progress" aria-valuemin="0" aria-valuemax="100"
+          <div class="progress" role="progressbar" [attr.aria-label]="'tvCompleteness.scanProgress' | translate" aria-valuemin="0" aria-valuemax="100"
             [attr.aria-valuenow]="progress.total ? (progress.processed / progress.total * 100 | number:'1.0-0') : null">
             <div class="progress-bar" [class.progress-bar-striped]="!progress.total"
               [style.width.%]="progress.total ? progress.processed / progress.total * 100 : 100"></div>
@@ -76,7 +76,7 @@
               </p>
             }
           </div>
-          <div class="btn-group btn-group-sm" role="group" aria-label="Episode results view">
+          <div class="btn-group btn-group-sm" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
             <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-light]="showExclusions"
               [attr.aria-pressed]="!showExclusions" (click)="showExclusions = false">{{ 'tvCompleteness.results' | translate }}</button>
             <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-light]="!showExclusions"
@@ -92,7 +92,7 @@
               @for (exclusion of scanStatus.exclusions; track exclusion.tmdbId + '/' + exclusion.season + '/' + exclusion.episode) {
                 <li class="exclusion-row d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
                   <span>{{ exclusion.name }}<ng-container *ngIf="exclusion.season !== null">
-                    · {{ exclusion.season === 0 ? 'Specials' : 'Season ' + exclusion.season }}<ng-container *ngIf="exclusion.episode !== null">
+                    · {{ exclusion.season === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: exclusion.season }) }}<ng-container *ngIf="exclusion.episode !== null">
                       · Episode {{ exclusion.episode }}</ng-container></ng-container></span>
                   <button type="button" class="btn btn-sm btn-outline-light" (click)="saveExclusion(exclusion, false)"
                     [disabled]="scanning || saving">{{ 'tvCompleteness.restoreMonitoring' | translate }}</button>
@@ -124,7 +124,7 @@
             @if (shows.length) {
               <div class="show-list">
                 <table class="table table-dark align-middle mb-0 show-table">
-                  <caption class="visually-hidden">Incomplete TV shows by library</caption>
+                  <caption class="visually-hidden">{{ 'tvCompleteness.tableCaption' | translate }}</caption>
                   <thead>
                     <tr>
                       <th scope="col">{{ 'tvCompleteness.showTitle' | translate }}</th>
@@ -162,7 +162,7 @@
                             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                               <h5 class="mb-0 fs-6">{{ (result.includesOwnedEpisodes ? 'tvCompleteness.episodes' : 'tvCompleteness.missingEpisodes') | translate }}</h5>
                               @if (result.includesOwnedEpisodes) {
-                                <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Episode status filter">
+                                <div class="btn-group btn-group-sm ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
                                   @for (view of episodeViews; track view) {
                                     <button type="button" class="btn" [class.btn-primary]="episodeView === view"
                                       [class.btn-outline-light]="episodeView !== view" [attr.aria-pressed]="episodeView === view"
@@ -180,13 +180,13 @@
                                   <th scope="col">{{ 'tvCompleteness.episode' | translate }}</th>
                                   <th scope="col" class="d-none d-sm-table-cell">{{ 'tvCompleteness.airDate' | translate }}</th>
                                   <th scope="col" class="d-none d-sm-table-cell">{{ 'common.status' | translate }}</th>
-                                  <th scope="col" class="text-end"><span class="visually-hidden">Monitoring</span></th>
+                                  <th scope="col" class="text-end"><span class="visually-hidden">{{ 'tvCompleteness.monitoring' | translate }}</span></th>
                                 </tr>
                               </thead>
                               @for (row of seasonRows(show); track row.season.number) {
                                 @let season = row.season;
                                 @let seasonOpen = expandedSeasons.has(season.number);
-                                @let seasonLabel = season.number === 0 ? 'Specials' : 'Season ' + season.number;
+                                @let seasonLabel = season.number === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: season.number });
                                 <tbody>
                                   <tr class="season-row" [class.season-open]="seasonOpen" (click)="toggleSeason(season.number)">
                                     <th scope="row">

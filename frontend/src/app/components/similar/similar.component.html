@@ -103,7 +103,7 @@
             <div class="rec-year">{{ movie.year }}</div>
             <div class="card-ratings">
               <a class="rating-chip imdb" [href]="movieUrl(movie.id, 'imdb', movie.imdbId)" target="_blank" rel="noopener noreferrer"
-                 [attr.aria-label]="'Open ' + movie.name + ' on IMDb (new tab)'" [title]="mediaType === 'tv' ? 'Open on IMDb' : 'Open on IMDb (falls back to TMDB if no IMDb page is available)'">
+                 [attr.aria-label]="'similar.openOnImdb' | translate:{ title: movie.name }" [title]="(mediaType === 'tv' ? 'similar.openImdb' : 'similar.openImdbFallback') | translate">
                 <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb">
                 <ng-container *ngIf="showImdbRatings && movie.imdbRating != null">
                 {{ movie.imdbRating | number:'1.1-1' }}
@@ -112,7 +112,7 @@
                 <span aria-hidden="true">↗</span>
               </a>
               <a *ngIf="mediaType === 'movie'" class="rating-chip tmdb" [href]="movieUrl(movie.id, 'tmdb')" target="_blank" rel="noopener noreferrer"
-                 [attr.aria-label]="'Open ' + movie.name + ' on TMDB (new tab)'" title="Open on TMDB">
+                 [attr.aria-label]="'similar.openOnTmdb' | translate:{ title: movie.name }" [title]="'similar.openTmdb' | translate">
                 <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB">
                 <ng-container *ngIf="showTmdbRatings && movie.tmdbRating != null">
                 {{ movie.tmdbRating | number:'1.1-1' }}
