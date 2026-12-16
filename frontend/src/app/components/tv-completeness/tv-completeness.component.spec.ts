@@ -145,6 +145,9 @@ describe('TV completeness', () => {
     expect(progress?.getAttribute('aria-valuenow')).toBe('25');
     expect(page.textContent).toContain('1 / 4 shows checked');
     expect(page.querySelector<HTMLImageElement>('.show-poster')?.getAttribute('src')).toBe('/first-poster.jpg');
+    const tmdbLink = page.querySelector<HTMLAnchorElement>('.tmdb-link')!;
+    expect(tmdbLink.getAttribute('href')).toBe('https://www.themoviedb.org/tv/1');
+    expect(tmdbLink.getAttribute('target')).toBe('_blank');
 
     page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
     fixture.detectChanges();

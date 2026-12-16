@@ -282,6 +282,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'tvCompleteness.filterByLibrary': { en: 'Filter by library', fr: 'Filtrer par bibliothèque' },
   'tvCompleteness.includeSpecials': { en: 'Include specials', fr: 'Inclure les épisodes spéciaux' },
   'tvCompleteness.showTitle': { en: 'Show', fr: 'Série' },
+  'tvCompleteness.openOnTmdb': { en: 'Open {{title}} on TMDB in a new tab', fr: 'Ouvrir {{title}} sur TMDB dans un nouvel onglet' },
   'tvCompleteness.affectedSeasons': { en: 'Affected seasons', fr: 'Saisons concernées' },
   'tvCompleteness.missingEpisodes': { en: 'Missing episodes', fr: 'Épisodes manquants' },
   'tvCompleteness.episodes': { en: 'Episodes', fr: 'Épisodes' },

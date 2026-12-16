@@ -76,6 +76,20 @@
   font-weight: 600;
 }
 
+.show-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.tmdb-link {
+  flex: none;
+  font-size: .75rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .show-poster,
 .show-poster-placeholder {
   flex: none;
