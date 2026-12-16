@@ -1,12 +1,12 @@
 <div class="container top-margin scan-history-page">
   <div class="page-header">
     <div>
-      <h3 class="regular-text mb-1">Scan History</h3>
+      <h3 class="regular-text mb-1">{{ 'scanHistory.scanHistory' | translate }}</h3>
       <p class="text-muted mb-0">
-        Recent movie and TV gap scans, manual and scheduled. Click a scan to reopen it in the Missing view, or export its gap list from the row.
+        {{ 'scanHistory.recentMovieAndTvGapScansManualAndScheduledClickAScanToReopenItInTheMissi' | translate }}
       </p>
     </div>
-    <a [routerLink]="['/']" class="back-link">&lsaquo; Back to dashboard</a>
+    <a [routerLink]="['/']" class="back-link">&lsaquo; {{ 'scanHistory.backToDashboard' | translate }}</a>
   </div>
 
   <div class="toolbar">
@@ -16,13 +16,13 @@
         class="filter-btn"
         [class.active]="mediaTypeFilter === 'all'"
         (click)="setFilter('all')"
-      >All</button>
+      >{{ 'discovery.view.all' | translate }}</button>
       <button
         type="button"
         class="filter-btn"
         [class.active]="mediaTypeFilter === 'movie'"
         (click)="setFilter('movie')"
-      >Movies</button>
+      >{{ 'discovery.movies' | translate }}</button>
       <button
         type="button"
         class="filter-btn"
@@ -34,27 +34,27 @@
 
   <div *ngIf="loading" class="text-center py-4">
     <div class="spinner"></div>
-    <p class="text-muted mt-2 mb-0">Loading scan history...</p>
+    <p class="text-muted mt-2 mb-0">{{ 'scanHistory.loadingScanHistory' | translate }}</p>
   </div>
 
   <div *ngIf="error && !loading" class="error-text">{{ error }}</div>
 
   <div *ngIf="!loading && !error && entries.length === 0" class="empty-text">
-    No previous scans recorded yet.
+    {{ 'scanHistory.noPreviousScansRecordedYet' | translate }}
   </div>
 
   <div *ngIf="!loading && !error && entries.length > 0" class="table-wrapper">
     <table class="history-table">
       <thead>
         <tr>
-          <th>When</th>
-          <th>Type</th>
-          <th>Library</th>
-          <th class="num">Owned</th>
-          <th class="num">Missing</th>
-          <th>Trigger</th>
-          <th>Status</th>
-          <th class="actions-col">Export</th>
+          <th>{{ 'scanHistory.when' | translate }}</th>
+          <th>{{ 'scanHistory.type' | translate }}</th>
+          <th>{{ 'common.library' | translate }}</th>
+          <th class="num">{{ 'discovery.view.owned' | translate }}</th>
+          <th class="num">{{ 'discovery.view.missing' | translate }}</th>
+          <th>{{ 'scanHistory.trigger' | translate }}</th>
+          <th>{{ 'common.status' | translate }}</th>
+          <th class="actions-col">{{ 'actors.export' | translate }}</th>
         </tr>
       </thead>
       <tbody>
@@ -72,12 +72,12 @@
               class="badge"
               [class.badge-movie]="entry.mediaType === 'movie'"
               [class.badge-tv]="entry.mediaType === 'tv'"
-            >{{ entry.mediaType === 'tv' ? 'TV' : 'Movie' }}</span>
+            >{{ (entry.mediaType === 'tv' ? 'scanHistory.tv' : 'common.movie') | translate }}</span>
           </td>
           <td>{{ (entry.libraries || []).join(', ') || '—' }}</td>
           <td class="num">{{ entry.totalOwned }}</td>
           <td class="num">{{ entry.missing }}</td>
-          <td>{{ entry.trigger === 'scheduled' ? 'Scheduled' : 'Manual' }}</td>
+          <td>{{ (entry.trigger === 'scheduled' ? 'scanHistory.scheduled' : 'scanHistory.manual') | translate }}</td>
           <td>
             <span class="status-pill" [ngClass]="'status-' + entry.status" [title]="entry.message">
               {{ entry.status }}

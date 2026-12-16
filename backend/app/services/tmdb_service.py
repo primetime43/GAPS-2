@@ -129,7 +129,25 @@ class TmdbService:
 
     def reload_preferences(self) -> None:
         """Reload preference-derived scan settings from the config store."""
+        previous_language = self._language
         self._apply_preferences()
+        if self._language == previous_language:
+            return
+        with self._cache_lock:
+            self._id_cache.clear()
+            self._movie_collection_cache.clear()
+            self._collection_cache.clear()
+            self._mc_cache_ts.clear()
+            self._coll_cache_ts.clear()
+            self._person_credits_cache.clear()
+            self._popular_people_cache.clear()
+            self._genre_cache.clear()
+        try:
+            os.remove(self._cache_file)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning("Failed to remove localized TMDB cache %s: %s", self._cache_file, e)
 
     def _apply_preferences(self) -> None:
         prefs = config_store.get('preferences', {})
@@ -233,7 +251,7 @@ class TmdbService:
         one-time migration when the dedicated file isn't present yet.
         """
         collection_data = self._read_cache_json(self._cache_file)
-        if collection_data:
+        if collection_data and collection_data.get('language', 'en') == self._language:
             self._load_collection_sections(collection_data)
 
         id_data = self._read_cache_json(self._id_cache_file)
@@ -341,6 +359,7 @@ class TmdbService:
 
         payload: dict = {
             'version': 1,
+            'language': self._language,
             'movie_collection': {
                 str(key): {'value': value, 'at': mc_ts.get(key, now)}
                 for key, value in mc_snapshot
@@ -1174,12 +1193,55 @@ class TmdbService:
 
     def _get_tv_metadata(self, path: str, *, allow_missing: bool = False) -> dict | None:
         response = self._session.get(
-            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
+            f'{self._base_url}{path}',
+            params={'api_key': self.api_key, 'language': self._language},
+            timeout=10,
         )
         if allow_missing and response.status_code == 404:
             return None
         response.raise_for_status()
-        return response.json()
+        localized = response.json()
+        if self._language == 'en':
+            return localized
+
+        # TMDB can return a translated record with individual text fields left
+        # blank. Fetch the base record only in that case and fill those gaps so
+        # episode/season names and summaries always have an original-language
+        # fallback.
+        def missing_text(value) -> bool:
+            if value is None:
+                return True
+            if isinstance(value, str):
+                return not value.strip()
+            if isinstance(value, list):
+                return any(
+                    isinstance(item, dict)
+                    and any(missing_text(item.get(key)) for key in ('name', 'overview'))
+                    for item in value
+                )
+            return False
+
+        localized_keys = [key for key in ('name', 'overview', 'episodes') if key in localized]
+        if not any(missing_text(localized.get(key)) for key in localized_keys):
+            return localized
+        fallback = self._session.get(
+            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
+        )
+        fallback.raise_for_status()
+        original = fallback.json()
+        for key in ('name', 'overview'):
+            if missing_text(localized.get(key)):
+                localized[key] = original.get(key)
+        if isinstance(localized.get('episodes'), list) and isinstance(original.get('episodes'), list):
+            originals = {item.get('id'): item for item in original['episodes'] if isinstance(item, dict)}
+            for item in localized['episodes']:
+                if not isinstance(item, dict):
+                    continue
+                source = originals.get(item.get('id'), {})
+                for key in ('name', 'overview'):
+                    if missing_text(item.get(key)):
+                        item[key] = source.get(key)
+        return localized
 
     # -- Actor / actress gaps (issue #49) --
     # Unlike collection gaps (a background scan of the whole library), an actor

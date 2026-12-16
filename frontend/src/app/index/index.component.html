@@ -1,7 +1,7 @@
 <div class="container top-margin dashboard">
   <div class="dashboard-heading">
-    <h3>Dashboard</h3>
-    <p>All times in {{ localTimezone }}</p>
+    <h3>{{ 'nav.dashboard' | translate }}</h3>
+    <p>{{ 'dashboard.allTimesIn' | translate }} {{ localTimezone }}</p>
   </div>
 
   <section class="connections" aria-label="Service connections">
@@ -27,7 +27,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
         <path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6" />
       </svg>
-      {{ checkingConnections ? 'Checking…' : 'Recheck' }}
+      {{ (checkingConnections ? 'dashboard.checking' : 'dashboard.recheck') | translate }}
     </button>
   </section>
 
@@ -37,7 +37,7 @@
         <h5>{{ connection.name }}: {{ connection.label }}</h5>
         <p>{{ connection.detail }}</p>
       </div>
-      <a [routerLink]="connection.settings">Open settings</a>
+      <a [routerLink]="connection.settings">{{ 'dashboard.openSettings' | translate }}</a>
     </div>
   </div>
 
@@ -50,30 +50,30 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" />
             </svg>
-            Scheduled Scans
+            {{ 'dashboard.scheduledScans' | translate }}
           </h5>
-          <a routerLink="/settings/schedule">Edit schedules</a>
+          <a routerLink="/settings/schedule">{{ 'dashboard.editSchedules' | translate }}</a>
         </div>
-        <p *ngIf="schedulesLoading" role="status">Loading schedules…</p>
+        <p *ngIf="schedulesLoading" role="status">{{ 'dashboard.loadingSchedules' | translate }}</p>
         <p *ngIf="scheduleError" class="schedule-error" role="alert">
-          {{ scheduleError }} <button type="button" (click)="loadSchedules()">Retry</button>
+          {{ scheduleError }} <button type="button" (click)="loadSchedules()">{{ 'common.retry' | translate }}</button>
         </p>
         <ng-container *ngIf="!schedulesLoading && !scheduleError">
-          <section *ngFor="let schedule of schedules" class="schedule-row" [attr.aria-label]="schedule.label + ' schedule'">
-            <h6>{{ schedule.label }} <span>{{ schedule.enabled ? schedule.frequency : 'Not scheduled' }}</span></h6>
-            <p *ngIf="schedule.enabled" class="schedule-next">Next run: <strong>{{ schedule.nextRun }}</strong></p>
+          <section *ngFor="let schedule of schedules" class="schedule-row" [attr.aria-label]="schedule.label | translate">
+            <h6>{{ schedule.label | translate }} <span>{{ (schedule.enabled ? schedule.frequency : 'dashboard.notScheduled') | translate }}</span></h6>
+            <p *ngIf="schedule.enabled" class="schedule-next">{{ 'dashboard.nextRun' | translate }} <strong>{{ schedule.nextRun }}</strong></p>
             <p *ngIf="schedule.enabled && schedule.libraries" class="schedule-libraries">{{ schedule.libraries }}</p>
             <p *ngIf="schedule.lastRun as run; else noScheduledRuns" class="schedule-last"
                [class.schedule-error]="run.status === 'error'">
-              Last scheduled run: {{ schedule.lastRunTime }} —
+              {{ 'dashboard.lastScheduledRun' | translate }} {{ schedule.lastRunTime }} —
               <ng-container [ngSwitch]="run.status">
                 <span *ngSwitchCase="'success'">found <strong>{{ run.missing }}</strong> {{ schedule.type === 'episodes' ? 'incomplete shows' : 'missing' }}.</span>
-                <span *ngSwitchCase="'skipped'">skipped.</span>
-                <span *ngSwitchCase="'error'">failed.</span>
+                <span *ngSwitchCase="'skipped'">{{ 'dashboard.skipped' | translate }}</span>
+                <span *ngSwitchCase="'error'">{{ 'dashboard.failed' | translate }}</span>
               </ng-container>
               <span *ngIf="run.message && run.status !== 'success'"> {{ run.message }}</span>
             </p>
-            <ng-template #noScheduledRuns><p class="schedule-last">No recent scheduled runs.</p></ng-template>
+            <ng-template #noScheduledRuns><p class="schedule-last">{{ 'dashboard.noRecentScheduledRuns' | translate }}</p></ng-template>
           </section>
         </ng-container>
       </section>
@@ -87,31 +87,31 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <path d="M4 5h16M4 12h16M4 19h16" />
             </svg>
-            Recent Activity
+            {{ 'dashboard.recentActivity' | translate }}
           </h5>
-          <a routerLink="/scan-history">View history
+          <a routerLink="/scan-history">{{ 'dashboard.viewHistory' | translate }}
             <svg class="link-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 5 7 7-7 7" /></svg>
           </a>
         </div>
-        <p *ngIf="historyLoading && !recentScans.length" class="activity-note" role="status">Loading recent scans…</p>
+        <p *ngIf="historyLoading && !recentScans.length" class="activity-note" role="status">{{ 'dashboard.loadingRecentScans' | translate }}</p>
         <p *ngIf="historyError" class="activity-note activity-error" role="alert">
-          {{ historyError }} <button type="button" (click)="loadScanHistory()" [disabled]="historyLoading">Retry</button>
+          {{ historyError }} <button type="button" (click)="loadScanHistory()" [disabled]="historyLoading">{{ 'common.retry' | translate }}</button>
         </p>
         <p *ngIf="!historyLoading && !historyError && !recentScans.length" class="activity-note">
-          No scans yet. Start a movie or TV scan below.
+          {{ 'dashboard.noScansYetStartAMovieOrTvScanBelow' | translate }}
         </p>
         <ol class="activity-list" *ngIf="recentScans.length">
           <li *ngFor="let scan of recentScans" class="activity-row">
             <div class="activity-summary">
-              <span class="activity-type">{{ scan.mediaType === 'tv' ? 'TV' : 'Movies' }}</span>
+              <span class="activity-type">{{ (scan.mediaType === 'tv' ? 'scanHistory.tv' : 'discovery.movies') | translate }}</span>
               <span class="activity-libraries" [title]="scan.libraryLabel">{{ scan.libraryLabel }}</span>
             </div>
-            <span *ngIf="scan.status === 'success'" class="activity-count">{{ scan.missing }} missing</span>
+            <span *ngIf="scan.status === 'success'" class="activity-count">{{ scan.missing }} {{ 'tvCompleteness.missing' | translate }}</span>
             <div class="activity-meta">
               <span [ngSwitch]="scan.status" [attr.data-status]="scan.status">
-                <ng-container *ngSwitchCase="'success'">Completed</ng-container>
-                <ng-container *ngSwitchCase="'error'">Failed</ng-container>
-                <ng-container *ngSwitchCase="'skipped'">Skipped</ng-container>
+                <ng-container *ngSwitchCase="'success'">{{ 'dashboard.completed' | translate }}</ng-container>
+                <ng-container *ngSwitchCase="'error'">{{ 'dashboard.failed2' | translate }}</ng-container>
+                <ng-container *ngSwitchCase="'skipped'">{{ 'dashboard.skipped2' | translate }}</ng-container>
               </span>
               <span> · {{ scan.timeLabel }}</span>
             </div>
@@ -122,7 +122,7 @@
   </div>
 
   <section class="dashboard-actions" aria-labelledby="quick-actions-heading">
-    <h4 id="quick-actions-heading">Quick Actions</h4>
+    <h4 id="quick-actions-heading">{{ 'dashboard.quickActions' | translate }}</h4>
     <app-scan-controls (scanFinished)="refreshScanSummaries()"></app-scan-controls>
   </section>
 </div>

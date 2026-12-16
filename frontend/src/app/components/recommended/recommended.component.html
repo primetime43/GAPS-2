@@ -24,15 +24,15 @@
   <!-- Loading -->
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
-    <p class="text-muted mt-2">Loading...</p>
+    <p class="text-muted mt-2">{{ 'common.loading' | translate }}</p>
   </div>
 
   <!-- No server -->
   <div *ngIf="!loading && !hasServer" class="text-center mt-4">
-    <h4 class="text-muted">No Active Server</h4>
+    <h4 class="text-muted">{{ 'common.noActiveServer' | translate }}</h4>
     <p class="text-muted">
       Configure a media server first.
-      <a [routerLink]="['/settings']" class="activeLink">Go to Settings</a>
+      <a [routerLink]="['/settings']" class="activeLink">{{ 'common.settingsLink' | translate }}</a>
     </p>
   </div>
 
@@ -40,12 +40,12 @@
   <div *ngIf="!loading && hasServer">
     <app-discovery-header section="intro" idPrefix="rec" [showMediaToggle]="true"
       [mediaType]="mediaType" (mediaTypeChange)="setMediaType($event)" [mediaDisabled]="loadingGaps"
-      [title]="mediaType === 'tv' ? 'Find Missing TV Shows' : 'Find Missing Movies'"
-      [description]="mediaType === 'tv' ? 'Find the shows you’re missing from franchises you already own.' : 'Find the movies you’re missing from collections you already own.'"
+      [title]="mediaType === 'tv' ? 'recommended.findMissingTvShows' : 'recommended.findMissingMovies'"
+      [description]="mediaType === 'tv' ? 'recommended.findMissingTvShowsDescription' : 'recommended.findMissingMoviesDescription'"
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [showLibraries]="mediaType === 'movie' || tvdbEnabled" [librariesDisabled]="loadingGaps"
-      libraryLabel="Libraries to check:" (libraryToggle)="toggleLibrarySelection($event)">
-      <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">TV Episodes</a>
+      libraryLabel="discovery.librariesToCheck" (libraryToggle)="toggleLibrarySelection($event)">
+      <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">{{ 'recommended.tvEpisodes' | translate }}</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
         TheTVDB is not configured.
         <a [routerLink]="['/settings/tvdb']" class="alert-link">Add your free API key in Settings</a>
@@ -231,13 +231,13 @@
 
     <!-- Gaps results -->
     <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length > 0">
-      <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="Your Library" (back)="browseLibrary()"
+      <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="selectedItem ? ((mediaType === 'tv' ? 'Franchise' : 'Collection') + ' for: ' + selectedItem.name + ' (' + selectedItem.year + ')') : ('Found ' + missingCount + ' missing ' + (mediaType === 'tv' ? 'shows' : 'movies'))"
         [view]="view" (viewChange)="setView($event)" [allCount]="allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
         [(search)]="searchFilter" (searchChange)="applyFilter()"
-        [searchPlaceholder]="mediaType === 'tv' ? 'Filter results by show or franchise name...' : 'Filter results by movie or collection name...'"
+        [searchPlaceholder]="mediaType === 'tv' ? 'recommended.filterTvResults' : 'recommended.filterMovieResults'"
         [(sortBy)]="sortBy" (sortByChange)="onResultFilterChange()"
         [(sortDirection)]="sortDirection" (sortDirectionChange)="onResultFilterChange()"
         [showRatingLimits]="mediaType === 'movie'" [ratingsAvailable]="mediaType === 'movie'"
@@ -255,19 +255,19 @@
             {{ loadingImdbRatings ? 'Loading IMDb…' : 'Load IMDb ratings' }}
           </button>
         <div toolbar-actions class="dropdown">
-          <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+          <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'actors.export' | translate }}</button>
           <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
-            <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">Export as CSV</button></li>
-            <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">Export as Excel</button></li>
+            <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
+            <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
           </ul>
         </div>
         <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm" role="group" aria-label="Movie results display">
           <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
             [class.btn-outline-secondary]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
-            (click)="setResultView('cards')">Cards</button>
+            (click)="setResultView('cards')">{{ 'recommended.cards' | translate }}</button>
           <button type="button" class="btn" [class.btn-primary]="resultView === 'table'"
             [class.btn-outline-secondary]="resultView !== 'table'" [attr.aria-pressed]="resultView === 'table'"
-            (click)="setResultView('table')">Table</button>
+            (click)="setResultView('table')">{{ 'recommended.table' | translate }}</button>
         </div>
         <div toolbar-filters>
           <hr class="dropdown-divider">
@@ -276,7 +276,7 @@
               <input class="form-check-input" type="checkbox" id="recShowFuture"
         [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">
               <label class="form-check-label" for="recShowFuture"
-                     title="Include unreleased titles and titles with no known release date or year">Future releases</label>
+                     title="Include unreleased titles and titles with no known release date or year">{{ 'actors.futureReleases' | translate }}</label>
             </div>
           </div>
           <div *ngIf="ignoredIds.size > 0">
@@ -287,10 +287,10 @@
             </div>
           </div>
           <div *ngIf="mediaType === 'movie' && availableGenres.length">
-            <label class="form-label small mb-1 mt-2 d-block">Genre</label>
+            <label class="form-label small mb-1 mt-2 d-block">{{ 'actors.genre' | translate }}</label>
             <select class="form-select form-select-sm dark-select"
         [(ngModel)]="genreFilter" (ngModelChange)="onResultFilterChange()">
-              <option [ngValue]="null">All genres</option>
+              <option [ngValue]="null">{{ 'actors.allGenres' | translate }}</option>
               <option *ngFor="let gen of availableGenres" [ngValue]="gen.id">{{ gen.name }}</option>
             </select>
           </div>
@@ -301,7 +301,7 @@
       <div *ngIf="mediaType === 'movie' && scanMode && resultLibraries.length > 1" class="mb-3">
         <select class="form-select form-select-sm dark-select result-library"
           aria-label="Filter missing movies by library" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
-          <option value="">All scanned libraries</option>
+          <option value="">{{ 'recommended.allScannedLibraries' | translate }}</option>
           <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
         </select>
       </div>
@@ -340,7 +340,7 @@
       <div *ngIf="ratingFilterActive" class="rating-filter-summary mb-3" role="status">
         <span>{{ ratingSource === 'imdb' ? 'IMDb' : 'TMDB' }} minimum rating: {{ minRating }}/10 · Minimum votes: {{ minVoteCount | number }}</span>
         <span>{{ ratingHiddenCount | number }} {{ ratingHiddenCount === 1 ? 'title hidden' : 'titles hidden' }} by these limits</span>
-        <button type="button" class="btn btn-sm btn-outline-light" (click)="clearRatingFilter()">Show all</button>
+        <button type="button" class="btn btn-sm btn-outline-light" (click)="clearRatingFilter()">{{ 'recommended.showAll' | translate }}</button>
       </div>
       <!-- Active genre filter — visible so it isn't silently hiding results -->
       <div *ngIf="activeGenreName" class="mb-3">
@@ -352,7 +352,7 @@
       </div>
 
       <!-- Groups -->
-      <p *ngIf="!filteredGroups.length" class="text-muted">No results match your search and filters. Try another search or change the filters above.</p>
+      <p *ngIf="!filteredGroups.length" class="text-muted">{{ 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov' | translate }}</p>
       <div *ngFor="let group of visibleGroups; trackBy: trackByGroupName" class="collection-group mb-4">
         <div class="d-flex align-items-center mb-2">
           <h6 class="collection-name mb-0">{{ group.name }}</h6>
@@ -373,8 +373,8 @@
         </div>
         <div *ngIf="resultView === 'cards' || mediaType === 'tv'" class="rec-grid">
           <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
-            <div class="owned-badge" *ngIf="gap.owned">Owned</div>
-            <div class="ignored-badge" *ngIf="isIgnored(gap)">Ignored</div>
+            <div class="owned-badge" *ngIf="gap.owned">{{ 'discovery.view.owned' | translate }}</div>
+            <div class="ignored-badge" *ngIf="isIgnored(gap)">{{ 'common.ignored' | translate }}</div>
             <button
               *ngIf="!gap.owned"
               class="ignore-btn"
@@ -393,7 +393,7 @@
                 (load)="onPosterLoad($event)"
                 (error)="onPosterError($event, gap)"
               >
-              <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">No Image</div>
+              <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</div>
             </a>
             <div class="rec-info">
               <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="rec-title-link">
@@ -431,7 +431,7 @@
               <col class="result-table-status">
               <col class="result-table-actions">
             </colgroup>
-            <thead><tr><th scope="col">Movie</th><th scope="col">Year</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">{{ 'common.movie' | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
             <tbody>
               <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
                 <th scope="row">
@@ -462,13 +462,13 @@
       <!-- Progressive render: load more cards as this scrolls into view (auto),
            with a manual fallback button. -->
       <div *ngIf="hasMoreToRender" #renderSentinel class="text-center my-3">
-        <button class="btn btn-outline-light btn-sm" (click)="loadMore()">Show more</button>
+        <button class="btn btn-outline-light btn-sm" (click)="loadMore()">{{ 'common.showMore' | translate }}</button>
       </div>
     </div>
 
     <!-- No gaps found -->
     <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
-      <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; Your Library</button>
+      <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">This movie doesn't belong to a collection, or your collection is complete!</span>
         <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">This show isn't in a TheTVDB franchise, or your franchise is complete!</span>

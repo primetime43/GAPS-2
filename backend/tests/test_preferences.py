@@ -24,6 +24,8 @@ class PreferencesTests(unittest.TestCase):
         app = Flask(__name__)
         app.register_blueprint(preferences_bp, url_prefix='/api/preferences')
         app.tmdb_service = Mock()
+        app.tvdb_service = Mock()
+        self.app = app
         self.client = app.test_client()
 
     def test_old_executable_settings_are_excluded_when_loading_preferences(self):
@@ -47,6 +49,8 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(prefs['moviesPerPage'], 200)
             self.assertEqual(prefs['language'], 'fr')
             self.assertEqual(prefs['missingFilters'], {'view': 'missing', 'sortBy': 'year'})
+        self.app.tmdb_service.reload_preferences.assert_called_once_with()
+        self.app.tvdb_service.reload_preferences.assert_called_once_with()
 
 
 if __name__ == '__main__':

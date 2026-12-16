@@ -9,6 +9,7 @@ import { PreferencesService } from '../../services/preferences.service';
 import { RecommendationService } from '../../services/recommendation.service';
 import { TvdbService } from '../../services/tvdb.service';
 import { ScanStatus } from '../../models/scan-status.model';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 type MediaType = 'movie' | 'tv';
 interface ScanState {
@@ -27,13 +28,13 @@ interface ScanState {
 @Component({
   selector: 'app-scan-controls',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [CommonModule, RouterModule, TranslatePipe],
   templateUrl: './scan-controls.component.html',
   styleUrls: ['./scan-controls.component.scss'],
 })
 export class ScanControlsComponent implements OnInit {
   @Output() scanFinished = new EventEmitter<void>();
-  scans: ScanState[] = [this.scanState('movie', 'Movies'), this.scanState('tv', 'TV Shows')];
+  scans: ScanState[] = [this.scanState('movie', 'common.movies'), this.scanState('tv', 'common.tvShows')];
   picker: ScanState | null = null;
   loadingLibraries = false;
   libraryError = '';
@@ -118,7 +119,10 @@ export class ScanControlsComponent implements OnInit {
         const types = scan.type === 'movie' ? ['movie', 'movies'] : ['show', 'tvshows'];
         this.libraries = [...new Set(active?.libraries.filter(lib => types.includes(lib.type)).map(lib => lib.title) || [])];
         if (!active) this.libraryError = 'Connect a media server in Settings before scanning.';
-        else if (!this.libraries.length) this.libraryError = `No ${scan.label.toLowerCase()} libraries are available on ${active.server}.`;
+        else if (!this.libraries.length) {
+          const mediaLabel = scan.type === 'movie' ? 'movie' : 'TV';
+          this.libraryError = `No ${mediaLabel} libraries are available on ${active.server}.`;
+        }
         if (prefs?.defaultLibrary && this.libraries.includes(prefs.defaultLibrary)) this.selected = [prefs.defaultLibrary];
         else if (this.libraries.length === 1) this.selected = [...this.libraries];
       },
@@ -178,14 +182,14 @@ export class ScanControlsComponent implements OnInit {
   }
 
   phase(scan: ScanState): string {
-    if (scan.starting) return 'Loading libraries…';
-    if (scan.cancelling) return 'Cancelling…';
-    if (scan.progress?.status === 'done') return 'Scan complete';
-    if (scan.progress?.status === 'cancelled') return 'Scan cancelled';
-    if (scan.progress?.status === 'error') return 'Scan failed';
-    if (scan.progress?.status === 'idle') return 'No scan running';
-    if (scan.type === 'movie') return 'Checking movies';
-    return scan.progress?.phase === 'franchises' ? 'Loading franchises'
-      : scan.progress?.phase === 'titles' ? 'Checking titles' : 'Checking shows';
+    if (scan.starting) return 'scanControls.loadingLibraries';
+    if (scan.cancelling) return 'scanControls.cancelling';
+    if (scan.progress?.status === 'done') return 'scanControls.complete';
+    if (scan.progress?.status === 'cancelled') return 'scanControls.cancelled';
+    if (scan.progress?.status === 'error') return 'scanControls.failed';
+    if (scan.progress?.status === 'idle') return 'scanControls.notRunning';
+    if (scan.type === 'movie') return 'scanControls.checkingMovies';
+    return scan.progress?.phase === 'franchises' ? 'scanControls.loadingFranchises'
+      : scan.progress?.phase === 'titles' ? 'scanControls.checkingTitles' : 'scanControls.checkingShows';
   }
 }

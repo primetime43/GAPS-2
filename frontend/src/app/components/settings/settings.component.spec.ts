@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { RouterTestingModule } from '@angular/router/testing';
 import { SettingsComponent } from './settings.component';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 describe('SettingsComponent', () => {
   let component: SettingsComponent;
@@ -8,7 +9,7 @@ describe('SettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [RouterTestingModule],
+      imports: [RouterTestingModule, TranslatePipe],
       declarations: [SettingsComponent],
     }).compileComponents();
 

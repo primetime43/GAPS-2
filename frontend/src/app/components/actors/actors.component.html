@@ -12,15 +12,15 @@
   <!-- Loading -->
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
-    <p class="text-muted mt-2">Loading...</p>
+    <p class="text-muted mt-2">{{ 'common.loading' | translate }}</p>
   </div>
 
   <!-- No server -->
   <div *ngIf="!loading && !hasServer" class="text-center mt-4">
-    <h4 class="text-muted">No Active Server</h4>
+    <h4 class="text-muted">{{ 'common.noActiveServer' | translate }}</h4>
     <p class="text-muted">
-      Configure a media server first.
-      <a [routerLink]="['/settings']" class="activeLink">Go to Settings</a>
+      {{ 'common.configureServerFirst' | translate }}
+      <a [routerLink]="['/settings']" class="activeLink">{{ 'common.settingsLink' | translate }}</a>
     </p>
   </div>
 
@@ -28,23 +28,23 @@
   <div *ngIf="!loading && hasServer">
     <app-discovery-header section="intro" idPrefix="actor" [showMediaToggle]="true"
       [mediaType]="mediaType" (mediaTypeChange)="setMediaType($event)"
-      [title]="'Find ' + (mediaType === 'tv' ? 'TV Shows' : 'Movies') + ' by Actor'"
-      [description]="'Search for an actor or actress to see which of their ' + (mediaType === 'tv' ? 'TV shows' : 'movies') + ' you own and which you’re missing.'"
+      [title]="mediaType === 'tv' ? 'actors.findTvShowsByActor' : 'actors.findMoviesByActor'"
+      [description]="mediaType === 'tv' ? 'actors.findTvShowsByActorDescription' : 'actors.findMoviesByActorDescription'"
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [requireLibrary]="true" [librariesDisabled]="loadingGaps" (libraryToggle)="toggleLibrarySelection($event)">
     </app-discovery-header>
 
     <div *ngIf="libraries.length > 0">
       <div class="mb-3" *ngIf="!selectedActor">
-        <label for="actorSearch" class="text-muted mb-1">Search for an actor or actress</label>
-        <input id="actorSearch" class="form-control dark-input" type="text" placeholder="e.g. Will Smith"
+        <label for="actorSearch" class="text-muted mb-1">{{ 'actors.searchForAnActorOrActress' | translate }}</label>
+        <input id="actorSearch" class="form-control dark-input" type="text" [placeholder]="'actors.eGWillSmith' | translate"
                [(ngModel)]="query" (ngModelChange)="onQueryChange()" autocomplete="off">
       </div>
 
       <!-- Searching spinner -->
       <div *ngIf="searching" class="text-center mt-3">
         <div class="spinner"></div>
-        <p class="text-muted mt-2">Searching...</p>
+        <p class="text-muted mt-2">{{ 'actors.searching' | translate }}</p>
       </div>
 
       <!-- Search results -->
@@ -57,7 +57,7 @@
             class="actor-photo"
             loading="lazy"
           >
-          <div *ngIf="!person.profileUrl" class="actor-photo-placeholder">No Photo</div>
+          <div *ngIf="!person.profileUrl" class="actor-photo-placeholder">{{ 'common.noPhoto' | translate }}</div>
           <div class="actor-info">
             <div class="actor-name">{{ person.name }}</div>
             <div class="actor-known-for" *ngIf="person.knownFor">{{ person.knownFor }}</div>
@@ -86,7 +86,7 @@
                   (click)="refreshPopular()" [disabled]="refreshingPopular"
                   title="Rebuild these suggestions now">
             <span *ngIf="refreshingPopular" class="spinner-border spinner-border-sm me-1"></span>
-            {{ refreshingPopular ? 'Refreshing…' : 'Refresh' }}
+            {{ (refreshingPopular ? 'actors.refreshing' : 'common.refresh') | translate }}
           </button>
         </div>
         <div class="actor-results">
@@ -98,7 +98,7 @@
               class="actor-photo"
               loading="lazy"
             >
-            <div *ngIf="!person.profileUrl" class="actor-photo-placeholder">No Photo</div>
+            <div *ngIf="!person.profileUrl" class="actor-photo-placeholder">{{ 'common.noPhoto' | translate }}</div>
             <div class="actor-info">
               <div class="actor-name">{{ person.name }}</div>
               <div class="actor-known-for" *ngIf="person.knownFor">{{ person.knownFor }}</div>
@@ -131,10 +131,10 @@
           [linkOptions]="mediaType === 'tv' ? tvLinkOptions : movieLinkOptions"
           [imdbState]="mediaType === 'movie' ? imdbRatings : null" (retryImdb)="loadImdbRatings(true)">
           <div toolbar-actions class="dropdown">
-            <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Export</button>
+            <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'actors.export' | translate }}</button>
             <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
-              <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">Export as CSV</button></li>
-              <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">Export as Excel</button></li>
+              <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
+              <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
             </ul>
           </div>
           <div toolbar-filters>
@@ -144,7 +144,7 @@
                 <input class="form-check-input" type="checkbox" id="actorShowFuture"
           [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">
                 <label class="form-check-label" for="actorShowFuture"
-                       title="Include titles that haven't been released yet">Future releases</label>
+                       title="Include titles that haven't been released yet">{{ 'actors.futureReleases' | translate }}</label>
               </div>
             </div>
             <div>
@@ -152,7 +152,7 @@
                 <input class="form-check-input" type="checkbox" id="actorShowMinor"
           [(ngModel)]="showMinor" (ngModelChange)="onShowMinorChange()">
                 <label class="form-check-label" for="actorShowMinor"
-                       title="Include featurettes, making-of docs, 'as themselves' appearances, and undated/in-development titles">Extras</label>
+                       title="Include featurettes, making-of docs, 'as themselves' appearances, and undated/in-development titles">{{ 'actors.extras' | translate }}</label>
               </div>
             </div>
             <div *ngIf="ignoredIds.size > 0">
@@ -163,10 +163,10 @@
               </div>
             </div>
             <div *ngIf="availableGenres.length">
-              <label class="form-label small mb-1 mt-2 d-block">Genre</label>
+              <label class="form-label small mb-1 mt-2 d-block">{{ 'actors.genre' | translate }}</label>
               <select class="form-select form-select-sm dark-select"
           [(ngModel)]="genreFilter" (ngModelChange)="applyFilter()">
-                <option [ngValue]="null">All genres</option>
+                <option [ngValue]="null">{{ 'actors.allGenres' | translate }}</option>
                 <option *ngFor="let gen of availableGenres" [ngValue]="gen.id">{{ gen.name }}</option>
               </select>
             </div>
@@ -181,8 +181,8 @@
           <div class="actor-profile-info">
             <div class="actor-profile-meta">
               <span *ngIf="actorDetails.knownForDepartment">{{ actorDetails.knownForDepartment }}</span>
-              <span *ngIf="actorDetails.birthday">Born {{ actorDetails.birthday }}<span *ngIf="actorDetails.placeOfBirth"> · {{ actorDetails.placeOfBirth }}</span></span>
-              <span *ngIf="actorDetails.deathday">Died {{ actorDetails.deathday }}</span>
+              <span *ngIf="actorDetails.birthday">{{ 'actors.born' | translate }} {{ actorDetails.birthday }}<span *ngIf="actorDetails.placeOfBirth"> · {{ actorDetails.placeOfBirth }}</span></span>
+              <span *ngIf="actorDetails.deathday">{{ 'actors.died' | translate }} {{ actorDetails.deathday }}</span>
               <a *ngIf="actorDetails.imdbId" class="activeLink"
                  [href]="'https://www.imdb.com/name/' + actorDetails.imdbId" target="_blank" rel="noopener noreferrer">IMDb</a>
               <a *ngIf="mediaType === 'movie' && actorDetails.id" class="activeLink"
@@ -201,21 +201,21 @@
               class="btn btn-sm btn-outline-warning ms-2 collection-ignore-btn"
               title="Ignore all missing titles"
               (click)="ignoreAll(group, $event)">
-              Ignore All
+              {{ 'actors.ignoreAll' | translate }}
             </button>
             <button
               *ngIf="showIgnored && !hasUnignoredGaps(group)"
               class="btn btn-sm btn-outline-secondary ms-2 collection-ignore-btn"
               title="Unignore all titles"
               (click)="unignoreAll(group, $event)">
-              Unignore All
+              {{ 'actors.unignoreAll' | translate }}
             </button>
           </div>
           <div class="rec-grid">
             <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
-              <div class="owned-badge" *ngIf="gap.owned">Owned</div>
-              <div class="ignored-badge" *ngIf="isIgnored(gap)">Ignored</div>
-              <div class="missing-badge" *ngIf="!gap.owned && !isIgnored(gap)">Missing</div>
+              <div class="owned-badge" *ngIf="gap.owned">{{ 'discovery.view.owned' | translate }}</div>
+              <div class="ignored-badge" *ngIf="isIgnored(gap)">{{ 'common.ignored' | translate }}</div>
+              <div class="missing-badge" *ngIf="!gap.owned && !isIgnored(gap)">{{ 'discovery.view.missing' | translate }}</div>
               <button
                 *ngIf="!gap.owned && canIgnore(gap)"
                 class="ignore-btn"
@@ -225,7 +225,7 @@
               </button>
               <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer">
                 <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="rec-poster" loading="lazy">
-                <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">No Image</div>
+                <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</div>
               </a>
               <div class="rec-info">
                 <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="rec-title-link">
@@ -260,7 +260,7 @@
       <!-- Progressive render: load more cards as this scrolls into view (auto),
            with a manual fallback button. -->
       <div *ngIf="hasMoreToRender" #renderSentinel class="text-center my-3">
-        <button class="btn btn-outline-light btn-sm" (click)="loadMore()">Show more</button>
+        <button class="btn btn-outline-light btn-sm" (click)="loadMore()">{{ 'common.showMore' | translate }}</button>
       </div>
 
       <!-- No results after filtering -->

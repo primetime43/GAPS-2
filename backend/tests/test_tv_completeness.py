@@ -10,6 +10,7 @@ from app.services.notification_service import NotificationService
 from app.services.plex_service import PlexService
 from app.services.schedule_service import ScheduleService
 from app.services.tv_completeness import TvCompletenessService, server_scope
+from app.services.tmdb_service import TmdbService
 
 
 class TvCompletenessTests(unittest.TestCase):
@@ -175,3 +176,28 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertEqual(notify.call_args.args[0], 'email')
         self.assertIn('Incomplete TV shows: 1', notify.call_args.args[2])
         self.assertIn('Shows that could not be checked: 1', notify.call_args.args[2])
+
+    def test_tmdb_episode_metadata_uses_preferred_language_and_original_fallback(self):
+        tmdb = TmdbService.__new__(TmdbService)
+        tmdb._base_url = 'https://api.themoviedb.org/3'
+        tmdb._api_key = 'key'
+        tmdb._language = 'fr'
+        localized = Mock(status_code=200)
+        localized.raise_for_status = Mock()
+        localized.json.return_value = {'episodes': [
+            {'id': 1, 'name': 'Pilote', 'overview': ''},
+        ]}
+        original = Mock(status_code=200)
+        original.raise_for_status = Mock()
+        original.json.return_value = {'episodes': [
+            {'id': 1, 'name': 'Pilot', 'overview': 'Original summary'},
+        ]}
+        tmdb._session = Mock()
+        tmdb._session.get.side_effect = [localized, original]
+
+        episodes = tmdb.get_tv_season_episodes(42, 1)
+
+        self.assertEqual(episodes[0]['name'], 'Pilote')
+        self.assertEqual(episodes[0]['overview'], 'Original summary')
+        self.assertEqual(tmdb._session.get.call_args_list[0].kwargs['params']['language'], 'fr')
+        self.assertNotIn('language', tmdb._session.get.call_args_list[1].kwargs['params'])

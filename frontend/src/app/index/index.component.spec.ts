@@ -4,6 +4,7 @@ import { RouterTestingModule } from '@angular/router/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { IndexComponent } from './index.component';
 import { environment } from '../../environments/environment';
+import { TranslatePipe } from '../pipes/translate.pipe';
 
 describe('IndexComponent', () => {
   let component: IndexComponent;
@@ -12,7 +13,7 @@ describe('IndexComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, RouterTestingModule],
+      imports: [HttpClientTestingModule, RouterTestingModule, TranslatePipe],
       declarations: [IndexComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
     }).compileComponents();

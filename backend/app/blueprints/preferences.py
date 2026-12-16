@@ -70,5 +70,7 @@ def save_preferences():
     config_store.put('preferences', saved)
     # Notify services of preference changes
     current_app.tmdb_service.reload_preferences()
+    if hasattr(current_app, 'tvdb_service'):
+        current_app.tvdb_service.reload_preferences()
     prefs = {**DEFAULTS, **saved}
     return jsonify(prefs)

@@ -122,6 +122,34 @@ class TvdbCustomListsTests(unittest.TestCase):
         members = self.service._get_list_members(123)
         self.assertEqual(members['series'], [72241, 2])
 
+    def test_french_preferences_localize_series_and_lists_with_base_fallbacks(self):
+        self.service._series_cache.clear()
+        self.service._list_cache.clear()
+        self.service._language = 'fra'
+        responses = []
+        for payload in (
+            {'data': dict(series('Original series'), overview='Original summary')},
+            {'data': {'name': 'Série française', 'overview': ''}},
+            {'data': {'name': 'Original franchise', 'entities': [{'seriesId': 2}]}},
+            {'data': [{'name': 'Franchise française'}]},
+        ):
+            response = Mock(status_code=200)
+            response.json.return_value = payload
+            responses.append(response)
+        self.service._request.side_effect = responses
+
+        localized_series = self.service._get_series_extended(2)
+        localized_list = self.service._get_list_members(10)
+
+        self.assertEqual(localized_series['name'], 'Série française')
+        self.assertEqual(localized_series['overview'], 'Original summary')
+        self.assertEqual(localized_list['name'], 'Franchise française')
+        self.assertEqual(
+            [call.args[0] for call in self.service._request.call_args_list],
+            ['/series/2/extended', '/series/2/translations/fra',
+             '/lists/10/extended', '/lists/10/translations/fra'],
+        )
+
     def test_full_scans_do_not_automatically_choose_custom_lists(self):
         gaps = self.service.find_franchise_gaps([{'tvdbId': 72241}], {72241})
         self.assertEqual(gaps, [])
