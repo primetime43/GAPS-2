@@ -1231,6 +1231,9 @@ describe('RecommendedComponent', () => {
 
     expect(component.downloaderStatusOf(100)).toBe('sent');
     expect(component.downloaderStatusOf(200)).toBeUndefined();
+    component.tvProvider = 'tvdb';
+    expect(component.downloaderStatusOf(100)).toBeUndefined();
+    expect(component.downloaderStatusOf(200)).toBe('sent');
   });
   function dashboardLink(type: 'movie' | 'tv'): void {
     const router = TestBed.inject(Router);

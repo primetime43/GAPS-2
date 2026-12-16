@@ -55,7 +55,7 @@ interface DownloaderDef {
   label: string;
   addHint: string;
   getConfig: () => Observable<any>;
-  ownedIds: () => Observable<number[]>;
+  ownedKeys: () => Observable<string[]>;
   add: (gap: Gap) => Observable<any>;
   eligible: (gap: Gap) => boolean;
 }
@@ -310,8 +310,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Radarr (movies) / Sonarr (TV) send state, keyed by downloader.
   private downloaders: Record<Downloader, {
     enabled: boolean;
-    status: Map<number, SendState>;
-    errors: Map<number, string>;
+    status: Map<string, SendState>;
+    errors: Map<string, string>;
   }> = {
     radarr: { enabled: false, status: new Map(), errors: new Map() },
     sonarr: { enabled: false, status: new Map(), errors: new Map() },
@@ -1656,15 +1656,22 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.mediaType === 'tv' ? 'sonarr' : 'radarr';
   }
 
+  private downloaderKey(downloader: Downloader, id: number): string {
+    return downloader === 'sonarr' ? `${this.tvProvider}:${id}` : String(id);
+  }
+
   private downloaderDef(d: Downloader): DownloaderDef {
     if (d === 'sonarr') {
       return {
         label: 'Sonarr',
         addHint: 'Add this show to Sonarr',
         getConfig: () => this.sonarrService.getConfig(),
-        ownedIds: () => this.sonarrService.getLibraryTvdbIds().pipe(
-          map(res => this.tvProvider === 'tmdb' ? (res.tmdb_ids || []) : (res.tvdb_ids || [])),
-          catchError(() => of([] as number[]))),
+        ownedKeys: () => this.sonarrService.getLibraryTvdbIds().pipe(
+          map(res => [
+            ...(res.tvdb_ids || []).map(id => `tvdb:${id}`),
+            ...(res.tmdb_ids || []).map(id => `tmdb:${id}`),
+          ]),
+          catchError(() => of([] as string[]))),
         add: (gap: Gap) => {
           const context = {
             source: this.activeSource, server: this.activeServerName,
@@ -1681,8 +1688,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       label: 'Radarr',
       addHint: 'Add this movie to Radarr',
       getConfig: () => this.radarrService.getConfig(),
-      ownedIds: () => this.radarrService.getLibraryTmdbIds().pipe(
-        map(res => res.tmdb_ids || []), catchError(() => of([] as number[]))),
+      ownedKeys: () => this.radarrService.getLibraryTmdbIds().pipe(
+        map(res => (res.tmdb_ids || []).map(String)), catchError(() => of([] as string[]))),
       add: (gap: Gap) => this.radarrService.addMovie(gap.id, gap.name, parseInt(String(gap.year), 10) || 0, {
         source: this.activeSource, server: this.activeServerName,
         library_names: this.downloaderLibraries,
@@ -1697,10 +1704,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       const enabled = !!(cfg && cfg.enabled);
       this.downloaders[d].enabled = enabled;
       if (!enabled) return;
-      def.ownedIds().subscribe(ids => {
+      def.ownedKeys().subscribe(keys => {
         const status = this.downloaders[d].status;
-        for (const id of ids) {
-          if (status.get(id) !== 'sending') status.set(id, 'sent');
+        for (const key of keys) {
+          if (status.get(key) !== 'sending') status.set(key, 'sent');
         }
       });
     });
@@ -1713,14 +1720,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const def = this.downloaderDef(d);
     const state = this.downloaders[d];
     if (!gap.id || !state.enabled || !def.eligible(gap)) return;
-    if (state.status.get(gap.id) === 'sending') return;
-    state.status.set(gap.id, 'sending');
-    state.errors.delete(gap.id);
+    const key = this.downloaderKey(d, gap.id);
+    if (state.status.get(key) === 'sending') return;
+    state.status.set(key, 'sending');
+    state.errors.delete(key);
     def.add(gap).subscribe({
-      next: () => state.status.set(gap.id, 'sent'),
+      next: () => state.status.set(key, 'sent'),
       error: (err: any) => {
-        state.status.set(gap.id, 'error');
-        state.errors.set(gap.id, err.error?.error || `Failed to add to ${def.label}`);
+        state.status.set(key, 'error');
+        state.errors.set(key, err.error?.error || `Failed to add to ${def.label}`);
       },
     });
   }
@@ -1740,11 +1748,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   downloaderStatusOf(id: number | undefined): SendState | undefined {
-    return id ? this.downloaders[this.activeDownloader].status.get(id) : undefined;
+    const downloader = this.activeDownloader;
+    return id ? this.downloaders[downloader].status.get(this.downloaderKey(downloader, id)) : undefined;
   }
 
   downloaderErrorOf(id: number | undefined): string | undefined {
-    return id ? this.downloaders[this.activeDownloader].errors.get(id) : undefined;
+    const downloader = this.activeDownloader;
+    return id ? this.downloaders[downloader].errors.get(this.downloaderKey(downloader, id)) : undefined;
   }
 
   downloaderButtonLabel(id: number | undefined): string {
