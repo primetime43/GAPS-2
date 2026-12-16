@@ -132,7 +132,7 @@ describe('TV completeness', () => {
     expect(nextPage.querySelector<HTMLInputElement>('#include-specials')!.checked).toBeTrue();
   }));
 
-  it('shows poster thumbnails, scan progress, and missing episodes by default', fakeAsync(() => {
+  it('shows posters, mobile summary details, scan progress, and missing episodes by default', fakeAsync(() => {
     service.status.and.returnValue(of({
       ...status, scanning: true, progress: { processed: 1, total: 4, currentShow: 'First Show' },
     }));
@@ -145,6 +145,12 @@ describe('TV completeness', () => {
     expect(progress?.getAttribute('aria-valuenow')).toBe('25');
     expect(page.textContent).toContain('1 / 4 shows checked');
     expect(page.querySelector<HTMLImageElement>('.show-poster')?.getAttribute('src')).toBe('/first-poster.jpg');
+    expect(page.querySelector('.show-poster-placeholder')).not.toBeNull();
+    const metadata = page.querySelector('.show-metadata')?.textContent;
+    expect(metadata).toContain('2020');
+    expect(metadata).toContain('TV');
+    expect(metadata).toContain('Affected seasons (1)');
+    expect(page.querySelector('.show-missing-count')?.textContent).toContain('Missing episodes');
     const tmdbLink = page.querySelector<HTMLAnchorElement>('.tmdb-link')!;
     expect(tmdbLink.getAttribute('href')).toBe('https://www.themoviedb.org/tv/1');
     expect(tmdbLink.getAttribute('target')).toBe('_blank');
