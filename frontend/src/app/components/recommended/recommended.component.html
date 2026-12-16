@@ -261,6 +261,14 @@
             <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">Export as Excel</button></li>
           </ul>
         </div>
+        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm" role="group" aria-label="Movie results display">
+          <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
+            [class.btn-outline-light]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
+            (click)="setResultView('cards')">Cards</button>
+          <button type="button" class="btn" [class.btn-primary]="resultView === 'table'"
+            [class.btn-outline-light]="resultView !== 'table'" [attr.aria-pressed]="resultView === 'table'"
+            (click)="setResultView('table')">Table</button>
+        </div>
         <div toolbar-filters>
           <hr class="dropdown-divider">
           <div>
@@ -290,20 +298,12 @@
 
       </app-discovery-header>
 
-      <div *ngIf="mediaType === 'movie'" class="result-layout-controls d-flex flex-wrap align-items-center gap-2 mb-3">
-        <select *ngIf="scanMode && resultLibraries.length > 1" class="form-select form-select-sm dark-select result-library"
+      <div *ngIf="mediaType === 'movie' && scanMode && resultLibraries.length > 1" class="mb-3">
+        <select class="form-select form-select-sm dark-select result-library"
           aria-label="Filter missing movies by library" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
           <option value="">All scanned libraries</option>
           <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
         </select>
-        <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Movie results display">
-          <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
-            [class.btn-outline-light]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
-            (click)="setResultView('cards')">Cards</button>
-          <button type="button" class="btn" [class.btn-primary]="resultView === 'table'"
-            [class.btn-outline-light]="resultView !== 'table'" [attr.aria-pressed]="resultView === 'table'"
-            (click)="setResultView('table')">Table</button>
-        </div>
       </div>
 
       <!-- Cross-check other libraries (movies, single lookup) -->
