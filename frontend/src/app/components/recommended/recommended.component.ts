@@ -631,10 +631,17 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     });
   }
 
+  private ignoredRequest = 0;
+
   private loadIgnored(): void {
+    const request = ++this.ignoredRequest;
+    const mediaType = this.mediaType;
+    const provider = this.tvProvider;
     this.ignoredIds = new Set();
-    const src$ = this.mediaType === 'tv' ? this.tvdb.getIgnored(this.tvProvider) : this.recommendationService.getIgnored();
+    const src$ = mediaType === 'tv' ? this.tvdb.getIgnored(provider) : this.recommendationService.getIgnored();
     src$.pipe(catchError(() => of([])), takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe(ids => {
+      if (request !== this.ignoredRequest || this.mediaType !== mediaType
+          || (mediaType === 'tv' && this.tvProvider !== provider)) return;
       this.ignoredIds = new Set(ids);
       this.applyFilter();
     });
@@ -771,17 +778,19 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     this.scanHistoryService.getGaps(id).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       next: (resp) => {
+        let reloadIgnored = false;
         if ((resp.mediaType === 'tv' || resp.mediaType === 'movie') && resp.mediaType !== this.mediaType) {
           this.mediaType = resp.mediaType;
           this.mediaChanged$.next();
           this.pendingIgnoreGap = null;
           this.applyLibraryFilter();
-          this.loadIgnored();
+          reloadIgnored = true;
         }
-        if (resp.mediaType === 'tv' && resp.provider) {
+        if (resp.mediaType === 'tv' && resp.provider && resp.provider !== this.tvProvider) {
           this.tvProvider = resp.provider;
-          this.loadIgnored();
+          reloadIgnored = true;
         }
+        if (reloadIgnored) this.loadIgnored();
         // Reflect the scan's libraries in the toolbar (browse list stays empty
         // until a library is (re)selected — this is a read-only view of results).
         this.selectedLibraries = (resp.libraries || []).filter(
