@@ -26,7 +26,10 @@ class ScanStatusRouteTests(unittest.TestCase):
             with self.subTest(source=source):
                 response = self.client.get(f'/{source}/scan/progress?summary=true')
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json, {key: value for key, value in self.progress.items() if key != 'gaps'})
+                expected = {key: value for key, value in self.progress.items() if key != 'gaps'}
+                if source == 'tvdb':
+                    expected['provider'] = 'tvdb'
+                self.assertEqual(response.json, expected)
                 self.assertEqual(len(self.progress['gaps']), 1)
 
     def test_existing_progress_clients_still_receive_results(self):

@@ -232,7 +232,8 @@ def scan_progress():
                 else current_app.tvdb_service.scan_progress)
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
-    return jsonify({**progress, 'provider': provider})
+        progress['provider'] = provider
+    return jsonify(progress)
 
 
 @tvdb_bp.route('/scan/cancel', methods=['POST'])
