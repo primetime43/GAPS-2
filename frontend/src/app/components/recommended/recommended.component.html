@@ -290,6 +290,22 @@
 
       </app-discovery-header>
 
+      <div *ngIf="mediaType === 'movie'" class="result-layout-controls d-flex flex-wrap align-items-center gap-2 mb-3">
+        <select *ngIf="scanMode && resultLibraries.length > 1" class="form-select form-select-sm dark-select result-library"
+          aria-label="Filter missing movies by library" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
+          <option value="">All scanned libraries</option>
+          <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
+        </select>
+        <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Movie results display">
+          <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
+            [class.btn-outline-light]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
+            (click)="setResultView('cards')">Cards</button>
+          <button type="button" class="btn" [class.btn-primary]="resultView === 'table'"
+            [class.btn-outline-light]="resultView !== 'table'" [attr.aria-pressed]="resultView === 'table'"
+            (click)="setResultView('table')">Table</button>
+        </div>
+      </div>
+
       <!-- Cross-check other libraries (movies, single lookup) -->
       <div *ngIf="mediaType === 'movie' && selectedItem && libraries.length > 1" class="pref-card mb-3 p-3">
         <div class="d-flex align-items-center justify-content-between">
@@ -355,7 +371,7 @@
             Unignore All
           </button>
         </div>
-        <div class="rec-grid">
+        <div *ngIf="resultView === 'cards' || mediaType === 'tv'" class="rec-grid">
           <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
             <div class="owned-badge" *ngIf="gap.owned">Owned</div>
             <div class="ignored-badge" *ngIf="isIgnored(gap)">Ignored</div>
@@ -373,6 +389,9 @@
                 [alt]="gap.name"
                 class="rec-poster"
                 loading="lazy"
+                decoding="async"
+                (load)="onPosterLoad($event)"
+                (error)="onPosterError($event, gap)"
               >
               <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">No Image</div>
             </a>
@@ -402,6 +421,35 @@
               </button>
             </div>
           </div>
+        </div>
+        <div *ngIf="resultView === 'table' && mediaType === 'movie'" class="result-table-wrap">
+          <table class="table table-dark align-middle mb-0 result-table">
+            <caption class="visually-hidden">Movies in {{ group.name }}</caption>
+            <thead><tr><th scope="col">Movie</th><th scope="col">Year</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <tbody>
+              <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
+                <th scope="row">
+                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">
+                    <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="table-poster" loading="lazy"
+                      decoding="async" (load)="onPosterLoad($event)" (error)="onPosterError($event, gap)">
+                    <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">No image</span>
+                    <span>{{ gap.name }}</span>
+                  </a>
+                </th>
+                <td>{{ gap.year }}</td>
+                <td>{{ gap.owned ? 'Owned' : (isIgnored(gap) ? 'Ignored' : 'Missing') }}</td>
+                <td class="text-end text-nowrap">
+                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light me-2"
+                    (click)="toggleIgnore(gap, $event)">{{ isIgnored(gap) ? 'Unignore' : 'Ignore' }}</button>
+                  <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
+                    [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
+                    [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
+                    {{ downloaderButtonLabel(gap.id) }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 

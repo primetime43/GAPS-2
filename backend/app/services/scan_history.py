@@ -88,6 +88,7 @@ def _strip_gap(media_type: str, gap: dict) -> dict:
         'name': gap.get('name', ''),
         'year': gap.get('year', ''),
         'collectionName': gap.get('collectionName', ''),
+        'libraries': list(gap.get('libraries') or []),
         'owned': bool(gap.get('owned', False)),
         # Keep rating fields even after the collection cache expires, so saved
         # results can still be filtered without another scan or network lookup.

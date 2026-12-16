@@ -46,6 +46,7 @@ function activeServer(source: MediaServerSource, server: string, libraries: Medi
 }
 
 describe('RecommendedComponent', () => {
+  const resultViewKey = 'gaps-missing-movies-result-view';
   let component: RecommendedComponent;
   let fixture: ComponentFixture<RecommendedComponent>;
 
@@ -61,6 +62,7 @@ describe('RecommendedComponent', () => {
   let tmdbService: jasmine.SpyObj<TmdbService>;
 
   beforeEach(async () => {
+    localStorage.removeItem(resultViewKey);
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
@@ -115,6 +117,8 @@ describe('RecommendedComponent', () => {
     fixture = TestBed.createComponent(RecommendedComponent);
     component = fixture.componentInstance;
   });
+
+  afterEach(() => localStorage.removeItem(resultViewKey));
 
   it('should create', () => {
     expect(component).toBeTruthy();
@@ -565,6 +569,40 @@ describe('RecommendedComponent', () => {
     const alienGroup = component.collectionGroups.find(g => g.name === 'Alien Collection');
     expect(alienGroup?.gaps.length).toBe(2);
   });
+
+  it('filters movie results and the missing counter by library and search', () => {
+    component.mediaType = 'movie';
+    component.view = 'missing';
+    component.allGaps = [
+      gap({ id: 1, name: 'Alien', groupName: 'Alien Collection', libraries: ['Movies'] }),
+      gap({ id: 2, name: 'Aliens', groupName: 'Alien Collection', libraries: ['Movies', 'Archive'] }),
+      gap({ id: 3, name: 'Matrix', groupName: 'Matrix Collection', libraries: ['Archive'] }),
+    ];
+    component.resultLibrary = 'Movies';
+    component.searchFilter = 'aliens';
+    component.applyFilter();
+    expect(component.missingCount).toBe(1);
+    expect(component.filteredGroups.flatMap(group => group.gaps.map(item => item.id))).toEqual([2]);
+    expect(component.resultLibraries).toEqual(['Archive', 'Movies']);
+  });
+
+  it('remembers the result layout and retries failed posters before using the fallback', fakeAsync(() => {
+    component.setResultView('table');
+    expect(localStorage.getItem(resultViewKey)).toBe('table');
+    const nextFixture = TestBed.createComponent(RecommendedComponent);
+    expect(nextFixture.componentInstance.resultView).toBe('table');
+
+    const item = gap({ id: 1, posterUrl: 'https://images.test/poster.jpg' });
+    const image = document.createElement('img');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    tick(250);
+    expect(image.src).toContain('retry=1');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    tick(500);
+    expect(image.src).toContain('retry=2');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    expect(item.posterUrl).toBeNull();
+  }));
 
   it('applyFilter should hide ignored items when showIgnored is false', () => {
     component.allGaps = [

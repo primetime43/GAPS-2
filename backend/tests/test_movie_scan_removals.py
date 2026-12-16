@@ -20,11 +20,13 @@ class MovieScanRemovalTests(unittest.TestCase):
         })
         self.service._save_collection_cache = Mock()
         self.prior = {
-            'rating_filter_complete': True, 'ownership_reconciled': True, 'libraries': ['Movies'],
+            'rating_filter_complete': True, 'ownership_reconciled': True,
+            'release_filter_complete': True, 'library_provenance_complete': True,
+            'libraries': ['Movies'],
             'owned_keys': ['tmdb:1', 'tmdb:3'],
             'gaps': [
-                {'tmdbId': 2, 'collectionName': 'First collection', 'year': '2020', 'owned': False},
-                {'tmdbId': 4, 'collectionName': 'Second collection', 'year': '2020', 'owned': False},
+                {'tmdbId': 2, 'collectionName': 'First collection', 'year': '2020', 'owned': False, 'libraries': ['Movies']},
+                {'tmdbId': 4, 'collectionName': 'Second collection', 'year': '2020', 'owned': False, 'libraries': ['Movies']},
             ],
         }
 
@@ -34,7 +36,7 @@ class MovieScanRemovalTests(unittest.TestCase):
             patch('app.services.tmdb_service.threading.Thread') as worker,
         ):
             incremental = self.service.start_scan(
-                'key', [{'tmdbId': i} for i in current_ids], set(current_ids),
+                'key', [{'tmdbId': i, 'libraries': ['Movies']} for i in current_ids], set(current_ids),
                 show_existing=False, library_names=['Movies'], incremental=True,
             )
         job = worker.call_args.kwargs

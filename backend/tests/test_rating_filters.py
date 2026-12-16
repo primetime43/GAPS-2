@@ -27,11 +27,20 @@ class RatingFilterTests(unittest.TestCase):
 
     def test_scan_retains_low_rated_titles_but_notifications_obey_thresholds(self):
         gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, set(), True)
-        self.assertEqual([g['tmdbId'] for g in gaps], [1, 2, 3, 4])
-        self.assertEqual([g['tmdbId'] for g in self.service.notification_gaps(gaps)], [3, 4])
-        self.assertEqual(len(gaps), 4)
+        self.assertEqual([g['tmdbId'] for g in gaps], [1, 2, 3])
+        self.assertEqual([g['tmdbId'] for g in self.service.notification_gaps(gaps)], [3])
+        self.assertEqual(len(gaps), 3)
         owned = self.service._build_gap_entries({'parts': self.parts}, {1}, False)
-        self.assertEqual([g['tmdbId'] for g in owned], [2, 3, 4])
+        self.assertEqual([g['tmdbId'] for g in owned], [2, 3])
+
+    def test_scan_excludes_unreleased_and_undated_missing_movies_and_tags_libraries(self):
+        parts = self.parts + [{'id': 5, 'title': 'Undated', 'release_date': ''}]
+        gaps = self.service._build_gap_entries(
+            {'name': 'Collection', 'parts': parts}, {4}, True, libraries={'Kids', 'Movies'},
+        )
+        self.assertEqual([g['tmdbId'] for g in gaps], [1, 2, 3, 4])
+        self.assertTrue(gaps[-1]['owned'])
+        self.assertEqual(gaps[0]['libraries'], ['Kids', 'Movies'])
 
     @patch('app.services.scan_history.config_store.get', return_value=None)
     @patch('app.services.schedule_service.load_library_cache')
@@ -46,9 +55,9 @@ class RatingFilterTests(unittest.TestCase):
         scheduler._get_media_service = Mock()
         scheduler._record_last_run = Mock()
         scheduler._run_movie_scan(['Movies'], 'plex')
-        self.assertEqual(len(self.service.persist_last_scan.call_args.args[0]), 4)
-        self.assertEqual(scheduler._record_last_run.call_args.kwargs['missing'], 4)
-        scheduler._app.notification_service.notify_scan_results.assert_called_once_with(2, 1, 'Movies', media_type='movie')
+        self.assertEqual(len(self.service.persist_last_scan.call_args.args[0]), 3)
+        self.assertEqual(scheduler._record_last_run.call_args.kwargs['missing'], 3)
+        scheduler._app.notification_service.notify_scan_results.assert_called_once_with(1, 1, 'Movies', media_type='movie')
 
     @patch('app.services.tmdb_service.config_store.put')
     @patch('app.services.tmdb_service.config_store.get')
@@ -60,7 +69,9 @@ class RatingFilterTests(unittest.TestCase):
         self.service.persist_last_scan(gaps, [{'tmdbId': 1}], {1}, ['Movies'], '2026-09-24T12:00:00Z')
         saved = put.call_args.args[1]
         self.assertTrue(saved['rating_filter_complete'])
-        self.assertEqual(len(saved['gaps']), 4)
+        self.assertTrue(saved['release_filter_complete'])
+        self.assertTrue(saved['library_provenance_complete'])
+        self.assertEqual(len(saved['gaps']), 3)
         get.return_value = saved
         self.assertEqual(self.service._load_incremental_prior(['Movies']), saved)
         self.assertIsNone(self.service._load_incremental_prior(['Other']))
@@ -70,15 +81,16 @@ class RatingFilterTests(unittest.TestCase):
     @patch('app.services.scan_history.config_store.put')
     @patch('app.services.scan_history.config_store.get', return_value=None)
     def test_history_preserves_rating_fields_even_after_cache_expiry(self, get, put):
-        gaps = self.service._build_gap_entries({'parts': self.parts}, set(), True)
+        gaps = self.service._build_gap_entries({'parts': self.parts}, set(), True, libraries={'Movies'})
         scan_history.record('movie', ['Movies'], 1, len(gaps), gaps=gaps)
         saved = put.call_args.args[1][0]
-        self.assertEqual(saved['missing'], 4)
+        self.assertEqual(saved['missing'], 3)
         self.assertTrue(saved['rating_filter_complete'])
         hydrated = self.service.hydrate_gaps(saved['gaps'])
         self.assertEqual(hydrated[0]['voteAverage'], 5.9)
         self.assertEqual(hydrated[0]['voteCount'], 200)
         self.assertEqual(hydrated[0]['releaseDate'], '2000-01-01')
+        self.assertEqual(saved['gaps'][0]['libraries'], ['Movies'])
 
 
 if __name__ == '__main__':
