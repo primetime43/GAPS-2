@@ -8,6 +8,7 @@ import { ScanHistoryComponent } from './scan-history.component';
 import { ScanHistoryEntry } from '../../services/scan-history.service';
 import { environment } from '../../../environments/environment';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { I18nService } from '../../services/i18n.service';
 
 describe('ScanHistoryComponent', () => {
   let component: ScanHistoryComponent;
@@ -153,6 +154,24 @@ describe('ScanHistoryComponent', () => {
     expect(writeSpy).toHaveBeenCalled();
     expect(component.exportingFor[exportableEntry.id!]).toBeNull();
   }));
+
+  it('exports localized TMDB TV groups and the TMDB ID', () => {
+    const i18n = TestBed.inject(I18nService);
+    i18n.use('fr');
+    const rows = (component as any).exportRows({
+      ...exportableEntry,
+      mediaType: 'tv',
+      provider: 'tmdb',
+      gaps: [{
+        tmdbId: 10, name: 'Related', year: 2020,
+        recommendationSource: 'Owned', franchiseName: '', owned: false,
+      }],
+    });
+
+    expect(rows[0].Group).toBe('Recommandé à partir de Owned');
+    expect(rows[0].ID).toBe(10);
+    i18n.use('en');
+  });
 
   it('records a row-level error when fetching gaps fails', fakeAsync(() => {
     fixture.detectChanges();

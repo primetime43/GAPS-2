@@ -1192,7 +1192,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         releaseDate: g.releaseDate,
         posterUrl: g.posterUrl ?? null,
         overview: g.overview || '',
-        groupName: g.franchiseName || 'Unknown franchise',
+        groupName: this.tvProvider === 'tmdb'
+          ? this.tmdbRecommendationGroup(g)
+          : (g.franchiseName || 'Unknown franchise'),
         owned: !!g.owned,
         externalUrl: this.tvProvider === 'tmdb'
           ? `https://www.themoviedb.org/tv/${g.tmdbId}`
@@ -1222,6 +1224,18 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       popularity: g.popularity || 0,
       libraries: Array.isArray(g.libraries) ? g.libraries : [],
     }));
+  }
+
+  private tmdbRecommendationGroup(gap: any): string {
+    let source = gap.recommendationSource;
+    // Preserve grouping for scans saved before recommendationSource was added.
+    if (!source && typeof gap.franchiseName === 'string'
+        && gap.franchiseName.startsWith('Recommended from ')) {
+      source = gap.franchiseName.slice('Recommended from '.length);
+    }
+    return source
+      ? this.i18n.translate('recommended.recommendedFrom', { title: source })
+      : this.i18n.translate('recommended.tmdbRecommendations');
   }
 
   /** Build the poster/title link for a movie, honoring the IMDb preference. */

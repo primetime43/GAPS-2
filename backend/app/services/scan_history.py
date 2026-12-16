@@ -86,6 +86,7 @@ def _strip_gap(media_type: str, gap: dict, provider: str | None = None) -> dict:
             'overview': gap.get('overview', ''),
             'slug': gap.get('slug'),
             'franchiseName': gap.get('franchiseName', ''),
+            'recommendationSource': gap.get('recommendationSource'),
             'owned': bool(gap.get('owned', False)),
         }
     return {

@@ -75,7 +75,8 @@ class TmdbTvProviderRouteTests(unittest.TestCase):
             'tmdb-key', 10, {10}, {'owned|2020'}, pages=3,
         )
         self.assertEqual(response.json['gaps'][0]['tmdbId'], 20)
-        self.assertEqual(response.json['gaps'][0]['franchiseName'], 'TMDB Recommendations')
+        self.assertEqual(response.json['gaps'][0]['recommendationSource'], 'Owned')
+        self.assertEqual(response.json['gaps'][0]['franchiseName'], '')
         self.app.tmdb_service.get_tv_external_ids_batch.assert_not_called()
 
     def test_sonarr_resolves_tmdb_id_only_when_a_show_is_added(self):

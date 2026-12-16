@@ -28,6 +28,7 @@ export interface TvdbGap {
   overview: string;
   slug: string | null;
   franchiseName: string;
+  recommendationSource?: string;
   owned: boolean;
 }
 

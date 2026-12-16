@@ -11,6 +11,7 @@ export interface ScanHistoryGap {
   year: string | number;
   collectionName?: string;
   franchiseName?: string;
+  recommendationSource?: string;
   owned: boolean;
 }
 
