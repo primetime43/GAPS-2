@@ -139,18 +139,23 @@
                       @let open = expandedShow === key;
                       <tr class="show-row" [class.show-open]="open" (click)="toggleShow(key)">
                         <th scope="row">
-                          <button type="button" class="show-toggle" [attr.aria-expanded]="open"
-                            [attr.aria-controls]="open ? 'missing-episodes-' + $index : null">
-                            <span class="show-chevron" aria-hidden="true"></span>
-                            <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
-                              [alt]="show.name + ' poster'" loading="lazy">
-                            <ng-template #noPoster><span class="show-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span></ng-template>
-                            <span>
-                              {{ show.name }}
-                              <small *ngIf="show.year" class="text-muted fw-normal ms-1">{{ show.year }}</small>
-                              <small class="d-block d-md-none text-muted fw-normal">{{ show.library }}</small>
-                            </span>
-                          </button>
+                          <div class="show-cell">
+                            <button type="button" class="show-toggle" [attr.aria-expanded]="open"
+                              [attr.aria-controls]="open ? 'missing-episodes-' + $index : null">
+                              <span class="show-chevron" aria-hidden="true"></span>
+                              <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
+                                [alt]="show.name + ' poster'" loading="lazy">
+                              <ng-template #noPoster><span class="show-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span></ng-template>
+                              <span>
+                                {{ show.name }}
+                                <small *ngIf="show.year" class="text-muted fw-normal ms-1">{{ show.year }}</small>
+                                <small class="d-block d-md-none text-muted fw-normal">{{ show.library }}</small>
+                              </span>
+                            </button>
+                            <a class="tmdb-link" [href]="'https://www.themoviedb.org/tv/' + show.tmdbId"
+                              target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()"
+                              [attr.aria-label]="'tvCompleteness.openOnTmdb' | translate:{ title: show.name }">TMDB ↗</a>
+                          </div>
                         </th>
                         <td class="d-none d-md-table-cell text-muted">{{ show.library }}</td>
                         <td class="count-col d-none d-md-table-cell">{{ show.affectedSeasonCount | number }}</td>

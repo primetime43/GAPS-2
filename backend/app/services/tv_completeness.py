@@ -206,7 +206,7 @@ class TvCompletenessService:
                 for library, record in records.items():
                     episode_seasons = self._episode_seasons(seasons, record['owned'])
                     if any(not episode['owned'] for season in episode_seasons for episode in season['episodes']):
-                        missing.append({'tmdbId': tmdb_id, 'name': record['name'], 'year': record['year'],
+                        missing.append({'tmdbId': tmdb_id, 'name': metadata['name'] or record['name'], 'year': record['year'],
                                         'posterUrl': metadata['posterUrl'], 'library': library,
                                         'seasons': episode_seasons})
         if media.get_active_server() is not active:
@@ -225,6 +225,7 @@ class TvCompletenessService:
         if metadata is None:
             return None
         return {
+            'name': metadata.get('name') or '',
             'posterUrl': metadata['posterUrl'],
             'seasons': {
                 season: list(aired_episodes(self._tmdb.get_tv_season_episodes(tmdb_id, season), today))

@@ -1182,6 +1182,7 @@ class TmdbService:
             return None
         poster = series.get('poster_path')
         return {
+            'name': series.get('name') or series.get('original_name') or '',
             'seasons': sorted({season['season_number'] for season in series['seasons']}),
             'posterUrl': f'{self._image_base_url}{poster}' if poster else None,
         }

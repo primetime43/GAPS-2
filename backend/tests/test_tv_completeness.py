@@ -20,6 +20,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.media.get_active_server.return_value = self.active
         self.tmdb = Mock(api_key='configured')
         self.tmdb.get_tv_scan_metadata.return_value = {
+            'name': 'Série localisée',
             'seasons': [1, 2], 'posterUrl': 'https://image.tmdb.org/t/p/w500/poster.jpg',
         }
         self.tmdb.resolve_tv_tmdb_id.return_value = (42, None)
@@ -60,6 +61,8 @@ class TvCompletenessTests(unittest.TestCase):
             'processed': 1, 'total': 1, 'currentShow': 'Series',
         })
         archive, tv = result['shows']
+        self.assertEqual(archive['name'], 'Série localisée')
+        self.assertEqual(tv['name'], 'Série localisée')
         self.assertEqual(archive['posterUrl'], 'https://image.tmdb.org/t/p/w500/poster.jpg')
         self.assertEqual(archive['library'], 'Archive')
         self.assertEqual([(ep['number'], ep['owned']) for ep in archive['seasons'][0]['episodes']],
