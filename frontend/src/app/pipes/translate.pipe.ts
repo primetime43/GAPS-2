@@ -1,15 +1,14 @@
-import { ChangeDetectorRef, OnDestroy, Pipe, PipeTransform } from '@angular/core';
+import { ChangeDetectorRef, OnDestroy, Pipe, PipeTransform, inject } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { I18nService } from '../services/i18n.service';
 
 @Pipe({ name: 'translate', standalone: true, pure: false })
 export class TranslatePipe implements PipeTransform, OnDestroy {
+  private readonly i18n = inject(I18nService);
   private readonly subscription: Subscription;
 
-  constructor(
-    private readonly i18n: I18nService,
-    changeDetector: ChangeDetectorRef,
-  ) {
+  constructor() {
+    const changeDetector = inject(ChangeDetectorRef);
     this.subscription = this.i18n.languageChanges.subscribe(() => changeDetector.markForCheck());
   }
 
