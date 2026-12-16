@@ -76,7 +76,7 @@
               </p>
             }
           </div>
-          <div class="btn-group btn-group-sm" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
+          <div class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
             <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-light]="showExclusions"
               [attr.aria-pressed]="!showExclusions" (click)="showExclusions = false">{{ 'tvCompleteness.results' | translate }}</button>
             <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-light]="!showExclusions"
@@ -167,7 +167,7 @@
                             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                               <h5 class="mb-0 fs-6">{{ (result.includesOwnedEpisodes ? 'tvCompleteness.episodes' : 'tvCompleteness.missingEpisodes') | translate }}</h5>
                               @if (result.includesOwnedEpisodes) {
-                                <div class="btn-group btn-group-sm ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
+                                <div class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
                                   @for (view of episodeViews; track view) {
                                     <button type="button" class="btn" [class.btn-primary]="episodeView === view"
                                       [class.btn-outline-light]="episodeView !== view" [attr.aria-pressed]="episodeView === view"

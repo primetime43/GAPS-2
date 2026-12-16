@@ -26,6 +26,15 @@ describe('DiscoveryHeaderComponent', () => {
     expect(change).toHaveBeenCalledWith('missing');
   });
 
+  it('keeps segmented result controls rounded at both outer corners', () => {
+    const group = fixture.nativeElement.querySelector('[aria-label="Owned or missing"]');
+    const buttons = group.querySelectorAll('.btn');
+    expect(group.classList).toContain('segmented-control');
+    expect(getComputedStyle(buttons[0]).borderBottomLeftRadius).toBe('6px');
+    expect(getComputedStyle(buttons[1]).borderRadius).toBe('0px');
+    expect(getComputedStyle(buttons[buttons.length - 1]).borderBottomRightRadius).toBe('6px');
+  });
+
   it('shares the introduction, media switch, and library selection without showing result controls', () => {
     fixture.componentRef.setInput('section', 'intro');
     fixture.componentRef.setInput('description', 'Choose your libraries.');

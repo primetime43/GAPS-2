@@ -264,7 +264,7 @@
             <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
           </ul>
         </div>
-        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm" role="group" [attr.aria-label]="'recommended.movieDisplay' | translate">
+        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'recommended.movieDisplay' | translate">
           <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
             [class.btn-outline-secondary]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
             (click)="setResultView('cards')">{{ 'recommended.cards' | translate }}</button>

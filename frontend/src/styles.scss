@@ -52,6 +52,27 @@ hr.thin {
   color: #00bc8c;
 }
 
+/* Selection-style button groups share one clear outer silhouette while their
+   internal edges remain joined. Keep dropdown button groups on Bootstrap's
+   default treatment so their menus are not clipped. */
+.segmented-control {
+  border-radius: 6px;
+}
+
+.segmented-control > .btn:first-child {
+  border-top-left-radius: 6px !important;
+  border-bottom-left-radius: 6px !important;
+}
+
+.segmented-control > .btn:last-child {
+  border-top-right-radius: 6px !important;
+  border-bottom-right-radius: 6px !important;
+}
+
+.segmented-control > .btn:not(:first-child):not(:last-child) {
+  border-radius: 0 !important;
+}
+
 .text-muted {
   color: #999 !important;
 }

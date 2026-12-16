@@ -1,5 +1,5 @@
 <ng-container *ngIf="section === 'intro'; else resultsHeader">
-  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm mb-3" role="group" [attr.aria-label]="'discovery.mediaType' | translate">
+  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm segmented-control mb-3" role="group" [attr.aria-label]="'discovery.mediaType' | translate">
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'movie'" [class.btn-outline-secondary]="mediaType !== 'movie'"
             [attr.aria-pressed]="mediaType === 'movie'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('movie')">{{ 'discovery.movies' | translate }}</button>
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'tv'" [class.btn-outline-secondary]="mediaType !== 'tv'"
@@ -39,7 +39,7 @@
   <div class="result-toolbar d-flex align-items-center flex-wrap gap-3 mb-3">
     <button type="button" class="btn btn-sm btn-outline-light" (click)="back.emit()">&larr; {{ backLabel | translate }}</button>
     <h5 class="regular-text mb-0">{{ title | translate }}</h5>
-    <div *ngIf="!loading" class="btn-group btn-group-sm ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
+    <div *ngIf="!loading" class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
       <button *ngFor="let option of views" type="button" class="btn"
               [class.btn-primary]="view === option" [class.btn-outline-secondary]="view !== option"
               [attr.aria-pressed]="view === option"
