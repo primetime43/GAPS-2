@@ -29,7 +29,7 @@
 <div class="scan-panels">
   <ng-container *ngFor="let scan of scans">
     <div *ngIf="scan.visible || scan.pollError" class="scan-panel">
-      <p *ngIf="scan.pollError" class="scan-error" role="status">{{ scan.label }}: {{ scan.pollError }}</p>
+      <p *ngIf="scan.pollError" class="scan-error" role="status">{{ scan.label | translate }}: {{ scan.pollError | translate }}</p>
       <section *ngIf="scan.visible" class="scan-status"
         [attr.aria-label]="'scanControls.scanStatus' | translate:{ media: (scan.label | translate) }">
         <div class="scan-heading">

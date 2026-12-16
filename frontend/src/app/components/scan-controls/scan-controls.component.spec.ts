@@ -113,7 +113,7 @@ describe('ScanControlsComponent', () => {
     init(running);
     component.cancelScan(component.scans[0]);
     http.expectOne(`${api}/recommendations/scan/cancel`).flush({}, { status: 503, statusText: 'Offline' });
-    expect(component.scans[0].error).toContain('Could not cancel');
+    expect(component.scans[0].error).toBe('scanControls.cancelFailed');
     expect(component.busy(component.scans[0])).toBeTrue();
     expect(component.scans[0].cancelling).toBeFalse();
     component.cancelScan(component.scans[0]);
@@ -127,7 +127,7 @@ describe('ScanControlsComponent', () => {
     tick(2500);
     http.expectOne(`${api}/recommendations/scan/progress?summary=true`).flush({}, { status: 503, statusText: 'Offline' });
     progress('tvdb');
-    expect(component.scans[0].pollError).toContain('may still be running');
+    expect(component.scans[0].pollError).toBe('scanControls.progressUnavailable');
     expect(component.canChoose(component.scans[0])).toBeFalse();
     tick(2500);
     progress('recommendations', running);

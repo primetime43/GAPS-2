@@ -64,7 +64,7 @@ export class ScanControlsComponent implements OnInit {
           return this.service(scan).getScanStatus().pipe(
             timeout(15000),
             catchError(() => {
-              if (revision === scan.revision) scan.pollError = 'Cannot check scan progress. Retrying… The scan may still be running.';
+              if (revision === scan.revision) scan.pollError = 'scanControls.progressUnavailable';
               return of(null);
             }),
             map(progress => ({ progress, revision })),
@@ -160,7 +160,7 @@ export class ScanControlsComponent implements OnInit {
       },
       error: err => {
         scan.starting = false;
-        scan.error = err?.error?.error || 'Could not confirm the scan started. Check progress before trying again.';
+        scan.error = err?.error?.error || 'scanControls.startUnconfirmed';
         scan.refresh.next();
       },
     });
@@ -175,7 +175,7 @@ export class ScanControlsComponent implements OnInit {
       next: () => scan.refresh.next(),
       error: () => {
         scan.cancelling = false;
-        scan.error = 'Could not cancel the scan. It may still be running; try again.';
+        scan.error = 'scanControls.cancelFailed';
       },
     });
   }
