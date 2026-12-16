@@ -95,9 +95,9 @@ def get_libraries():
 
 @sonarr_bp.route('/series', methods=['GET'])
 def get_series():
-    """Return TheTVDB ids already in the Sonarr library, so the UI can flag them."""
+    """Return provider IDs already in the Sonarr library for UI status matching."""
     try:
-        return jsonify(tvdb_ids=current_app.sonarr_service.get_library_tvdb_ids())
+        return jsonify(current_app.sonarr_service.get_library_series_ids())
     except requests.exceptions.RequestException as e:
         return jsonify(error=str(e)), 502
 

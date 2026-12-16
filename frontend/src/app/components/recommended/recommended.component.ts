@@ -1624,7 +1624,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         addHint: 'Add this show to Sonarr',
         getConfig: () => this.sonarrService.getConfig(),
         ownedIds: () => this.sonarrService.getLibraryTvdbIds().pipe(
-          map(res => res.tvdb_ids || []), catchError(() => of([] as number[]))),
+          map(res => this.tvProvider === 'tmdb' ? (res.tmdb_ids || []) : (res.tvdb_ids || [])),
+          catchError(() => of([] as number[]))),
         add: (gap: Gap) => {
           const context = {
             source: this.activeSource, server: this.activeServerName,

@@ -8,6 +8,21 @@ from app.services.sonarr_service import SonarrService
 
 
 class DownloaderErrorTests(unittest.TestCase):
+    def test_sonarr_library_ids_include_both_providers(self):
+        service = SonarrService()
+        service._get_url_key = Mock(return_value=('http://test', 'key'))
+        response = Mock(status_code=200)
+        response.json.return_value = [
+            {'tvdbId': 20, 'tmdbId': 10},
+            {'tvdbId': 20, 'tmdbId': 0},
+            {'tvdbId': None, 'tmdbId': 30},
+        ]
+        service._request = Mock(return_value=response)
+
+        self.assertEqual(service.get_library_series_ids(), {
+            'tvdb_ids': [20], 'tmdb_ids': [10, 30],
+        })
+
     def add_with_error(self, cls, message, present=False, unavailable=False):
         service = cls()
         service._get_url_key = Mock(return_value=('http://test', 'key'))

@@ -79,8 +79,8 @@ export class SonarrService {
     return this.http.get<SonarrRootFolder[]>(`${environment.apiUrl}/sonarr/root-folders`);
   }
 
-  getLibraryTvdbIds(): Observable<{ tvdb_ids: number[] }> {
-    return this.http.get<{ tvdb_ids: number[] }>(`${environment.apiUrl}/sonarr/series`);
+  getLibraryTvdbIds(): Observable<{ tvdb_ids: number[]; tmdb_ids?: number[] }> {
+    return this.http.get<{ tvdb_ids: number[]; tmdb_ids?: number[] }>(`${environment.apiUrl}/sonarr/series`);
   }
 
   getTags(): Observable<SonarrTag[]> {
