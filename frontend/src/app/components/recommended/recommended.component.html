@@ -425,6 +425,12 @@
         <div *ngIf="resultView === 'table' && mediaType === 'movie'" class="result-table-wrap">
           <table class="table table-dark align-middle mb-0 result-table">
             <caption class="visually-hidden">Movies in {{ group.name }}</caption>
+            <colgroup>
+              <col>
+              <col class="result-table-year">
+              <col class="result-table-status">
+              <col class="result-table-actions">
+            </colgroup>
             <thead><tr><th scope="col">Movie</th><th scope="col">Year</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
             <tbody>
               <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">

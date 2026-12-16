@@ -234,6 +234,25 @@
   --bs-table-bg: #262626;
   --bs-table-border-color: #414141;
   min-width: 620px;
+  table-layout: fixed;
+}
+
+.result-table-year {
+  width: 7rem;
+}
+
+.result-table-status {
+  width: 8rem;
+}
+
+.result-table-actions {
+  width: 16rem;
+}
+
+.result-table .radarr-btn {
+  width: auto;
+  min-width: 8rem;
+  margin-top: 0;
 }
 
 .result-table > thead {
