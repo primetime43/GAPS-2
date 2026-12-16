@@ -1168,6 +1168,18 @@ describe('RecommendedComponent', () => {
     component.setMediaType('movie');
     expect(component.downloaderLibraries).toEqual([]);
   });
+
+  it('matches Sonarr status using the active TV provider ID', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tmdb';
+    sonarrService.getConfig.and.returnValue(of({ enabled: true } as any));
+    sonarrService.getLibraryTvdbIds.and.returnValue(of({ tvdb_ids: [200], tmdb_ids: [100] }));
+
+    component.refreshDownloaderStatus('sonarr');
+
+    expect(component.downloaderStatusOf(100)).toBe('sent');
+    expect(component.downloaderStatusOf(200)).toBeUndefined();
+  });
   function dashboardLink(type: 'movie' | 'tv'): void {
     const router = TestBed.inject(Router);
     const url = router.parseUrl(`/recommended?latest=1&type=${type}`);
