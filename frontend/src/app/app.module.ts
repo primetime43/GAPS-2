@@ -36,6 +36,7 @@ import { ScanHistoryComponent } from './components/scan-history/scan-history.com
 import { LogsComponent } from './components/logs/logs.component';
 import { CompactNumberPipe } from './pipes/compact-number.pipe';
 import { UpdateSettingsComponent } from './components/settings/update-settings/update-settings.component';
+import { TranslatePipe } from './pipes/translate.pipe';
 
 @NgModule({ declarations: [
         AppComponent,
@@ -63,7 +64,7 @@ import { UpdateSettingsComponent } from './components/settings/update-settings/u
         CompactNumberPipe,
         UpdateSettingsComponent
     ],
-    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, BrowserModule, ScanControlsComponent,
+    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [

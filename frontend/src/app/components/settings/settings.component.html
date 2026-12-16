@@ -1,5 +1,5 @@
 <div class="container darkBackground">
-  <h3 class="top-margin">Settings</h3>
+  <h3 class="top-margin">{{ 'nav.settings' | translate }}</h3>
   <ul class="nav nav-tabs">
     <li class="nav-item">
       <a class="nav-link transparent-tab regular-text"
@@ -34,12 +34,12 @@
     <li class="nav-item">
       <a class="nav-link regular-text"
          routerLink="/settings/schedule"
-         routerLinkActive="active">Schedule</a>
+         routerLinkActive="active">{{ 'settings.schedule' | translate }}</a>
     </li>
     <li class="nav-item">
       <a class="nav-link regular-text"
          routerLink="/settings/notifications"
-         routerLinkActive="active">Notifications</a>
+         routerLinkActive="active">{{ 'settings.notifications' | translate }}</a>
     </li>
     <li class="nav-item">
       <a class="nav-link regular-text"
@@ -54,10 +54,10 @@
     <li class="nav-item">
       <a class="nav-link regular-text"
          routerLink="/settings/user-preferences"
-         routerLinkActive="active">User Preferences</a>
+         routerLinkActive="active">{{ 'settings.userPreferences' | translate }}</a>
     </li>
     <li class="nav-item">
-      <a class="nav-link regular-text" routerLink="/settings/updates" routerLinkActive="active">Updates</a>
+      <a class="nav-link regular-text" routerLink="/settings/updates" routerLinkActive="active">{{ 'settings.updates' | translate }}</a>
     </li>
   </ul>
   <div class="tab-content top-margin">

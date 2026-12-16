@@ -13,8 +13,8 @@
 
   <!-- Status -->
   <div class="status-indicator mb-3">
-    <span *ngIf="config.enabled" class="status-ok">✓ TheTVDB configured</span>
-    <span *ngIf="!config.enabled" class="status-missing">✗ TheTVDB not configured</span>
+    <span *ngIf="config.enabled" class="status-ok">✓ {{ 'settings.thetvdbConfigured' | translate }}</span>
+    <span *ngIf="!config.enabled" class="status-missing">✗ {{ 'settings.thetvdbNotConfigured' | translate }}</span>
   </div>
 
   <!-- Message -->
@@ -26,41 +26,41 @@
   </div>
 
   <div class="form-group mb-3">
-    <label class="form-label">API Key</label>
+    <label class="form-label">{{ 'settings.apiKey' | translate }}</label>
     <div class="input-group">
       <input
         class="form-control dark-input"
         [type]="showKey ? 'text' : 'password'"
-        placeholder="TheTVDB API key"
+        [placeholder]="'settings.thetvdbApiKey' | translate"
         [(ngModel)]="config.api_key"
       >
       <button class="btn btn-outline-secondary" type="button" (click)="toggleShowKey()" [disabled]="revealingKey">
-        {{ revealingKey ? '...' : (showKey ? 'Hide' : 'Show') }}
+        {{ (revealingKey ? '...' : (showKey ? 'common.hide' : 'common.show')) | translate }}
       </button>
     </div>
   </div>
 
   <div class="form-group mb-3">
-    <label class="form-label">Subscriber PIN <span class="text-muted">(optional)</span></label>
+    <label class="form-label">{{ 'settings.subscriberPin' | translate }} <span class="text-muted">({{ 'common.optional' | translate }})</span></label>
     <div class="input-group">
       <input
         class="form-control dark-input"
         [type]="showPin ? 'text' : 'password'"
-        placeholder="Only needed for some User Subscription keys"
+        [placeholder]="'settings.onlyNeededForSomeUserSubscriptionKeys' | translate"
         [(ngModel)]="config.pin"
       >
       <button class="btn btn-outline-secondary" type="button" (click)="toggleShowPin()" [disabled]="revealingPin">
-        {{ revealingPin ? '...' : (showPin ? 'Hide' : 'Show') }}
+        {{ (revealingPin ? '...' : (showPin ? 'common.hide' : 'common.show')) | translate }}
       </button>
     </div>
   </div>
 
   <div class="d-flex gap-2 mb-3">
     <button class="btn btn-info" type="button" (click)="testConnection()" [disabled]="testing || saving">
-      {{ testing ? 'Testing...' : 'Test Connection' }}
+      {{ (testing ? 'settings.testing' : 'settings.testConnection') | translate }}
     </button>
     <button class="btn btn-primary" type="button" (click)="saveConfig()" [disabled]="testing || saving">
-      {{ saving ? 'Saving...' : 'Save' }}
+      {{ (saving ? 'common.saving' : 'common.save') | translate }}
     </button>
     <button
       *ngIf="config.enabled"
@@ -68,7 +68,7 @@
       type="button"
       (click)="clearConfig()"
       [disabled]="testing || saving">
-      Clear
+      {{ 'common.clear' | translate }}
     </button>
   </div>
 </div>

@@ -3,6 +3,7 @@ import { HttpClientTestingModule, HttpTestingController } from '@angular/common/
 import { ReactiveFormsModule } from '@angular/forms';
 import { TmdbSettingsComponent } from './tmdb-settings.component';
 import { environment } from '../../../../environments/environment';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 
 describe('TmdbSettingsComponent', () => {
   let component: TmdbSettingsComponent;
@@ -11,7 +12,7 @@ describe('TmdbSettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, ReactiveFormsModule],
+      imports: [HttpClientTestingModule, ReactiveFormsModule, TranslatePipe],
       declarations: [TmdbSettingsComponent],
     }).compileComponents();
 

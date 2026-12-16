@@ -1,5 +1,5 @@
 <div class="top-margin">
-  <div *ngIf="loading" class="text-muted">Loading preferences...</div>
+  <div *ngIf="loading" class="text-muted">{{ 'preferences.loading' | translate }}</div>
 
   <div *ngIf="!loading">
 
@@ -7,10 +7,10 @@
     <div class="pref-section" (click)="toggleSection('browsing')" (keydown.enter)="toggleSection('browsing')"
          role="button" tabindex="0" [attr.aria-expanded]="!isCollapsed('browsing')">
       <div class="pref-section-heading">
-        <h4 class="pref-section-title">Browsing &amp; Display</h4>
+        <h4 class="pref-section-title">{{ 'preferences.browsing.title' | translate }}</h4>
         <span class="pref-section-chevron" [class.collapsed]="isCollapsed('browsing')">▾</span>
       </div>
-      <p class="pref-section-desc">How you browse libraries and what content appears on the Missing page.</p>
+      <p class="pref-section-desc">{{ 'preferences.browsing.description' | translate }}</p>
     </div>
 
     <div class="pref-section-body" *ngIf="!isCollapsed('browsing')">
@@ -18,12 +18,12 @@
       <!-- Default Library -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Default Library</h5>
-          <p class="small">Auto-select this library on the Missing page.</p>
+          <h5>{{ 'preferences.defaultLibrary.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.defaultLibrary.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <select class="form-select dark-select" [(ngModel)]="prefs.defaultLibrary">
-            <option value="">None (always ask)</option>
+            <option value="">{{ 'preferences.defaultLibrary.none' | translate }}</option>
             <option *ngFor="let lib of libraries" [value]="lib.title">{{ lib.title }}</option>
           </select>
         </div>
@@ -32,8 +32,8 @@
       <!-- Movies Per Page -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Movies Per Page</h5>
-          <p class="small">Number of movies to show in the grid.</p>
+          <h5>{{ 'preferences.pageSize.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.pageSize.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <select class="form-select dark-select" [(ngModel)]="prefs.moviesPerPage">
@@ -42,15 +42,15 @@
         </div>
       </div>
 
-      <!-- Language Filter -->
+      <!-- Interface and metadata language -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>TMDB Language</h5>
-          <p class="small">Language for movie titles and descriptions from TMDB.</p>
+          <h5>{{ 'preferences.language.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.language.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <select class="form-select dark-select" [(ngModel)]="prefs.language">
-            <option *ngFor="let lang of languages" [value]="lang.code">{{ lang.name }}</option>
+            <option *ngFor="let lang of languages" [value]="lang.code">{{ lang.nameKey | translate }}</option>
           </select>
         </div>
       </div>
@@ -58,11 +58,11 @@
       <!-- Show Ratings -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Ratings on Cards</h5>
+          <h5>{{ 'preferences.ratings.title' | translate }}</h5>
           <p class="small">
-            Show rating badges on cards — toggle each independently. TMDB ratings are free;
-            IMDb ratings use the <a class="activeLink" routerLink="/settings/imdb">IMDb dataset</a>.
-            Also toggleable live from the Filters menu on the Missing and Actors pages.
+            {{ 'preferences.ratings.descriptionStart' | translate }}
+            <a class="activeLink" routerLink="/settings/imdb">{{ 'preferences.ratings.dataset' | translate }}</a>.
+            {{ 'preferences.ratings.descriptionEnd' | translate }}
           </p>
         </div>
         <div class="pref-row-control pref-checks">
@@ -80,10 +80,10 @@
       <!-- Movie Link Provider -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Movie Link Provider</h5>
+          <h5>{{ 'preferences.links.title' | translate }}</h5>
           <p class="small">
-            Where clicking a movie poster or title opens. Also switchable live from the Filters menu.
-            IMDb links resolve through TMDB; TV titles always link to TheTVDB.
+            {{ 'preferences.links.description' | translate }}
+            {{ 'preferences.links.note' | translate }}
           </p>
         </div>
         <div class="pref-row-control">
@@ -100,10 +100,10 @@
     <div class="pref-section" (click)="toggleSection('filters')" (keydown.enter)="toggleSection('filters')"
          role="button" tabindex="0" [attr.aria-expanded]="!isCollapsed('filters')">
       <div class="pref-section-heading">
-        <h4 class="pref-section-title">Gap Results Filters</h4>
+        <h4 class="pref-section-title">{{ 'preferences.filters.title' | translate }}</h4>
         <span class="pref-section-chevron" [class.collapsed]="isCollapsed('filters')">▾</span>
       </div>
-      <p class="pref-section-desc">Defaults for which missing titles show up after a scan. Most can still be toggled live on the Missing page.</p>
+      <p class="pref-section-desc">{{ 'preferences.filters.description' | translate }}</p>
     </div>
 
     <div class="pref-section-body" *ngIf="!isCollapsed('filters')">
@@ -111,8 +111,8 @@
       <!-- Hide Owned by Default -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Hide Owned Movies by Default</h5>
-          <p class="small">Gap results will hide movies you already own unless toggled.</p>
+          <h5>{{ 'preferences.hideOwned.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.hideOwned.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <input type="checkbox" class="pref-toggle" [(ngModel)]="prefs.hideOwnedByDefault">
@@ -122,8 +122,8 @@
       <!-- Hide Future Releases by Default -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Hide Future Releases by Default</h5>
-          <p class="small">Gap results will hide unreleased movies (release date in the future) unless toggled.</p>
+          <h5>{{ 'preferences.hideFuture.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.hideFuture.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <input type="checkbox" class="pref-toggle" [(ngModel)]="prefs.hideFutureReleasesByDefault">
@@ -133,10 +133,10 @@
       <!-- Quality Filter -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Rating Limits for Scheduled Notifications</h5>
+          <h5>{{ 'preferences.notificationLimits.title' | translate }}</h5>
           <p class="small">
-            Limit scheduled movie notifications by TMDB rating and number of votes.
-            All titles are retained in scan results. Use Filters on the Missing page to adjust what you see.
+            {{ 'preferences.notificationLimits.description' | translate }}
+            {{ 'preferences.notificationLimits.note' | translate }}
           </p>
         </div>
         <div class="pref-row-control">
@@ -145,16 +145,16 @@
       </div>
       <div *ngIf="prefs.qualityFilterEnabled" class="pref-subrow">
         <div class="pref-subfield">
-          <label class="form-label small mb-1">Minimum rating (0–10)</label>
+          <label class="form-label small mb-1">{{ 'preferences.minimumRating' | translate }}</label>
           <input type="number" class="form-control dark-input" [(ngModel)]="prefs.minRating"
                  min="0" max="10" step="0.1">
-          <p class="text-muted small mt-1 mb-0">Exclude movies rated below this. 0 = ignore.</p>
+          <p class="text-muted small mt-1 mb-0">{{ 'preferences.minimumRating.help' | translate }}</p>
         </div>
         <div class="pref-subfield">
-          <label class="form-label small mb-1">Minimum number of votes</label>
+          <label class="form-label small mb-1">{{ 'preferences.minimumVotes' | translate }}</label>
           <input type="number" class="form-control dark-input" [(ngModel)]="prefs.minVoteCount"
                  min="0" step="10">
-          <p class="text-muted small mt-1 mb-0">Exclude movies with fewer ratings (e.g. 100). 0 = ignore.</p>
+          <p class="text-muted small mt-1 mb-0">{{ 'preferences.minimumVotes.help' | translate }}</p>
         </div>
       </div>
 
@@ -164,10 +164,10 @@
     <div class="pref-section" (click)="toggleSection('performance')" (keydown.enter)="toggleSection('performance')"
          role="button" tabindex="0" [attr.aria-expanded]="!isCollapsed('performance')">
       <div class="pref-section-heading">
-        <h4 class="pref-section-title">Performance &amp; Connections</h4>
+        <h4 class="pref-section-title">{{ 'preferences.performance.title' | translate }}</h4>
         <span class="pref-section-chevron" [class.collapsed]="isCollapsed('performance')">▾</span>
       </div>
-      <p class="pref-section-desc">Speed, caching, and reliability when talking to your media server.</p>
+      <p class="pref-section-desc">{{ 'preferences.performance.description' | translate }}</p>
     </div>
 
     <div class="pref-section-body" *ngIf="!isCollapsed('performance')">
@@ -175,8 +175,8 @@
       <!-- Poster Prefetch -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Poster Prefetch</h5>
-          <p class="small">Preload posters for the next page in the background so they display instantly when you navigate.</p>
+          <h5>{{ 'preferences.posterPrefetch.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.posterPrefetch.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <input type="checkbox" class="pref-toggle" [(ngModel)]="prefs.posterPrefetch">
@@ -186,8 +186,8 @@
       <!-- Server Image Cache -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Server Image Cache</h5>
-          <p class="small">Cache poster images on the server to reduce requests to your media server. Uses up to ~10 MB of memory.</p>
+          <h5>{{ 'preferences.imageCache.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.imageCache.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <input type="checkbox" class="pref-toggle" [(ngModel)]="prefs.imageCacheEnabled">
@@ -197,8 +197,8 @@
       <!-- Media Server Timeout -->
       <div class="pref-row">
         <div class="pref-row-text">
-          <h5>Media Server Timeout</h5>
-          <p class="small">Timeout in seconds for requests to Plex, Emby, and Jellyfin. Increase for large libraries (3000+ movies).</p>
+          <h5>{{ 'preferences.timeout.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.timeout.description' | translate }}</p>
         </div>
         <div class="pref-row-control">
           <input type="number" class="form-control dark-input pref-num" [(ngModel)]="prefs.mediaServerTimeout" min="10" max="300">
@@ -210,9 +210,9 @@
     <!-- Save Button -->
     <div class="mt-4 mb-4">
       <button class="btn btn-success" (click)="save()" [disabled]="saving">
-        {{ saving ? 'Saving...' : 'Save Preferences' }}
+        {{ (saving ? 'common.saving' : 'preferences.save') | translate }}
       </button>
-      <span *ngIf="saved" class="text-success ms-3">Saved!</span>
+      <span *ngIf="saved" class="text-success ms-3">{{ 'common.saved' | translate }}</span>
     </div>
   </div>
 </div>

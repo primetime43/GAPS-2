@@ -7,6 +7,7 @@ import { exhaustMap, takeWhile, timer } from 'rxjs';
 import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
   CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
@@ -18,7 +19,7 @@ const INCLUDE_SPECIALS_KEY = 'gaps-tv-completeness-include-specials';
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent],
+  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -40,6 +41,10 @@ export class TvCompletenessComponent implements OnInit {
   showExclusions = false;
   readonly episodeViews = EPISODE_VIEWS;
   episodeView: EpisodeView = 'missing';
+
+  episodeViewKey(view: EpisodeView): string {
+    return `discovery.view.${view}`;
+  }
 
   constructor(private activeServer: ActiveServerService, private completeness: TvCompletenessService) {}
 

@@ -32,6 +32,12 @@ _CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 _TOKEN_TTL_SECONDS = 20 * 24 * 60 * 60
 _CUSTOM_LIST_LIMIT = 25
 
+_PREFERENCE_TO_TVDB_LANGUAGE = {
+    'en': 'eng', 'es': 'spa', 'fr': 'fra', 'de': 'deu', 'it': 'ita',
+    'pt': 'por', 'ja': 'jpn', 'ko': 'kor', 'zh': 'zho', 'ru': 'rus',
+    'nl': 'nld', 'sv': 'swe', 'da': 'dan', 'no': 'nor', 'pl': 'pol',
+}
+
 
 class TvdbService:
     """TheTVDB v4 wrapper for TV franchise gap-finding (issue #10).
@@ -45,6 +51,7 @@ class TvdbService:
 
     def __init__(self, base_url: str):
         self._base_url = base_url.rstrip('/')
+        self._language = self._preferred_language()
 
         # Shared HTTP session: connection pooling + keep-alive so the many
         # concurrent TheTVDB calls in a scan reuse connections instead of paying
@@ -85,20 +92,33 @@ class TvdbService:
             'enabled': bool(saved.get('api_key')),
             'api_key': saved.get('api_key', ''),
             'pin': saved.get('pin', ''),
-            'language': saved.get('language', 'eng'),
+            'language': self._language,
         }
 
     def save_config(self, data: dict) -> dict:
         cleaned = {
             'api_key': (data.get('api_key') or '').strip(),
             'pin': (data.get('pin') or '').strip(),
-            'language': (data.get('language') or 'eng').strip(),
         }
         config_store.put(CONFIG_KEY, cleaned)
         with self._auth_lock:
             self._token = None
             self._token_at = 0.0
         return self.get_config()
+
+    @staticmethod
+    def _preferred_language() -> str:
+        language = (config_store.get('preferences', {}) or {}).get('language', 'en')
+        return _PREFERENCE_TO_TVDB_LANGUAGE.get(language, 'eng')
+
+    def reload_preferences(self) -> None:
+        language = self._preferred_language()
+        if language == self._language:
+            return
+        self._language = language
+        # Series and list names/summaries are localized, so entries from the
+        # previous language must never leak into new scans.
+        self.clear_cache()
 
     def clear_config(self) -> None:
         config_store.remove(CONFIG_KEY)
@@ -222,6 +242,8 @@ class TvdbService:
             return
         if not isinstance(data, dict):
             return
+        if data.get('language', 'eng') != self._language:
+            return
         now = time.time()
         for src_key, dest, ts_dest in (
             ('series', self._series_cache, self._series_ts),
@@ -257,6 +279,7 @@ class TvdbService:
                 self._list_ts.setdefault(key, now)
             payload = {
                 'version': 1,
+                'language': self._language,
                 'series': {
                     str(k): {'value': v, 'at': self._series_ts.get(k, now)}
                     for k, v in self._series_cache.items()
@@ -276,6 +299,18 @@ class TvdbService:
 
     # -- TheTVDB lookups (cached) --
 
+    def _translation(self, path: str) -> dict:
+        """Return translated text when available; callers retain base fields."""
+        if getattr(self, '_language', 'eng') == 'eng':
+            return {}
+        resp = self._request(f'{path}/translations/{self._language}')
+        if resp is None or resp.status_code != 200:
+            return {}
+        data = (resp.json() or {}).get('data') or {}
+        if isinstance(data, list):
+            data = next((item for item in data if isinstance(item, dict)), {})
+        return data if isinstance(data, dict) else {}
+
     def _get_series_extended(self, series_id: int) -> dict | None:
         """Fetch a series' extended record (metadata + franchise lists), cached.
 
@@ -292,14 +327,15 @@ class TvdbService:
         if resp is None or resp.status_code != 200:
             return None
         data = (resp.json() or {}).get('data') or {}
+        translated = self._translation(f'/series/{series_id}')
         first_aired = data.get('firstAired') or ''
         meta = {
-            'name': data.get('name', 'Unknown'),
+            'name': translated.get('name') or data.get('name', 'Unknown'),
             'year': data.get('year') or (first_aired[:4] if first_aired else None),
             'firstAired': first_aired,
             'image': data.get('image'),
             'slug': data.get('slug'),
-            'overview': data.get('overview', ''),
+            'overview': translated.get('overview') or data.get('overview', ''),
             'lists': [
                 {
                     'id': lst.get('id'),
@@ -327,6 +363,7 @@ class TvdbService:
         if resp is None or resp.status_code != 200:
             return None
         data = (resp.json() or {}).get('data') or {}
+        translated = self._translation(f'/lists/{list_id}')
         series_ids = []
         seen_series = set()
         for ent in (data.get('entities') or []):
@@ -335,7 +372,7 @@ class TvdbService:
                 seen_series.add(sid)
                 series_ids.append(sid)
         info = {
-            'name': data.get('name', 'Unknown franchise'),
+            'name': translated.get('name') or data.get('name', 'Unknown franchise'),
             'image': data.get('image'),
             'url': data.get('url'),
             'series': series_ids,

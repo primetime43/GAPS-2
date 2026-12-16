@@ -6,8 +6,8 @@
 
   <!-- Status indicator -->
   <div class="status-indicator mb-3">
-    <span *ngIf="hasKey" class="status-ok">&#10003; API Key configured</span>
-    <span *ngIf="!hasKey" class="status-missing">&#10007; No API Key configured</span>
+    <span *ngIf="hasKey" class="status-ok">&#10003; {{ 'settings.apiKeyConfigured' | translate }}</span>
+    <span *ngIf="!hasKey" class="status-missing">&#10007; {{ 'settings.noApiKeyConfigured' | translate }}</span>
   </div>
 
   <!-- Message -->
@@ -20,14 +20,14 @@
 
   <form [formGroup]="tmdbForm" novalidate>
     <div class="form-group mb-3">
-      <label for="movieDbApiKey" class="form-label">Movie Database API Key</label>
+      <label for="movieDbApiKey" class="form-label">{{ 'settings.movieDatabaseApiKey' | translate }}</label>
       <div class="input-group">
         <input
           class="form-control dark-input"
           id="movieDbApiKey"
           formControlName="movieDbApiKey"
           [type]="showKey ? 'text' : 'password'"
-          placeholder="Enter your TMDB API key..."
+          [placeholder]="'settings.enterYourTmdbApiKey' | translate"
         >
         <button class="btn btn-outline-secondary" type="button" (click)="showKey = !showKey">
           {{ showKey ? 'Hide' : 'Show' }}

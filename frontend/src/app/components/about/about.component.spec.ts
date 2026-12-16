@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testin
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { AboutComponent } from './about.component';
 import { environment } from '../../../environments/environment';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 describe('AboutComponent', () => {
   let component: AboutComponent;
@@ -12,7 +13,7 @@ describe('AboutComponent', () => {
     // Load the real lazy chunk before fakeAsync starts controlling timers.
     await import('marked');
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule],
+      imports: [HttpClientTestingModule, TranslatePipe],
       declarations: [AboutComponent],
     }).compileComponents();
 

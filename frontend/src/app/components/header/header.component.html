@@ -8,45 +8,45 @@
               <li class="nav-item nav-button-padding" routerLinkActive="active" [routerLinkActiveOptions]="{exact: true}">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/speedometer2.svg" width="32" height="32">
-                      Dashboard
+                      {{ 'nav.dashboard' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/recommended']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/collection-fill.svg" width="32" height="32">
-                      Missing
+                      {{ 'discovery.view.missing' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/actors']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/person-fill.svg" width="32" height="32">
-                      Actors
+                      {{ 'nav.actors' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/similar']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/heart-fill.svg" width="32" height="32">
-                      Similar
+                      {{ 'nav.similar' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/settings']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/gear.svg" width="32" height="32">
-                      Settings
+                      {{ 'nav.settings' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/logs']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/list-ul.svg" width="32" height="32">
                       <br>
-                      Logs
+                      {{ 'nav.logs' | translate }}
                   </a>
               </li>
               <li class="nav-item nav-button-padding" routerLinkActive="active">
                   <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/about']">
                       <img alt="" class="d-inline-block align-top" src="assets/images/info-circle.svg" width="32" height="32">
                       <br>
-                      About
+                      {{ 'nav.about' | translate }}
                   </a>
               </li>
           </ul>
