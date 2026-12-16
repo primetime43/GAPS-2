@@ -83,6 +83,7 @@ class TvdbService:
         self._scan = ScanProgressTracker(
             extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
             seed_key='last_tv_scan',
+            seed_provider='tvdb',
         )
 
     # -- Config --
@@ -672,6 +673,7 @@ class TvdbService:
                 return
             try:
                 config_store.put('last_tv_scan', {
+                    'provider': 'tvdb',
                     'gaps': gaps,
                     'total_owned': len(owned_series_ids),
                     'libraries': libraries,
