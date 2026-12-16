@@ -891,7 +891,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private scanKey(libraries: string[]): string {
     if (!libraries?.length) return '';
-    return JSON.stringify([this.activeSource, this.activeServerName, this.mediaType, [...libraries].sort()]);
+    const identity: unknown[] = [this.activeSource, this.activeServerName, this.mediaType];
+    if (this.mediaType === 'tv') identity.push(this.tvProvider);
+    identity.push([...libraries].sort());
+    return JSON.stringify(identity);
   }
 
   toggleLibrarySelection(libTitle: string): void {

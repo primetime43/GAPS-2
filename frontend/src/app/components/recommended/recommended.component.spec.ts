@@ -398,6 +398,20 @@ describe('RecommendedComponent', () => {
     expect(component.selectedLibraries).toEqual(['TV']);
   });
 
+  it('isolates completed TV scans by metadata provider', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    const tvdbKey = (component as any).scanKey(['TV']);
+    component.tvProvider = 'tmdb';
+    const tmdbKey = (component as any).scanKey(['TV']);
+
+    expect(tmdbKey).not.toBe(tvdbKey);
+
+    component.mediaType = 'movie';
+    const movieKey = (component as any).scanKey(['Movies']);
+    expect(movieKey).toBe(JSON.stringify(['plex', '', 'movie', ['Movies']]));
+  });
+
   it('loads the library when leaving results opened from a dashboard link', () => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({
