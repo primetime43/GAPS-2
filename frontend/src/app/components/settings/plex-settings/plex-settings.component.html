@@ -1,31 +1,31 @@
 <div class="plex-settings">
 
   <ng-template #availableLibraries>
-    <section class="library-preview mb-3" *ngIf="librariesLoaded" aria-label="Available Plex libraries">
-      <h5>Available libraries</h5>
-      <p class="text-muted small">Save this server to make its movie and TV libraries available in GAPS. Choose which library to scan on the Missing page or in Schedule.</p>
+    <section class="library-preview mb-3" *ngIf="librariesLoaded" [attr.aria-label]="'plex.availableLibraries' | translate">
+      <h5>{{ 'plex.availableLibraries' | translate }}</h5>
+      <p class="text-muted small">{{ 'plex.availableLibrariesHelp' | translate }}</p>
       <div class="lib-group">
-        <span class="lib-group-label">Movie libraries ({{ movieLibraries.length }})</span>
+        <span class="lib-group-label">{{ 'plex.movieLibraryCount' | translate:{ count: movieLibraries.length } }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of movieLibraries" class="lib-tag lib-tag-movie">{{ lib.title }}</span>
-          <span *ngIf="movieLibraries.length === 0" class="text-muted small">No movie libraries available to this Plex account.</span>
+          <span *ngIf="movieLibraries.length === 0" class="text-muted small">{{ 'plex.noMovieLibraries' | translate }}</span>
         </div>
       </div>
       <div class="lib-group">
-        <span class="lib-group-label">TV libraries ({{ tvLibraries.length }})</span>
+        <span class="lib-group-label">{{ 'plex.tvLibraryCount' | translate:{ count: tvLibraries.length } }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of tvLibraries" class="lib-tag lib-tag-tv">{{ lib.title }}</span>
-          <span *ngIf="tvLibraries.length === 0" class="text-muted small">No TV libraries available to this Plex account.</span>
+          <span *ngIf="tvLibraries.length === 0" class="text-muted small">{{ 'plex.noTvLibraries' | translate }}</span>
         </div>
       </div>
       <div class="lib-group" *ngIf="otherLibraries.length > 0">
-        <span class="lib-group-label">Other libraries ({{ otherLibraries.length }})</span>
+        <span class="lib-group-label">{{ 'plex.otherLibraryCount' | translate:{ count: otherLibraries.length } }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of otherLibraries" class="lib-tag">{{ lib.title }} ({{ lib.type }})</span>
         </div>
-        <p class="text-muted small mt-2 mb-0">GAPS scans movies and TV shows. Other library types are listed for reference.</p>
+        <p class="text-muted small mt-2 mb-0">{{ 'plex.otherLibrariesHelp' | translate }}</p>
       </div>
-      <p *ngIf="libraries.length === 0" class="text-muted mb-0">Connected, but Plex returned no libraries. Check this account's library access in Plex, then connect again.</p>
+      <p *ngIf="libraries.length === 0" class="text-muted mb-0">{{ 'plex.noLibraries' | translate }}</p>
     </section>
   </ng-template>
 
@@ -33,7 +33,7 @@
   <div class="server-accordion" *ngIf="hasActiveServer">
     <div class="server-accordion-header" (click)="serverExpanded = !serverExpanded">
       <div class="active-server-info">
-        <div class="active-badge">Connected</div>
+        <div class="active-badge">{{ 'mediaServer.connected' | translate }}</div>
         <div class="active-details">
           <span class="server-name">{{ activeServer }}</span>
           <span class="lib-count">{{ activeMovieLibraries.length }} movie · {{ activeTvLibraries.length }} TV · {{ activeOtherLibraries.length }} other libraries</span>
@@ -46,31 +46,31 @@
 
     <div class="server-accordion-body" *ngIf="serverExpanded">
       <!-- All libraries grouped by type -->
-      <p *ngIf="activeLibraries.length === 0" class="text-muted">No saved libraries. Refresh to check what is available.</p>
+      <p *ngIf="activeLibraries.length === 0" class="text-muted">{{ 'plex.noSavedLibraries' | translate }}</p>
       <div class="lib-group" *ngIf="activeMovieLibraries.length > 0">
-        <span class="lib-group-label">Movie Libraries</span>
+        <span class="lib-group-label">{{ 'mediaServer.movieLibraries' | translate }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of activeMovieLibraries" class="lib-tag lib-tag-movie">{{ lib.title }}</span>
         </div>
       </div>
       <div class="lib-group" *ngIf="activeTvLibraries.length > 0">
-        <span class="lib-group-label">TV Libraries</span>
+        <span class="lib-group-label">{{ 'mediaServer.tvLibraries' | translate }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of activeTvLibraries" class="lib-tag lib-tag-tv">{{ lib.title }}</span>
         </div>
       </div>
       <div class="lib-group" *ngIf="activeOtherLibraries.length > 0">
-        <span class="lib-group-label">Other Libraries</span>
+        <span class="lib-group-label">{{ 'mediaServer.otherLibraries' | translate }}</span>
         <div class="libraries-row">
           <span *ngFor="let lib of activeOtherLibraries" class="lib-tag">{{ lib.title }}</span>
         </div>
-        <p class="text-muted small mt-2 mb-0">Other library types are not scanned by GAPS.</p>
+        <p class="text-muted small mt-2 mb-0">{{ 'plex.otherNotScanned' | translate }}</p>
       </div>
 
       <!-- Token -->
       <div class="token-row mt-2" *ngIf="plexToken">
         <a class="text-muted token-toggle" (click)="togglePlexTokenVisibility(); $event.stopPropagation()">
-          {{ tokenVisible ? 'Hide token' : 'Show token' }}
+          {{ (tokenVisible ? 'plex.hideToken' : 'plex.showToken') | translate }}
         </a>
         <code *ngIf="tokenVisible" class="token-value">{{ plexToken }}</code>
       </div>
@@ -78,18 +78,18 @@
       <!-- Actions -->
       <div class="active-server-actions mt-3">
         <button class="btn btn-sm btn-outline-info" (click)="testConnection(); $event.stopPropagation()" [disabled]="testing || refreshing">
-          {{ testing ? 'Testing...' : 'Test Connection' }}
+          {{ (testing ? 'common.testing' : 'common.testConnection') | translate }}
         </button>
         <button class="btn btn-sm btn-outline-info" (click)="refreshLibraries(); $event.stopPropagation()" [disabled]="testing || refreshing">
-          {{ refreshing ? 'Refreshing...' : 'Refresh Libraries' }}
+          {{ (refreshing ? 'plex.refreshing' : 'plex.refreshLibraries') | translate }}
         </button>
         <button class="btn btn-sm btn-outline-primary" (click)="refreshConnection(); $event.stopPropagation()" [disabled]="testing || refreshing">
-          Sign in Again
+          {{ 'plex.signInAgain' | translate }}
         </button>
         <button class="btn btn-sm btn-outline-secondary" (click)="disconnect(); $event.stopPropagation()" [disabled]="testing || refreshing">
-          Change Server
+          {{ 'mediaServer.changeServer' | translate }}
         </button>
-        <button class="btn btn-sm btn-outline-danger" (click)="removeServer(); $event.stopPropagation()" [disabled]="testing || refreshing">Remove</button>
+        <button class="btn btn-sm btn-outline-danger" (click)="removeServer(); $event.stopPropagation()" [disabled]="testing || refreshing">{{ 'common.remove' | translate }}</button>
       </div>
     </div>
   </div>
@@ -106,68 +106,68 @@
 
     <!-- Mode chooser -->
     <div class="step-card" *ngIf="step === 'idle' && connectionMode === 'choose'">
-      <p class="text-muted mb-3">Choose how to connect your Plex server.</p>
+      <p class="text-muted mb-3">{{ 'plex.chooseConnection' | translate }}</p>
       <button class="btn btn-primary me-2" (click)="connectionMode = 'oauth'; connectPlex()">
-        Sign in with Plex
+        {{ 'plex.signIn' | translate }}
       </button>
       <button class="btn btn-outline-primary" (click)="connectionMode = 'manual'">
-        Connect Manually
+        {{ 'plex.connectManually' | translate }}
       </button>
-      <button *ngIf="activeServer" class="btn btn-outline-secondary ms-2" (click)="cancelSetup()">Keep Current Server</button>
+      <button *ngIf="activeServer" class="btn btn-outline-secondary ms-2" (click)="cancelSetup()">{{ 'plex.keepCurrent' | translate }}</button>
     </div>
 
     <!-- Manual connection form -->
     <div class="step-card" *ngIf="connectionMode === 'manual' && (step === 'idle' || step === 'manual-connecting')">
-      <p class="text-muted mb-3">Enter your Plex server URL and token. You can find your token at
+      <p class="text-muted mb-3">{{ 'plex.enterManual' | translate }}
         <a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" class="text-info">plex.tv</a>.
       </p>
       <div class="mb-3">
-        <label class="form-label text-muted">Server URL</label>
+        <label class="form-label text-muted">{{ 'mediaServer.serverUrl' | translate }}</label>
         <input type="text" class="form-control dark-input" [(ngModel)]="manualServerUrl" [disabled]="isLoading" placeholder="http://192.168.1.100:32400">
       </div>
       <div class="mb-3">
-        <label class="form-label text-muted">Plex Token</label>
+        <label class="form-label text-muted">{{ 'plex.token' | translate }}</label>
         <div class="input-group">
           <input [type]="tokenVisible ? 'text' : 'password'" class="form-control dark-input" [(ngModel)]="manualToken" [disabled]="isLoading" placeholder="Enter Plex token">
           <button class="btn btn-outline-secondary" type="button" (click)="togglePlexTokenVisibility()">
-            {{ tokenVisible ? 'Hide' : 'Show' }}
+            {{ (tokenVisible ? 'common.hide' : 'common.show') | translate }}
           </button>
         </div>
       </div>
       <button class="btn btn-primary" (click)="connectManual()" [disabled]="!manualServerUrl || !manualToken || step === 'manual-connecting'">
-        {{ step === 'manual-connecting' ? 'Connecting...' : 'Connect' }}
+        {{ (step === 'manual-connecting' ? 'mediaServer.connecting' : 'mediaServer.connect') | translate }}
       </button>
-      <button class="btn btn-outline-secondary ms-2" (click)="cancelSetup()">Cancel</button>
+      <button class="btn btn-outline-secondary ms-2" (click)="cancelSetup()">{{ 'common.cancel' | translate }}</button>
     </div>
 
     <!-- Manual connected - show libraries and save -->
     <div class="step-card" *ngIf="step === 'manual-connected' || (connectionMode === 'manual' && step === 'saving')">
-      <h5 class="text-success mb-3">Connected to {{ manualServerName }}</h5>
+      <h5 class="text-success mb-3">{{ 'mediaServer.connectedTo' | translate:{ server: manualServerName } }}</h5>
       <ng-container *ngTemplateOutlet="availableLibraries"></ng-container>
       <button class="btn btn-success" (click)="saveManual()" [disabled]="step === 'saving'">
-        {{ step === 'saving' ? 'Saving...' : 'Save as Active Server' }}
+        {{ (step === 'saving' ? 'common.saving' : 'mediaServer.saveActive') | translate }}
       </button>
-      <button class="btn btn-outline-secondary ms-2" (click)="onConnectionChange(); step = 'idle'" [disabled]="isLoading">Back</button>
+      <button class="btn btn-outline-secondary ms-2" (click)="onConnectionChange(); step = 'idle'" [disabled]="isLoading">{{ 'discovery.back' | translate }}</button>
     </div>
 
     <!-- OAuth: Waiting for auth (auto-polling) -->
     <div class="step-card text-center" *ngIf="step === 'waiting'">
       <div class="spinner"></div>
-      <p class="text-muted mt-2 mb-0">Waiting for Plex sign-in to complete...</p>
-      <p class="mt-2" *ngIf="oauthUrl"><a [href]="oauthUrl" target="_blank" rel="noopener noreferrer">Open Plex sign-in</a> if the new tab did not open.</p>
+      <p class="text-muted mt-2 mb-0">{{ 'plex.waitingSignIn' | translate }}</p>
+      <p class="mt-2" *ngIf="oauthUrl"><a [href]="oauthUrl" target="_blank" rel="noopener noreferrer">{{ 'plex.openSignIn' | translate }}</a> {{ 'plex.newTabHelp' | translate }}</p>
       <button class="btn btn-outline-secondary btn-sm mt-3" (click)="connectPlex()">
-        Retry Authentication
+        {{ 'plex.retryAuthentication' | translate }}
       </button>
-      <button class="btn btn-outline-secondary btn-sm mt-3 ms-2" (click)="cancelSetup()">Cancel</button>
+      <button class="btn btn-outline-secondary btn-sm mt-3 ms-2" (click)="cancelSetup()">{{ 'common.cancel' | translate }}</button>
     </div>
 
     <!-- Loading state -->
     <div class="step-card text-center" *ngIf="step === 'authenticating' || step === 'fetching' || (connectionMode === 'oauth' && step === 'saving')">
       <div class="spinner"></div>
       <p class="text-muted mt-2 mb-0">
-        <span *ngIf="step === 'authenticating'">Connecting to Plex...</span>
-        <span *ngIf="step === 'fetching'">Fetching data...</span>
-        <span *ngIf="step === 'saving'">Saving...</span>
+        <span *ngIf="step === 'authenticating'">{{ 'plex.connecting' | translate }}</span>
+        <span *ngIf="step === 'fetching'">{{ 'plex.fetching' | translate }}</span>
+        <span *ngIf="step === 'saving'">{{ 'common.saving' | translate }}</span>
       </p>
     </div>
 
@@ -175,18 +175,18 @@
     <div *ngIf="step === 'selecting'">
       <!-- Server dropdown -->
       <div class="mb-3">
-        <label class="form-label text-muted">Select Server</label>
+        <label class="form-label text-muted">{{ 'plex.selectServer' | translate }}</label>
         <select class="form-select dark-select" [(ngModel)]="selectedServer" (ngModelChange)="onServerSelect()">
-          <option value="" disabled>Choose a server...</option>
+          <option value="" disabled>{{ 'plex.chooseServer' | translate }}</option>
           <option *ngFor="let server of servers" [value]="server">{{ server }}</option>
         </select>
       </div>
 
       <!-- Connection URL -->
       <div class="mb-3" *ngIf="connections.length > 0">
-        <label class="form-label text-muted">Connection</label>
+        <label class="form-label text-muted">{{ 'plex.connection' | translate }}</label>
         <select class="form-select dark-select" [(ngModel)]="selectedConnectionUrl" (ngModelChange)="onConnectionChange()">
-          <option value="">Auto (try all)</option>
+          <option value="">{{ 'plex.autoConnection' | translate }}</option>
           <option *ngFor="let conn of connections" [value]="conn.url">{{ conn.label }}</option>
         </select>
       </div>
@@ -194,7 +194,7 @@
       <!-- Connect button -->
       <div class="mb-3" *ngIf="selectedServer">
         <button class="btn btn-primary" (click)="connectToServer()" [disabled]="isLoading">
-          Connect
+          {{ 'mediaServer.connect' | translate }}
         </button>
       </div>
 
@@ -203,16 +203,16 @@
       <!-- Token (collapsible) -->
       <div class="token-row mb-3" *ngIf="plexToken">
         <a class="text-muted token-toggle" (click)="togglePlexTokenVisibility()">
-          {{ tokenVisible ? 'Hide token' : 'Show token' }}
+          {{ (tokenVisible ? 'plex.hideToken' : 'plex.showToken') | translate }}
         </a>
         <code *ngIf="tokenVisible" class="token-value">{{ plexToken }}</code>
       </div>
 
       <!-- Save -->
       <button *ngIf="librariesLoaded" class="btn btn-success" (click)="setAsActive()" [disabled]="isLoading">
-        Save as Active Server
+        {{ 'mediaServer.saveActive' | translate }}
       </button>
-      <button class="btn btn-outline-secondary" [class.ms-2]="librariesLoaded" (click)="cancelSetup()">Cancel</button>
+      <button class="btn btn-outline-secondary" [class.ms-2]="librariesLoaded" (click)="cancelSetup()">{{ 'common.cancel' | translate }}</button>
     </div>
   </div>
 </div>

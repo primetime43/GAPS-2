@@ -38,6 +38,7 @@ export class ScanControlsComponent implements OnInit {
   picker: ScanState | null = null;
   loadingLibraries = false;
   libraryError = '';
+  libraryErrorParams: Record<string, string> = {};
   active: ActiveServer | null = null;
   libraries: string[] = [];
   selected: string[] = [];
@@ -63,7 +64,7 @@ export class ScanControlsComponent implements OnInit {
           return this.service(scan).getScanStatus().pipe(
             timeout(15000),
             catchError(() => {
-              if (revision === scan.revision) scan.pollError = 'Cannot check scan progress. Retrying… The scan may still be running.';
+              if (revision === scan.revision) scan.pollError = 'scanControls.progressUnavailable';
               return of(null);
             }),
             map(progress => ({ progress, revision })),
@@ -104,6 +105,7 @@ export class ScanControlsComponent implements OnInit {
     this.libraries = [];
     this.selected = [];
     this.libraryError = '';
+    this.libraryErrorParams = {};
     this.loadingLibraries = true;
     scan.error = '';
     forkJoin({
@@ -118,15 +120,17 @@ export class ScanControlsComponent implements OnInit {
         this.active = active;
         const types = scan.type === 'movie' ? ['movie', 'movies'] : ['show', 'tvshows'];
         this.libraries = [...new Set(active?.libraries.filter(lib => types.includes(lib.type)).map(lib => lib.title) || [])];
-        if (!active) this.libraryError = 'Connect a media server in Settings before scanning.';
+        if (!active) this.libraryError = 'scanControls.connectServer';
         else if (!this.libraries.length) {
-          const mediaLabel = scan.type === 'movie' ? 'movie' : 'TV';
-          this.libraryError = `No ${mediaLabel} libraries are available on ${active.server}.`;
+          this.libraryError = scan.type === 'movie'
+            ? 'scanControls.noMovieLibraries'
+            : 'scanControls.noTvLibraries';
+          this.libraryErrorParams = { server: active.server };
         }
         if (prefs?.defaultLibrary && this.libraries.includes(prefs.defaultLibrary)) this.selected = [prefs.defaultLibrary];
         else if (this.libraries.length === 1) this.selected = [...this.libraries];
       },
-      error: () => this.libraryError = 'Could not load libraries. Close this picker and try again.',
+      error: () => this.libraryError = 'scanControls.loadLibrariesFailed',
     });
   }
 
@@ -156,7 +160,7 @@ export class ScanControlsComponent implements OnInit {
       },
       error: err => {
         scan.starting = false;
-        scan.error = err?.error?.error || 'Could not confirm the scan started. Check progress before trying again.';
+        scan.error = err?.error?.error || 'scanControls.startUnconfirmed';
         scan.refresh.next();
       },
     });
@@ -171,7 +175,7 @@ export class ScanControlsComponent implements OnInit {
       next: () => scan.refresh.next(),
       error: () => {
         scan.cancelling = false;
-        scan.error = 'Could not cancel the scan. It may still be running; try again.';
+        scan.error = 'scanControls.cancelFailed';
       },
     });
   }

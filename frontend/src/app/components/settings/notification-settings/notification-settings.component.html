@@ -1,5 +1,5 @@
 <div class="top-margin regular-text">
-  <p>Get notified about scheduled scans. TV episode scans send an incomplete-show count by email.</p>
+  <p>{{ 'notifications.description' | translate }}</p>
 
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
@@ -12,11 +12,11 @@
       <h5 class="section-title">Discord</h5>
       <div class="form-check mb-2">
         <input class="form-check-input" type="checkbox" id="discordEnabled" [(ngModel)]="discordEnabled">
-        <label class="form-check-label text-muted" for="discordEnabled">Enable Discord notifications</label>
+        <label class="form-check-label text-muted" for="discordEnabled">{{ 'notifications.enableDiscord' | translate }}</label>
       </div>
       <div *ngIf="discordEnabled">
         <div class="form-group mb-2">
-          <label class="form-label text-muted">Webhook URL</label>
+          <label class="form-label text-muted">{{ 'notifications.webhookUrl' | translate }}</label>
           <input class="form-control dark-input" [(ngModel)]="discordWebhookUrl" placeholder="https://discord.com/api/webhooks/...">
         </div>
         <div *ngIf="messages['discord']" class="alert mb-2"
@@ -26,10 +26,10 @@
         </div>
         <div class="d-flex gap-2">
           <button class="btn btn-primary btn-sm" (click)="saveDiscord()" [disabled]="saving['discord']">
-            {{ saving['discord'] ? 'Saving...' : 'Save' }}
+            {{ (saving['discord'] ? 'common.saving' : 'common.save') | translate }}
           </button>
           <button class="btn btn-outline-secondary btn-sm" (click)="testService('discord')" [disabled]="testing['discord'] || !discordWebhookUrl">
-            {{ testing['discord'] ? 'Sending...' : 'Test' }}
+            {{ (testing['discord'] ? 'notifications.sending' : 'notifications.test') | translate }}
           </button>
         </div>
       </div>
@@ -40,15 +40,15 @@
       <h5 class="section-title">Telegram</h5>
       <div class="form-check mb-2">
         <input class="form-check-input" type="checkbox" id="telegramEnabled" [(ngModel)]="telegramEnabled">
-        <label class="form-check-label text-muted" for="telegramEnabled">Enable Telegram notifications</label>
+        <label class="form-check-label text-muted" for="telegramEnabled">{{ 'notifications.enableTelegram' | translate }}</label>
       </div>
       <div *ngIf="telegramEnabled">
         <div class="form-group mb-2">
-          <label class="form-label text-muted">Bot Token</label>
+          <label class="form-label text-muted">{{ 'notifications.botToken' | translate }}</label>
           <input class="form-control dark-input" [(ngModel)]="telegramBotToken" placeholder="123456:ABC-DEF...">
         </div>
         <div class="form-group mb-2">
-          <label class="form-label text-muted">Chat ID</label>
+          <label class="form-label text-muted">{{ 'notifications.chatId' | translate }}</label>
           <input class="form-control dark-input" [(ngModel)]="telegramChatId" placeholder="123456789">
         </div>
         <div *ngIf="messages['telegram']" class="alert mb-2"
@@ -58,10 +58,10 @@
         </div>
         <div class="d-flex gap-2">
           <button class="btn btn-primary btn-sm" (click)="saveTelegram()" [disabled]="saving['telegram']">
-            {{ saving['telegram'] ? 'Saving...' : 'Save' }}
+            {{ (saving['telegram'] ? 'common.saving' : 'common.save') | translate }}
           </button>
           <button class="btn btn-outline-secondary btn-sm" (click)="testService('telegram')" [disabled]="testing['telegram'] || !telegramBotToken || !telegramChatId">
-            {{ testing['telegram'] ? 'Sending...' : 'Test' }}
+            {{ (testing['telegram'] ? 'notifications.sending' : 'notifications.test') | translate }}
           </button>
         </div>
       </div>
@@ -69,39 +69,39 @@
 
     <!-- Email -->
     <div class="notification-section">
-      <h5 class="section-title">Email</h5>
+      <h5 class="section-title">{{ 'notifications.email' | translate }}</h5>
       <div class="form-check mb-2">
         <input class="form-check-input" type="checkbox" id="emailEnabled" [(ngModel)]="emailEnabled">
-        <label class="form-check-label text-muted" for="emailEnabled">Enable email notifications</label>
+        <label class="form-check-label text-muted" for="emailEnabled">{{ 'notifications.enableEmail' | translate }}</label>
       </div>
       <div *ngIf="emailEnabled">
         <div class="row mb-2">
           <div class="col-md-8">
-            <label class="form-label text-muted">SMTP Host</label>
+            <label class="form-label text-muted">{{ 'notifications.smtpHost' | translate }}</label>
             <input class="form-control dark-input" [(ngModel)]="emailSmtpHost" placeholder="smtp.gmail.com">
           </div>
           <div class="col-md-4">
-            <label class="form-label text-muted">Port</label>
+            <label class="form-label text-muted">{{ 'notifications.port' | translate }}</label>
             <input class="form-control dark-input" type="number" [(ngModel)]="emailSmtpPort">
           </div>
         </div>
         <div class="row mb-2">
           <div class="col-md-6">
-            <label class="form-label text-muted">Username</label>
-            <input class="form-control dark-input" [(ngModel)]="emailUsername" placeholder="Optional">
+            <label class="form-label text-muted">{{ 'notifications.username' | translate }}</label>
+            <input class="form-control dark-input" [(ngModel)]="emailUsername" [placeholder]="'common.optional' | translate">
           </div>
           <div class="col-md-6">
-            <label class="form-label text-muted">Password</label>
-            <input class="form-control dark-input" type="password" [(ngModel)]="emailPassword" placeholder="Optional">
+            <label class="form-label text-muted">{{ 'notifications.password' | translate }}</label>
+            <input class="form-control dark-input" type="password" [(ngModel)]="emailPassword" [placeholder]="'common.optional' | translate">
           </div>
         </div>
         <div class="row mb-2">
           <div class="col-md-6">
-            <label class="form-label text-muted">From Address</label>
+            <label class="form-label text-muted">{{ 'notifications.fromAddress' | translate }}</label>
             <input class="form-control dark-input" type="email" [(ngModel)]="emailFrom" placeholder="gaps@example.com">
           </div>
           <div class="col-md-6">
-            <label class="form-label text-muted">To Address</label>
+            <label class="form-label text-muted">{{ 'notifications.toAddress' | translate }}</label>
             <input class="form-control dark-input" type="email" [(ngModel)]="emailTo" placeholder="you@example.com">
           </div>
         </div>
@@ -112,10 +112,10 @@
         </div>
         <div class="d-flex gap-2">
           <button class="btn btn-primary btn-sm" (click)="saveEmail()" [disabled]="saving['email']">
-            {{ saving['email'] ? 'Saving...' : 'Save' }}
+            {{ (saving['email'] ? 'common.saving' : 'common.save') | translate }}
           </button>
           <button class="btn btn-outline-secondary btn-sm" (click)="testService('email')" [disabled]="testing['email'] || !emailSmtpHost || !emailFrom || !emailTo">
-            {{ testing['email'] ? 'Sending...' : 'Test' }}
+            {{ (testing['email'] ? 'notifications.sending' : 'notifications.test') | translate }}
           </button>
         </div>
       </div>

@@ -74,7 +74,7 @@ describe('ScanControlsComponent', () => {
     expect(start.request.body).toEqual({ libraryNames: ['Shows'], source: 'emby', showExisting: true, freshScan: false });
     start.flush({ status: 'started' });
     progress('tvdb', { ...running, phase: 'franchises', libraries: ['Shows'] });
-    expect(component.phase(component.scans[1])).toBe('Loading franchises');
+    expect(component.phase(component.scans[1])).toBe('scanControls.loadingFranchises');
     http.expectNone(`${api}/recommendations/scan`);
   }));
 
@@ -89,7 +89,8 @@ describe('ScanControlsComponent', () => {
   it('explains missing libraries and does not start a scan', run(() => {
     init();
     libraries(1);
-    expect(component.libraryError).toContain('No tv shows libraries');
+    expect(component.libraryError).toBe('scanControls.noTvLibraries');
+    expect(component.libraryErrorParams).toEqual({ server: 'Test server' });
     component.startScan();
     http.expectNone(`${api}/tvdb/scan`);
   }));
@@ -103,7 +104,7 @@ describe('ScanControlsComponent', () => {
     expect(component.scans[1].cancelling).toBeTrue();
     progress('tvdb', { ...idle, status: 'cancelled' });
     expect(component.scans[1].cancelling).toBeFalse();
-    expect(component.phase(component.scans[1])).toBe('Scan cancelled');
+    expect(component.phase(component.scans[1])).toBe('scanControls.cancelled');
     expect(component.busy(component.scans[0])).toBeTrue();
     expect(finished).toHaveBeenCalledTimes(1);
   }));
@@ -112,13 +113,13 @@ describe('ScanControlsComponent', () => {
     init(running);
     component.cancelScan(component.scans[0]);
     http.expectOne(`${api}/recommendations/scan/cancel`).flush({}, { status: 503, statusText: 'Offline' });
-    expect(component.scans[0].error).toContain('Could not cancel');
+    expect(component.scans[0].error).toBe('scanControls.cancelFailed');
     expect(component.busy(component.scans[0])).toBeTrue();
     expect(component.scans[0].cancelling).toBeFalse();
     component.cancelScan(component.scans[0]);
     http.expectOne(`${api}/recommendations/scan/cancel`).flush({ cancelled: false });
     progress('recommendations', { ...idle, status: 'done' });
-    expect(component.phase(component.scans[0])).toBe('Scan complete');
+    expect(component.phase(component.scans[0])).toBe('scanControls.complete');
   }));
 
   it('recovers from progress errors without allowing a duplicate scan', run(() => {
@@ -126,7 +127,7 @@ describe('ScanControlsComponent', () => {
     tick(2500);
     http.expectOne(`${api}/recommendations/scan/progress?summary=true`).flush({}, { status: 503, statusText: 'Offline' });
     progress('tvdb');
-    expect(component.scans[0].pollError).toContain('may still be running');
+    expect(component.scans[0].pollError).toBe('scanControls.progressUnavailable');
     expect(component.canChoose(component.scans[0])).toBeFalse();
     tick(2500);
     progress('recommendations', running);

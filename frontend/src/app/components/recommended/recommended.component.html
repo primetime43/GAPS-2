@@ -1,6 +1,6 @@
 <app-confirm-modal
   [visible]="showFreshScanConfirm"
-  title="Full Rescan?"
+  [title]="'recommended.fullRescanQuestion' | translate"
   [message]="mediaType === 'tv'
     ? 'Recheck every show in the selected libraries with fresh data from TheTVDB. This clears cached data and takes longer than a normal scan.'
     : 'Recheck every movie in the selected libraries with fresh data from TMDB. This clears cached data and takes significantly longer than a quick update.'"
@@ -12,7 +12,7 @@
 
 <app-confirm-modal
   [visible]="pendingIgnoreGap !== null"
-  title="Ignore Item"
+  [title]="'recommended.ignoreItem' | translate"
   [message]="ignoreConfirmationMessage"
   confirmText="Ignore"
   type="warning"
@@ -48,7 +48,7 @@
       <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">{{ 'recommended.tvEpisodes' | translate }}</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
         TheTVDB is not configured.
-        <a [routerLink]="['/settings/tvdb']" class="alert-link">Add your free API key in Settings</a>
+        <a [routerLink]="['/settings/tvdb']" class="alert-link">{{ 'recommended.addTvdbKey' | translate }}</a>
         to enable TV franchise scanning.
       </div>
 
@@ -58,7 +58,7 @@
           [disabled]="scanDisabled"
           (click)="runPrimaryScan()"
           aria-describedby="scan-action-help">
-          {{ loadingGaps && scanMode ? 'Checking for Gaps…' : canQuickUpdate ? 'Check for New Gaps' : 'Scan for Gaps' }}
+          {{ (loadingGaps && scanMode ? 'recommended.checkingGaps' : canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps') | translate }}
         </button>
         <p id="scan-action-help" class="scan-help mb-0 mt-2">
           {{ canQuickUpdate
@@ -72,11 +72,11 @@
           <div class="scan-help" role="status">
             <ng-container *ngIf="hasCompletedScan; else notScanned">
               <span *ngIf="lastCheckedAt; else checkedWithoutDate">Last checked {{ lastCheckedAt | date:'medium' }}</span>
-              <ng-template #checkedWithoutDate>Previous scan available</ng-template>
+              <ng-template #checkedWithoutDate>{{ 'recommended.previousScanAvailable' | translate }}</ng-template>
               <span> · {{ selectedLibraries.join(', ') }}</span>
             </ng-container>
             <ng-template #notScanned>
-              {{ savedScanInfo ? 'Viewing saved results' : selectedLibraries.length ? 'Ready to check the selected libraries' : 'Choose your libraries above' }}
+              {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
             </ng-template>
           </div>
           <button type="button" class="btn btn-link btn-sm advanced-toggle p-0"
@@ -90,10 +90,10 @@
         <div *ngIf="showAdvanced" id="scan-options" class="scan-options mt-3">
           <div class="scan-option-row">
             <div>
-              <h6 class="mb-1">Full Rescan</h6>
-              <p class="scan-help mb-0">Fetch fresh data for every selected title. Takes longer; use when results seem out of date.</p>
+              <h6 class="mb-1">{{ 'recommended.fullRescan' | translate }}</h6>
+              <p class="scan-help mb-0">{{ 'recommended.fullRescanHelp' | translate }}</p>
             </div>
-            <button type="button" class="btn btn-outline-light btn-sm" [disabled]="scanDisabled" (click)="scanLibrary(true)">Full Rescan</button>
+            <button type="button" class="btn btn-outline-light btn-sm" [disabled]="scanDisabled" (click)="scanLibrary(true)">{{ 'recommended.fullRescan' | translate }}</button>
           </div>
         </div>
       </div>
@@ -108,7 +108,7 @@
     <!-- Error -->
     <div *ngIf="errorMessage" class="alert alert-danger mt-3">
       {{ errorMessage }}
-      <a *ngIf="errorMessage.includes('Settings')" [routerLink]="['/settings']" class="alert-link ms-1">Go to Settings</a>
+      <a *ngIf="errorMessage.includes('Settings')" [routerLink]="['/settings']" class="alert-link ms-1">{{ 'common.settingsLink' | translate }}</a>
     </div>
 
     <!-- Viewing a saved scan reopened from Scan History -->
@@ -124,12 +124,12 @@
     <!-- Item picker -->
     <div *ngIf="!loadingItems && !loadingGaps && !scanMode && !selectedItem && selectedLibraries.length && !items.length && !errorMessage" class="text-muted my-4">
       <p>No {{ mediaType === 'tv' ? 'shows' : 'movies' }} loaded from these libraries. You can still scan to check for changes.</p>
-      <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">View Scan Results</button>
+      <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
     <div *ngIf="!loadingItems && items.length > 0 && !scanMode && !selectedItem && !loadingGaps">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-        <h4 class="mb-0">{{ mediaType === 'tv' ? 'Your TV Shows' : 'Your Movies' }} <span class="text-muted small">({{ items.length | number }})</span></h4>
-        <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">View Scan Results</button>
+        <h4 class="mb-0">{{ (mediaType === 'tv' ? 'recommended.yourTvShows' : 'recommended.yourMovies') | translate }} <span class="text-muted small">({{ items.length | number }})</span></h4>
+        <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
       </div>
       <p class="text-muted">
         These titles are already in your library. Select one to check its {{ mediaType === 'tv' ? 'franchise' : 'collection' }}, or use the scan button above to check all selected libraries.
@@ -137,8 +137,8 @@
       <input
         class="form-control dark-input mb-3"
         type="text"
-        [placeholder]="mediaType === 'tv' ? 'Search your TV shows…' : 'Search your movies…'"
-        aria-label="Search your library"
+        [placeholder]="(mediaType === 'tv' ? 'recommended.searchTvShows' : 'recommended.searchMovies') | translate"
+        [attr.aria-label]="'recommended.searchLibrary' | translate"
         [(ngModel)]="itemFilter"
         (ngModelChange)="currentPage = 1; prefetchNextPage()"
       >
@@ -155,14 +155,14 @@
             [attr.fetchpriority]="i < 8 ? 'high' : 'auto'"
             decoding="async"
           >
-          <div *ngIf="!item.posterUrl" class="movie-poster-placeholder">No Image</div>
+          <div *ngIf="!item.posterUrl" class="movie-poster-placeholder">{{ 'common.noImage' | translate }}</div>
           <div class="movie-info">
             <div class="movie-title">{{ item.name }}</div>
             <div class="movie-year">{{ item.year }}</div>
           </div>
         </button>
       </div>
-      <p *ngIf="!filteredItems.length" class="text-muted">No titles match your search.</p>
+      <p *ngIf="!filteredItems.length" class="text-muted">{{ 'recommended.noTitlesMatch' | translate }}</p>
       <div *ngIf="totalPages > 1" class="pagination-controls mt-3 d-flex align-items-center justify-content-center gap-3">
         <button class="btn btn-sm btn-outline-light" [disabled]="currentPage === 1" (click)="onPageChange(-1)">
           &larr; Prev
@@ -177,16 +177,16 @@
     <div *ngIf="mediaType === 'tv' && selectedItem && hasOfficialTvList === false" class="mt-4 mb-3">
       <p class="text-muted mb-2">No official franchise list exists for {{ selectedItem.name }}.</p>
       <ng-container *ngIf="customTvLists.length; else noCustomLists">
-        <label for="custom-tv-list" class="form-label">Custom TheTVDB list</label>
+        <label for="custom-tv-list" class="form-label">{{ 'recommended.customTvdbList' | translate }}</label>
         <select id="custom-tv-list" class="form-select dark-select" [ngModel]="selectedTvListId"
           (ngModelChange)="selectCustomTvList($event)">
-          <option [ngValue]="null">Choose a list to find missing shows...</option>
+          <option [ngValue]="null">{{ 'recommended.chooseTvdbList' | translate }}</option>
           <option *ngFor="let list of customTvLists" [ngValue]="list.id">{{ list.name }} (#{{ list.id }})</option>
         </select>
-        <p class="text-muted small mt-2 mb-0">Up to 25 community lists, ranked by TheTVDB popularity. Choose one to check its TV shows against your selected libraries. Movies in a list are excluded.</p>
-        <a *ngIf="selectedTvList as list" [href]="list.url" target="_blank" rel="noopener noreferrer" class="d-inline-block mt-2">View list on TheTVDB &nearr;</a>
+        <p class="text-muted small mt-2 mb-0">{{ 'recommended.customTvdbListHelp' | translate }}</p>
+        <a *ngIf="selectedTvList as list" [href]="list.url" target="_blank" rel="noopener noreferrer" class="d-inline-block mt-2">{{ 'recommended.viewOnTvdb' | translate }} &nearr;</a>
       </ng-container>
-      <ng-template #noCustomLists><p class="text-muted">No custom lists are available for this show on TheTVDB.</p></ng-template>
+      <ng-template #noCustomLists><p class="text-muted">{{ 'recommended.noCustomLists' | translate }}</p></ng-template>
     </div>
 
     <!-- Loading gaps -->
@@ -211,16 +211,16 @@
         </div>
         <div *ngIf="!scanProgress" class="text-center">
           <div class="spinner"></div>
-          <p class="text-muted mt-2">Starting scan...</p>
+          <p class="text-muted mt-2">{{ 'recommended.startingScan' | translate }}</p>
         </div>
         <div *ngIf="freshScanActive" class="fresh-scan-notice mt-2">
-          Cache cleared — all data is being fetched fresh from {{ mediaType === 'tv' ? 'TheTVDB' : 'TMDB' }}.
+          {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' ? 'TheTVDB' : 'TMDB') } }}
         </div>
         <div *ngIf="incrementalActive" class="fresh-scan-notice mt-2">
           Quick update — only checking movies added since the last scan.
         </div>
         <div class="text-center mt-3">
-          <button class="btn btn-outline-danger btn-sm" (click)="stopScan()">Stop Scan</button>
+          <button class="btn btn-outline-danger btn-sm" (click)="stopScan()">{{ 'recommended.stopScan' | translate }}</button>
         </div>
       </div>
     </div>
@@ -249,10 +249,10 @@
         [showLinkProvider]="mediaType === 'movie'" [(linkProvider)]="externalLinkProvider" (linkProviderChange)="onLinkProviderChange()">
           <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && allGaps.length && !imdbRatingsLoaded"
                   class="btn btn-sm btn-outline-warning"
-                  title="Fetch IMDb ratings for these titles. Not loaded automatically — each one is looked up from IMDb, so this can take a few seconds."
+                  [title]="'recommended.imdbLoadHelp' | translate"
                   (click)="loadImdbRatings()" [disabled]="loadingImdbRatings">
             <span *ngIf="loadingImdbRatings" class="spinner-border spinner-border-sm me-1"></span>
-            {{ loadingImdbRatings ? 'Loading IMDb…' : 'Load IMDb ratings' }}
+            {{ (loadingImdbRatings ? 'recommended.loadingImdb' : 'recommended.loadImdb') | translate }}
           </button>
         <div toolbar-actions class="dropdown">
           <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'actors.export' | translate }}</button>
@@ -261,7 +261,7 @@
             <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
           </ul>
         </div>
-        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm" role="group" aria-label="Movie results display">
+        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm" role="group" [attr.aria-label]="'recommended.movieDisplay' | translate">
           <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
             [class.btn-outline-secondary]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
             (click)="setResultView('cards')">{{ 'recommended.cards' | translate }}</button>
@@ -276,7 +276,7 @@
               <input class="form-check-input" type="checkbox" id="recShowFuture"
         [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">
               <label class="form-check-label" for="recShowFuture"
-                     title="Include unreleased titles and titles with no known release date or year">{{ 'actors.futureReleases' | translate }}</label>
+                     [title]="'recommended.futureHelp' | translate">{{ 'actors.futureReleases' | translate }}</label>
             </div>
           </div>
           <div *ngIf="ignoredIds.size > 0">
@@ -300,7 +300,7 @@
 
       <div *ngIf="mediaType === 'movie' && scanMode && resultLibraries.length > 1" class="mb-3">
         <select class="form-select form-select-sm dark-select result-library"
-          aria-label="Filter missing movies by library" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
+          [attr.aria-label]="'recommended.filterByLibrary' | translate" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
           <option value="">{{ 'recommended.allScannedLibraries' | translate }}</option>
           <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
         </select>
@@ -310,8 +310,8 @@
       <div *ngIf="mediaType === 'movie' && selectedItem && libraries.length > 1" class="pref-card mb-3 p-3">
         <div class="d-flex align-items-center justify-content-between">
           <div>
-            <strong class="text-muted">Check ownership across other libraries</strong>
-            <p class="text-muted small mb-2">Mark movies as owned if they exist in any of the selected libraries.</p>
+            <strong class="text-muted">{{ 'recommended.checkOtherLibraries' | translate }}</strong>
+            <p class="text-muted small mb-2">{{ 'recommended.checkOtherLibrariesHelp' | translate }}</p>
             <div class="d-flex flex-wrap gap-2">
               <div *ngFor="let lib of libraries" class="form-check form-check-inline mb-0">
                 <input
@@ -338,7 +338,7 @@
 
       <!-- Search filter -->
       <div *ngIf="ratingFilterActive" class="rating-filter-summary mb-3" role="status">
-        <span>{{ ratingSource === 'imdb' ? 'IMDb' : 'TMDB' }} minimum rating: {{ minRating }}/10 · Minimum votes: {{ minVoteCount | number }}</span>
+        <span>{{ 'recommended.ratingLimits' | translate:{ source: (ratingSource === 'imdb' ? 'IMDb' : 'TMDB'), rating: minRating, votes: (minVoteCount | number) } }}</span>
         <span>{{ ratingHiddenCount | number }} {{ ratingHiddenCount === 1 ? 'title hidden' : 'titles hidden' }} by these limits</span>
         <button type="button" class="btn btn-sm btn-outline-light" (click)="clearRatingFilter()">{{ 'recommended.showAll' | translate }}</button>
       </div>
@@ -346,7 +346,7 @@
       <div *ngIf="activeGenreName" class="mb-3">
         <span class="active-filter-badge">
           Genre: {{ activeGenreName }}
-          <button type="button" class="filter-clear-btn" title="Clear genre filter"
+          <button type="button" class="filter-clear-btn" [title]="'recommended.clearGenre' | translate"
                   (click)="clearGenreFilter()">✕</button>
         </span>
       </div>
@@ -359,14 +359,14 @@
           <button
             *ngIf="collectionHasUnignoredGaps(group)"
             class="btn btn-sm btn-outline-warning ms-2 collection-ignore-btn"
-            title="Ignore all missing titles in this group"
+            [title]="'recommended.ignoreAllHelp' | translate"
             (click)="ignoreCollection(group, $event)">
             Ignore All
           </button>
           <button
             *ngIf="showIgnored && !collectionHasUnignoredGaps(group)"
             class="btn btn-sm btn-outline-secondary ms-2 collection-ignore-btn"
-            title="Unignore all titles in this group"
+            [title]="'recommended.unignoreAllHelp' | translate"
             (click)="unignoreCollection(group, $event)">
             Unignore All
           </button>
@@ -438,15 +438,15 @@
                   <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">
                     <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="table-poster" loading="lazy"
                       decoding="async" (load)="onPosterLoad($event)" (error)="onPosterError($event, gap)">
-                    <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">No image</span>
+                    <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span>
                     <span>{{ gap.name }}</span>
                   </a>
                 </th>
                 <td>{{ gap.year }}</td>
-                <td>{{ gap.owned ? 'Owned' : (isIgnored(gap) ? 'Ignored' : 'Missing') }}</td>
+                <td>{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
                 <td class="text-end text-nowrap">
                   <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light me-2"
-                    (click)="toggleIgnore(gap, $event)">{{ isIgnored(gap) ? 'Unignore' : 'Ignore' }}</button>
+                    (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                   <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
                     [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
                     [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
@@ -470,10 +470,10 @@
     <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
-        <span *ngIf="selectedItem && mediaType === 'movie'">This movie doesn't belong to a collection, or your collection is complete!</span>
-        <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">This show isn't in a TheTVDB franchise, or your franchise is complete!</span>
-        <span *ngIf="selectedItem && mediaType === 'tv' && selectedTvListId">The selected custom list has no additional TV shows to display.</span>
-        <span *ngIf="scanMode">No gaps found for the selected libraries with your current scan settings.</span>
+        <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>
+        <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">{{ 'recommended.franchiseComplete' | translate }}</span>
+        <span *ngIf="selectedItem && mediaType === 'tv' && selectedTvListId">{{ 'recommended.customListComplete' | translate }}</span>
+        <span *ngIf="scanMode">{{ 'recommended.noScanGaps' | translate }}</span>
       </p>
     </div>
   </div>

@@ -13,7 +13,7 @@
   </p>
 
   <p class="text-muted" *ngIf="build?.installType">
-    {{ build?.installType === 'docker' ? 'Docker' : 'Source checkout' }}
+    {{ (build?.installType === 'docker' ? 'updates.docker' : 'updates.sourceCheckout') | translate }}
     <span *ngIf="build?.registry"> · {{ build?.registry }}</span>
     · {{ build?.channel | titlecase }}
     <span *ngIf="build?.buildSource === 'github-actions'"> · {{ 'about.builtByGithubActions' | translate }}</span>
@@ -23,27 +23,22 @@
   <a routerLink="/settings/updates">{{ 'about.manageUpdates' | translate }}</a>
 
   <p class="text-muted">
-    <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> is a rewrite of the original
-    <a class="activeLink" href="https://github.com/JasonHHouse/gaps" target="_blank">GAPS project</a>, now written in Python instead of
-    Java. GAPS finds movies you're missing in your media server (Plex, Jellyfin, or Emby). It's a great way to find
-    additional movies that you might be interested in based on collections from your library.
+    <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> {{ 'about.rewriteStart' | translate }}
+    <a class="activeLink" href="https://github.com/JasonHHouse/gaps" target="_blank">{{ 'about.originalProject' | translate }}</a>.
+    {{ 'about.rewriteEnd' | translate }}
   </p>
   <p class="text-muted">
-    The <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> project aims to bring the same
-    functionality with the simplicity and versatility of Python.
+    {{ 'about.projectStart' | translate }} <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a>
+    {{ 'about.projectEnd' | translate }}
   </p>
-  <p class="text-muted">Gaps searches through your media server library. It then queries for known
-    movies in the same collection using The MovieDB, which you will need to get. Don't worry, we'll walk you through
-    those steps. Anyway, if those movies don't exist in your library, Gaps will recommend getting those
-    movies, legally of course.</p>
-  <p class="text-muted">An example would be having a copy of 'Alien (1979)' and Gaps recommending
-    'Aliens (1986)' and 'Alien 3 (1992)' to be added to your collection.</p>
+  <p class="text-muted">{{ 'about.howItWorks' | translate }}</p>
+  <p class="text-muted">{{ 'about.example' | translate }}</p>
 
   <hr class="divider">
 
   <h3>{{ 'about.releaseHistory' | translate }}</h3>
-  <p class="text-muted small">Expand a release to read its notes.
-    <a href="https://github.com/primetime43/GAPS-2/releases" target="_blank" rel="noopener" class="activeLink">Full release history on GitHub</a>
+  <p class="text-muted small">{{ 'about.expandRelease' | translate }}
+    <a href="https://github.com/primetime43/GAPS-2/releases" target="_blank" rel="noopener" class="activeLink">{{ 'about.fullHistory' | translate }}</a>
   </p>
 
   <div *ngIf="releasesLoading" class="text-muted mt-3">{{ 'about.loadingReleases' | translate }}</div>
@@ -52,7 +47,7 @@
     {{ 'about.noReleasesFound' | translate }}
   </div>
 
-  <nav *ngIf="releasePageCount > 1" class="release-pagination" aria-label="Release history pages">
+  <nav *ngIf="releasePageCount > 1" class="release-pagination" [attr.aria-label]="'about.releaseHistoryPages' | translate">
     <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="releasePage === 1"
             (click)="setReleasePage(releasePage - 1)">{{ 'common.previous' | translate }}</button>
     <span class="text-muted small" aria-live="polite">{{ 'common.page' | translate }} {{ releasePage }} {{ 'common.of' | translate }} {{ releasePageCount }}</span>

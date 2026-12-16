@@ -1,6 +1,6 @@
 <app-confirm-modal
   [visible]="pendingIgnoreGap !== null"
-  title="Ignore Item"
+  [title]="'recommended.ignoreItem' | translate"
   [message]="ignoreConfirmationMessage"
   confirmText="Ignore"
   type="warning"
@@ -84,7 +84,7 @@
           <button type="button" class="btn btn-link btn-sm p-0 activeLink"
                   style="font-size: 13px;"
                   (click)="refreshPopular()" [disabled]="refreshingPopular"
-                  title="Rebuild these suggestions now">
+                  [title]="'actors.rebuildHelp' | translate">
             <span *ngIf="refreshingPopular" class="spinner-border spinner-border-sm me-1"></span>
             {{ (refreshingPopular ? 'actors.refreshing' : 'common.refresh') | translate }}
           </button>
@@ -144,7 +144,7 @@
                 <input class="form-check-input" type="checkbox" id="actorShowFuture"
           [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">
                 <label class="form-check-label" for="actorShowFuture"
-                       title="Include titles that haven't been released yet">{{ 'actors.futureReleases' | translate }}</label>
+                       [title]="'actors.futureHelp' | translate">{{ 'actors.futureReleases' | translate }}</label>
               </div>
             </div>
             <div>
@@ -152,7 +152,7 @@
                 <input class="form-check-input" type="checkbox" id="actorShowMinor"
           [(ngModel)]="showMinor" (ngModelChange)="onShowMinorChange()">
                 <label class="form-check-label" for="actorShowMinor"
-                       title="Include featurettes, making-of docs, 'as themselves' appearances, and undated/in-development titles">{{ 'actors.extras' | translate }}</label>
+                       [title]="'actors.extrasHelp' | translate">{{ 'actors.extras' | translate }}</label>
               </div>
             </div>
             <div *ngIf="ignoredIds.size > 0">
@@ -199,14 +199,14 @@
             <button
               *ngIf="hasUnignoredGaps(group)"
               class="btn btn-sm btn-outline-warning ms-2 collection-ignore-btn"
-              title="Ignore all missing titles"
+              [title]="'actors.ignoreAllHelp' | translate"
               (click)="ignoreAll(group, $event)">
               {{ 'actors.ignoreAll' | translate }}
             </button>
             <button
               *ngIf="showIgnored && !hasUnignoredGaps(group)"
               class="btn btn-sm btn-outline-secondary ms-2 collection-ignore-btn"
-              title="Unignore all titles"
+              [title]="'actors.unignoreAllHelp' | translate"
               (click)="unignoreAll(group, $event)">
               {{ 'actors.unignoreAll' | translate }}
             </button>
@@ -219,7 +219,7 @@
               <button
                 *ngIf="!gap.owned && canIgnore(gap)"
                 class="ignore-btn"
-                [title]="isIgnored(gap) ? 'Unignore' : 'Ignore'"
+                [title]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
                 (click)="toggleIgnore(gap, $event)">
                 {{ isIgnored(gap) ? '✓' : '✕' }}
               </button>
