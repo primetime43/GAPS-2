@@ -3,6 +3,8 @@ export type InterfaceLanguage = 'en' | 'fr';
 type Translation = Record<InterfaceLanguage, string>;
 
 export const TRANSLATIONS: Record<string, Translation> = {
+  'nav.primary': { en: 'Main navigation', fr: 'Navigation principale' },
+  'nav.toggle': { en: 'Toggle navigation', fr: 'Afficher ou masquer la navigation' },
   'nav.dashboard': { en: 'Dashboard', fr: 'Tableau de bord' },
   'nav.missing': { en: 'Missing', fr: 'Manquants' },
   'nav.actors': { en: 'Actors', fr: 'Acteurs' },

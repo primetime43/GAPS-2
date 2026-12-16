@@ -1,0 +1,25 @@
+- Generating browser application bundles (phase: setup)...
+✔ Browser application bundle generation complete.
+<e> [webpack-dev-server] [HPM] Error occurred while proxying request localhost:4200/api/libraries/image-proxy?source=plex&v=d9ca42c2b2ef01208bde18245df2db502c6d14543602cd2e1b3766c29578f5f4&thumb=%2Flibrary%2Fmetadata%2F54385%2Fthumb%2F1795874703 to http://localhost:4277/ [HPE_CLOSED_CONNECTION] (https://nodejs.org/api/errors.html#errors_common_system_errors)
+<e> [webpack-dev-server] [HPM] Error occurred while proxying request localhost:4200/api/libraries/image-proxy?source=plex&v=d9ca42c2b2ef01208bde18245df2db502c6d14543602cd2e1b3766c29578f5f4&thumb=%2Flibrary%2Fmetadata%2F54365%2Fthumb%2F1791376808 to http://localhost:4277/ [HPE_CLOSED_CONNECTION] (https://nodejs.org/api/errors.html#errors_common_system_errors)
+<e> [webpack-dev-server] [HPM] Error occurred while proxying request localhost:4200/api/libraries/image-proxy?source=plex&v=d9ca42c2b2ef01208bde18245df2db502c6d14543602cd2e1b3766c29578f5f4&thumb=%2Flibrary%2Fmetadata%2F54366%2Fthumb%2F1791376809 to http://localhost:4277/ [HPE_CLOSED_CONNECTION] (https://nodejs.org/api/errors.html#errors_common_system_errors)
+node:events:505
+    throw er; // Unhandled 'error' event
+    ^
+
+Error [ERR_STREAM_WRITE_AFTER_END]: write after end
+    at write_ (node:internal/http/outgoing:1085:11)
+    at ServerResponse.write (node:internal/http/outgoing:1034:15)
+    at IncomingMessage.ondata (node:internal/streams/readable:1093:24)
+    at IncomingMessage.emit (node:events:514:20)
+    at IncomingMessage.read (node:internal/streams/readable:842:10)
+    at flow (node:internal/streams/readable:1394:53)
+    at resume_ (node:internal/streams/readable:1365:3)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+Emitted 'error' event on ServerResponse instance at:
+    at emitErrorNt (node:internal/http/outgoing:1057:9)
+    at process.processTicksAndRejections (node:internal/process/task_queues:91:21) {
+  code: 'ERR_STREAM_WRITE_AFTER_END'
+}
+
+Node.js v26.14.0

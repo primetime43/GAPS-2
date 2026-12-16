@@ -1,55 +1,24 @@
 <header>
-  <nav class="header navbar navbar-expand navbar-expand-lg navbar-dark bg-primary">
-      <a class="" [routerLink]="['/']">
-          <img alt="" class="d-inline-block align-top" height="96" src="assets/images/final-gaps.svg" width="96">
-      </a>
-      <div class="collapse navbar-collapse" id="navbarColor01">
-          <ul class="navbar-nav mr-auto">
-              <li class="nav-item nav-button-padding" routerLinkActive="active" [routerLinkActiveOptions]="{exact: true}">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/speedometer2.svg" width="32" height="32">
-                      {{ 'nav.dashboard' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/recommended']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/collection-fill.svg" width="32" height="32">
-                      {{ 'discovery.view.missing' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/actors']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/person-fill.svg" width="32" height="32">
-                      {{ 'nav.actors' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/similar']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/heart-fill.svg" width="32" height="32">
-                      {{ 'nav.similar' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/settings']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/gear.svg" width="32" height="32">
-                      {{ 'nav.settings' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/logs']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/list-ul.svg" width="32" height="32">
-                      <br>
-                      {{ 'nav.logs' | translate }}
-                  </a>
-              </li>
-              <li class="nav-item nav-button-padding" routerLinkActive="active">
-                  <a class="nav-link center-text nav-anchor-spacing" [routerLink]="['/about']">
-                      <img alt="" class="d-inline-block align-top" src="assets/images/info-circle.svg" width="32" height="32">
-                      <br>
-                      {{ 'nav.about' | translate }}
-                  </a>
-              </li>
-          </ul>
-      </div>
+  <nav class="header navbar navbar-dark" [attr.aria-label]="'nav.primary' | translate" (keydown.escape)="dismissMenu()">
+    <a class="nav-logo" routerLink="/" aria-label="GAPS 2" (click)="menuOpen = false">
+      <img alt="" src="assets/images/final-gaps.svg" width="56" height="56">
+    </a>
+    <button #menuToggle class="navbar-toggler nav-toggle" type="button"
+      [attr.aria-label]="'nav.toggle' | translate" aria-controls="primary-navigation"
+      [attr.aria-expanded]="menuOpen" (click)="menuOpen = !menuOpen">
+      <span class="navbar-toggler-icon" aria-hidden="true"></span>
+    </button>
+    <ul #menu id="primary-navigation" class="navbar-nav nav-links" [class.is-open]="menuOpen">
+      @for (link of links; track link.path) {
+        <li class="nav-item">
+          <a class="nav-link" [routerLink]="link.path" routerLinkActive="active"
+            [routerLinkActiveOptions]="{ exact: link.path === '/' }" ariaCurrentWhenActive="page"
+            (click)="menuOpen = false">
+            <img alt="" [src]="'assets/images/' + link.icon + '.svg'" width="22" height="22">
+            <span>{{ link.label | translate }}</span>
+          </a>
+        </li>
+      }
+    </ul>
   </nav>
 </header>
