@@ -8,5 +8,6 @@ export interface ScanStatus {
   error: string | null;
   current_movie?: string;
   current_show?: string;
+  provider?: 'tvdb' | 'tmdb';
   phase?: 'shows' | 'franchises' | 'titles';
 }
