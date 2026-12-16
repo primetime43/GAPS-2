@@ -271,7 +271,7 @@
         </div>
         <div toolbar-filters>
           <hr class="dropdown-divider">
-          <div>
+          <div *ngIf="mediaType === 'tv'">
             <div class="form-check">
               <input class="form-check-input" type="checkbox" id="recShowFuture"
         [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">

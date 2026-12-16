@@ -306,7 +306,7 @@ describe('RecommendedComponent', () => {
     search.value = 'Older';
     search.dispatchEvent(new Event('input'));
     expect(component.filteredGroups.map(g => g.name)).toEqual(['A']);
-    expect(toolbar.querySelector('#recShowFuture')).toBeTruthy();
+    expect(toolbar.querySelector('#recShowFuture')).toBeNull();
   });
 
   it('hides TMDB throughout Missing TV results even when movie preferences enable it', () => {
@@ -321,6 +321,7 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#recShowFuture')).not.toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('TMDB');
     expect(fixture.nativeElement.querySelector('.rating-chip.tmdb')).toBeNull();
   });

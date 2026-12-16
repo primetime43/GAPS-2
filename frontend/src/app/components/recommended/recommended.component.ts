@@ -81,8 +81,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   selectedLibraries: string[] = [];
   items: BrowseItem[] = [];
   itemFilter = '';
-  // Primary owned/missing selector + secondary "show future" toggle — the same
-  // filter bar the Actors view uses.
+  // Primary owned/missing selector plus the TV-only "show future" toggle.
+  // Movie scans discard unreleased gaps before results reach the UI.
   view: 'all' | 'owned' | 'missing' = 'all';
   showFuture = true;
   // Reversible movie result filters; zero means no minimum.
