@@ -1,11 +1,27 @@
 import logging
+import os
 import threading
+
+import plexapi
 from plexapi.myplex import MyPlexPinLogin, MyPlexAccount
 from plexapi.server import PlexServer
+
 from app.services import config_store
+from app.services.build_info import VERSION
 from app.services.poster_urls import poster_url
 
 logger = logging.getLogger(__name__)
+
+PLEX_CLIENT_HEADERS = {
+    'X-Plex-Product': 'GAPS 2',
+    'X-Plex-Device-Name': 'GAPS 2',
+    'X-Plex-Version': os.environ.get('APP_VERSION', '').removeprefix('v') or VERSION,
+}
+
+# PlexAPI's account and server classes copy this shared header dictionary for
+# every request. Updating it once keeps OAuth, discovery, direct connections,
+# and reconnects under the same recognizable Plex Authorized Devices entry.
+plexapi.BASE_HEADERS.update(PLEX_CLIENT_HEADERS)
 
 
 class PlexService:
@@ -32,7 +48,7 @@ class PlexService:
     # -- Auth --
 
     def authenticate(self) -> str:
-        self._pin = MyPlexPinLogin(oauth=True)
+        self._pin = MyPlexPinLogin(oauth=True, headers=PLEX_CLIENT_HEADERS)
         return self._pin.oauthUrl()
 
     def check_login(self) -> bool:
