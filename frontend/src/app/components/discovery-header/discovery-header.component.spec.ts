@@ -26,13 +26,17 @@ describe('DiscoveryHeaderComponent', () => {
     expect(change).toHaveBeenCalledWith('missing');
   });
 
-  it('keeps segmented result controls rounded at both outer corners', () => {
+  it('renders result options as one framed control with an inset active pill', () => {
+    fixture.componentRef.setInput('view', 'owned');
+    fixture.detectChanges();
     const group = fixture.nativeElement.querySelector('[aria-label="Owned or missing"]');
     const buttons = group.querySelectorAll('.btn');
     expect(group.classList).toContain('segmented-control');
-    expect(getComputedStyle(buttons[0]).borderBottomLeftRadius).toBe('6px');
-    expect(getComputedStyle(buttons[1]).borderRadius).toBe('0px');
-    expect(getComputedStyle(buttons[buttons.length - 1]).borderBottomRightRadius).toBe('6px');
+    expect(getComputedStyle(group).padding).toBe('2px');
+    expect(getComputedStyle(group).borderRadius).toBe('8px');
+    expect(getComputedStyle(buttons[1]).marginLeft).toBe('0px');
+    expect(getComputedStyle(buttons[1]).borderWidth).toBe('0px');
+    expect(getComputedStyle(buttons[1]).borderRadius).toBe('6px');
   });
 
   it('shares the introduction, media switch, and library selection without showing result controls', () => {

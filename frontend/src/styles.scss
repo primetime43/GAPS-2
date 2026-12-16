@@ -52,25 +52,26 @@ hr.thin {
   color: #00bc8c;
 }
 
-/* Selection-style button groups share one clear outer silhouette while their
-   internal edges remain joined. Keep dropdown button groups on Bootstrap's
-   default treatment so their menus are not clipped. */
+/* A single framed control with an inset active pill. This keeps the options
+   visually connected without relying on overlapping Bootstrap borders. */
 .segmented-control {
-  border-radius: 6px;
+  gap: 0;
+  padding: 2px;
+  border: 1px solid #56606a;
+  border-radius: 8px;
+  background-color: #202224;
 }
 
-.segmented-control > .btn:first-child {
-  border-top-left-radius: 6px !important;
-  border-bottom-left-radius: 6px !important;
+.segmented-control > .btn {
+  margin-left: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
 }
 
-.segmented-control > .btn:last-child {
-  border-top-right-radius: 6px !important;
-  border-bottom-right-radius: 6px !important;
-}
-
-.segmented-control > .btn:not(:first-child):not(:last-child) {
-  border-radius: 0 !important;
+.segmented-control > .btn:not(.btn-primary):hover,
+.segmented-control > .btn:not(.btn-primary):focus-visible {
+  background-color: #343a40;
 }
 
 .text-muted {
