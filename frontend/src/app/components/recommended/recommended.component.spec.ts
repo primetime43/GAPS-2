@@ -20,6 +20,7 @@ import { ImdbService } from '../../services/imdb.service';
 import { TmdbService } from '../../services/tmdb/tmdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { CompactNumberPipe } from '../../pipes/compact-number.pipe';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 @Component({ selector: 'app-confirm-modal', template: '', standalone: false })
 class MockConfirmModalComponent {
@@ -46,6 +47,7 @@ function activeServer(source: MediaServerSource, server: string, libraries: Medi
 }
 
 describe('RecommendedComponent', () => {
+  const resultViewKey = 'gaps-missing-movies-result-view';
   let component: RecommendedComponent;
   let fixture: ComponentFixture<RecommendedComponent>;
 
@@ -61,6 +63,7 @@ describe('RecommendedComponent', () => {
   let tmdbService: jasmine.SpyObj<TmdbService>;
 
   beforeEach(async () => {
+    localStorage.removeItem(resultViewKey);
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
@@ -96,7 +99,7 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, FormsModule, RouterTestingModule],
+      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
         { provide: ActiveServerService, useValue: activeServerService },
@@ -115,6 +118,8 @@ describe('RecommendedComponent', () => {
     fixture = TestBed.createComponent(RecommendedComponent);
     component = fixture.componentInstance;
   });
+
+  afterEach(() => localStorage.removeItem(resultViewKey));
 
   it('should create', () => {
     expect(component).toBeTruthy();
@@ -302,7 +307,7 @@ describe('RecommendedComponent', () => {
     search.value = 'Older';
     search.dispatchEvent(new Event('input'));
     expect(component.filteredGroups.map(g => g.name)).toEqual(['A']);
-    expect(toolbar.querySelector('#recShowFuture')).toBeTruthy();
+    expect(toolbar.querySelector('#recShowFuture')).toBeNull();
   });
 
   it('hides TMDB throughout Missing TV results even when movie preferences enable it', () => {
@@ -317,6 +322,7 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#recShowFuture')).not.toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('TMDB');
     expect(fixture.nativeElement.querySelector('.rating-chip.tmdb')).toBeNull();
   });
@@ -565,6 +571,40 @@ describe('RecommendedComponent', () => {
     const alienGroup = component.collectionGroups.find(g => g.name === 'Alien Collection');
     expect(alienGroup?.gaps.length).toBe(2);
   });
+
+  it('filters movie results and the missing counter by library and search', () => {
+    component.mediaType = 'movie';
+    component.view = 'missing';
+    component.allGaps = [
+      gap({ id: 1, name: 'Alien', groupName: 'Alien Collection', libraries: ['Movies'] }),
+      gap({ id: 2, name: 'Aliens', groupName: 'Alien Collection', libraries: ['Movies', 'Archive'] }),
+      gap({ id: 3, name: 'Matrix', groupName: 'Matrix Collection', libraries: ['Archive'] }),
+    ];
+    component.resultLibrary = 'Movies';
+    component.searchFilter = 'aliens';
+    component.applyFilter();
+    expect(component.missingCount).toBe(1);
+    expect(component.filteredGroups.flatMap(group => group.gaps.map(item => item.id))).toEqual([2]);
+    expect(component.resultLibraries).toEqual(['Archive', 'Movies']);
+  });
+
+  it('remembers the result layout and retries failed posters before using the fallback', fakeAsync(() => {
+    component.setResultView('table');
+    expect(localStorage.getItem(resultViewKey)).toBe('table');
+    const nextFixture = TestBed.createComponent(RecommendedComponent);
+    expect(nextFixture.componentInstance.resultView).toBe('table');
+
+    const item = gap({ id: 1, posterUrl: 'https://images.test/poster.jpg' });
+    const image = document.createElement('img');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    tick(250);
+    expect(image.src).toContain('retry=1');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    tick(500);
+    expect(image.src).toContain('retry=2');
+    component.onPosterError({ target: image } as unknown as Event, item);
+    expect(item.posterUrl).toBeNull();
+  }));
 
   it('applyFilter should hide ignored items when showIgnored is false', () => {
     component.allGaps = [

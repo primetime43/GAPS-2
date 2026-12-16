@@ -1,22 +1,22 @@
 <ng-container *ngIf="section === 'intro'; else resultsHeader">
-  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm mb-3" role="group" aria-label="Media type">
+  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm mb-3" role="group" [attr.aria-label]="'discovery.mediaType' | translate">
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'movie'" [class.btn-outline-secondary]="mediaType !== 'movie'"
-            [attr.aria-pressed]="mediaType === 'movie'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('movie')">Movies</button>
+            [attr.aria-pressed]="mediaType === 'movie'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('movie')">{{ 'discovery.movies' | translate }}</button>
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'tv'" [class.btn-outline-secondary]="mediaType !== 'tv'"
-            [attr.aria-pressed]="mediaType === 'tv'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('tv')">TV Shows</button>
+            [attr.aria-pressed]="mediaType === 'tv'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('tv')">{{ 'discovery.tvShows' | translate }}</button>
     <ng-content select="[media-switch]"></ng-content>
   </div>
-  <h3 class="regular-text">{{ title }}</h3>
-  <p class="text-muted">{{ description }}</p>
+  <h3 class="regular-text">{{ title | translate }}</h3>
+  <p class="text-muted">{{ description | translate }}</p>
   <ng-content select="[header-notice]"></ng-content>
   <ng-container *ngIf="showLibraries">
     <div *ngIf="!libraries.length" class="alert alert-info">
-      No {{ mediaType === 'tv' ? 'TV' : 'movie' }} libraries found on <strong>{{ serverName }}</strong>.
+      {{ (mediaType === 'tv' ? 'discovery.noTvLibraries' : 'discovery.noMovieLibraries') | translate }} <strong>{{ serverName }}</strong>.
     </div>
     <div *ngIf="libraries.length" class="pref-card mb-3">
       <div class="library-toolbar d-flex align-items-start flex-wrap gap-3">
         <fieldset class="library-selector" [disabled]="librariesDisabled">
-          <legend class="text-muted small mb-2">{{ libraryLabel }}</legend>
+          <legend class="text-muted small mb-2">{{ libraryLabel | translate }}</legend>
           <div class="d-flex align-items-center flex-wrap gap-2">
             <div *ngFor="let library of libraries" class="form-check form-check-inline m-0">
               <input class="form-check-input" type="checkbox" [id]="idPrefix + '-lib-' + library.title"
@@ -26,7 +26,7 @@
               <label class="form-check-label text-muted small" [for]="idPrefix + '-lib-' + library.title">{{ library.title }}</label>
             </div>
           </div>
-          <p *ngIf="!selectedLibraries.length" class="text-muted small mb-0 mt-2">Select at least one library to continue.</p>
+          <p *ngIf="!selectedLibraries.length" class="text-muted small mb-0 mt-2">{{ 'discovery.selectLibrary' | translate }}</p>
         </fieldset>
         <ng-content select="[library-actions]"></ng-content>
       </div>
@@ -37,14 +37,14 @@
 
 <ng-template #resultsHeader>
   <div class="result-toolbar d-flex align-items-center flex-wrap gap-3 mb-3">
-    <button type="button" class="btn btn-sm btn-outline-light" (click)="back.emit()">&larr; {{ backLabel }}</button>
-    <h5 class="regular-text mb-0">{{ title }}</h5>
-    <div *ngIf="!loading" class="btn-group btn-group-sm ms-auto" role="group" aria-label="Owned or missing">
+    <button type="button" class="btn btn-sm btn-outline-light" (click)="back.emit()">&larr; {{ backLabel | translate }}</button>
+    <h5 class="regular-text mb-0">{{ title | translate }}</h5>
+    <div *ngIf="!loading" class="btn-group btn-group-sm ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
       <button *ngFor="let option of views" type="button" class="btn"
               [class.btn-primary]="view === option" [class.btn-outline-secondary]="view !== option"
               [attr.aria-pressed]="view === option"
               (click)="viewChange.emit(option)">
-        {{ option === 'all' ? 'All' : option === 'owned' ? 'Owned' : 'Missing' }}
+        {{ (option === 'all' ? 'discovery.view.all' : option === 'owned' ? 'discovery.view.owned' : 'discovery.view.missing') | translate }}
         ({{ option === 'all' ? allCount : option === 'owned' ? ownedCount : missingCount }})
       </button>
     </div>
@@ -53,52 +53,52 @@
 
 
   <div *ngIf="loading" class="text-muted small mb-3" role="status">
-    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ loadingMessage }}
+    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ loadingMessage | translate }}
   </div>
 
   <div *ngIf="!loading" class="result-controls d-flex align-items-center gap-2 mb-3">
-    <input class="form-control dark-input" type="text" [placeholder]="searchPlaceholder"
-           [attr.aria-label]="searchPlaceholder" [ngModel]="search" (ngModelChange)="searchChange.emit($event)">
-    <select class="form-select dark-select result-sort" aria-label="Sort results"
+    <input class="form-control dark-input" type="text" [placeholder]="searchPlaceholder | translate"
+           [attr.aria-label]="searchPlaceholder | translate" [ngModel]="search" (ngModelChange)="searchChange.emit($event)">
+    <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
             [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
-      <option *ngFor="let option of sortOptions" [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ sortLabel(option) }}</option>
+      <option *ngFor="let option of sortOptions" [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ sortLabel(option) | translate }}</option>
     </select>
     <select *ngIf="sortBy !== 'default' && sortBy !== 'relevance'" class="form-select dark-select result-direction"
-            aria-label="Sort direction" [ngModel]="effectiveSortDirection" (ngModelChange)="sortDirectionChange.emit($event)">
-      <option value="asc">{{ directionLabel('asc') }}</option>
-      <option value="desc">{{ directionLabel('desc') }}</option>
+            [attr.aria-label]="'discovery.sortDirection' | translate" [ngModel]="effectiveSortDirection" (ngModelChange)="sortDirectionChange.emit($event)">
+      <option value="asc">{{ directionLabel('asc') | translate }}</option>
+      <option value="desc">{{ directionLabel('desc') | translate }}</option>
     </select>
     <div class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
-        Ratings &amp; filters
+        {{ 'discovery.ratingsFilters' | translate }}
       </button>
       <div class="dropdown-menu dropdown-menu-dark dropdown-menu-end p-3 rating-filter-menu">
         <ng-container *ngIf="ratingsAvailable">
-          <label class="form-label small mb-1" [for]="idPrefix + 'RatingSource'">Rating &amp; vote source</label>
+          <label class="form-label small mb-1" [for]="idPrefix + 'RatingSource'">{{ 'discovery.ratingSource' | translate }}</label>
           <select class="form-select form-select-sm dark-select mb-2" [id]="idPrefix + 'RatingSource'"
                   [ngModel]="effectiveRatingSource" (ngModelChange)="ratingSourceChange.emit($event)">
-            <option *ngIf="mediaType === 'movie' && allowTmdbSource" value="tmdb">TMDB only</option>
-            <option value="imdb">IMDb only</option>
+            <option *ngIf="mediaType === 'movie' && allowTmdbSource" value="tmdb">{{ 'discovery.tmdbOnly' | translate }}</option>
+            <option value="imdb">{{ 'discovery.imdbOnly' | translate }}</option>
           </select>
           <p class="text-muted small mb-3">Rating and vote-count sorting{{ showRatingLimits ? ', and both minimums,' : '' }} use {{ ratingSourceLabel }} only. Missing values sort last.</p>
         </ng-container>
-        <div *ngIf="ratingsAvailable" class="text-muted small mb-2">Show ratings on cards (display only)</div>
+        <div *ngIf="ratingsAvailable" class="text-muted small mb-2">{{ 'discovery.showRatings' | translate }}</div>
         <div *ngIf="ratingsAvailable" class="form-check mb-2">
           <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowImdb'"
                  [ngModel]="showImdbRatings" (ngModelChange)="showImdbRatingsChange.emit($event)">
-          <label class="form-check-label" [for]="idPrefix + 'ShowImdb'">IMDb ratings</label>
+          <label class="form-check-label" [for]="idPrefix + 'ShowImdb'">{{ 'discovery.imdbRatings' | translate }}</label>
         </div>
         <div *ngIf="ratingsAvailable && mediaType === 'movie' && allowTmdbRatings" class="form-check mb-3">
           <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowTmdb'"
                  [ngModel]="showTmdbRatings" (ngModelChange)="showTmdbRatingsChange.emit($event)">
-          <label class="form-check-label" [for]="idPrefix + 'ShowTmdb'">TMDB ratings</label>
+          <label class="form-check-label" [for]="idPrefix + 'ShowTmdb'">{{ 'discovery.tmdbRatings' | translate }}</label>
         </div>
         <ng-container *ngIf="showRatingLimits">
-          <label class="form-label small mb-1" [for]="idPrefix + 'MinRating'">Minimum {{ ratingSourceLabel }} rating (0–10)</label>
+          <label class="form-label small mb-1" [for]="idPrefix + 'MinRating'">{{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.ratingRange' | translate }}</label>
           <input [id]="idPrefix + 'MinRating'" class="form-control form-control-sm dark-input mb-2" type="number"
                  min="0" max="10" step="0.1" [ngModel]="minRating" (ngModelChange)="changeMinRating($event)">
-          <label class="form-label small mb-1" [for]="idPrefix + 'MinVotes'">Minimum {{ ratingSourceLabel }} votes</label>
+          <label class="form-label small mb-1" [for]="idPrefix + 'MinVotes'">{{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.votes' | translate }}</label>
           <input [id]="idPrefix + 'MinVotes'" class="form-control form-control-sm dark-input" type="number"
                  min="0" step="1" [ngModel]="minVoteCount" (ngModelChange)="changeMinVotes($event)">
         </ng-container>
@@ -107,7 +107,7 @@
       </div>
     </div>
     <div *ngIf="showLinkProvider" class="link-preference d-flex align-items-center gap-2">
-      <label [for]="idPrefix + 'LinkProvider'" class="text-muted small mb-0">Open in</label>
+      <label [for]="idPrefix + 'LinkProvider'" class="text-muted small mb-0">{{ 'discovery.openIn' | translate }}</label>
       <select [id]="idPrefix + 'LinkProvider'" class="form-select dark-select"
               [ngModel]="linkProvider" (ngModelChange)="linkProviderChange.emit($event)">
         <option *ngFor="let option of visibleLinkOptions" [value]="option.value">{{ option.label }}</option>
@@ -118,17 +118,17 @@
   <div *ngIf="!loading && (showImdbRatings || effectiveRatingSource === 'imdb') && allCount && imdbState" class="imdb-status text-muted small d-flex align-items-center flex-wrap gap-2 mb-3" role="status">
     <ng-container *ngIf="imdbState.loading">
       <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-      Loading IMDb ratings… You can keep browsing.
+      {{ 'discovery.loadingImdb' | translate }}
     </ng-container>
     <ng-container *ngIf="!imdbState.loading">
       <span *ngIf="imdbState.error" class="text-warning">{{ imdbState.error }}</span>
       <ng-container *ngIf="!imdbState.error && imdbState.loaded">
         <span *ngIf="imdbState.ratingCount">IMDb ratings available for {{ imdbState.ratingCount }} of {{ allCount }} titles.</span>
-        <span *ngIf="!imdbState.ratingCount">No IMDb ratings were found.</span>
+        <span *ngIf="!imdbState.ratingCount">{{ 'discovery.noImdbRatings' | translate }}</span>
       </ng-container>
       <ng-container *ngIf="imdbState.error || (imdbState.loaded && imdbState.ratingCount < allCount)">
-        <a [routerLink]="['/settings/imdb']">IMDb settings</a>
-        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retryImdb.emit()">Retry IMDb ratings</button>
+        <a [routerLink]="['/settings/imdb']">{{ 'discovery.imdbSettings' | translate }}</a>
+        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retryImdb.emit()">{{ 'discovery.retryImdb' | translate }}</button>
       </ng-container>
     </ng-container>
   </div>

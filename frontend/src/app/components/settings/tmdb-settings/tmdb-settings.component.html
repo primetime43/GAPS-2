@@ -1,13 +1,13 @@
 <div class="top-margin regular-text">
-  <p>To use Gaps, you'll need a MovieDB API key. Navigate over to
+  <p>{{ 'tmdb.instructionsStart' | translate }}
     <a class="activeLink" href="https://www.themoviedb.org/settings/api" target="_blank">The Movie DB</a>,
-    create an account, and make an API Key. Copy that key and paste it below.
+    {{ 'tmdb.instructionsEnd' | translate }}
   </p>
 
   <!-- Status indicator -->
   <div class="status-indicator mb-3">
-    <span *ngIf="hasKey" class="status-ok">&#10003; API Key configured</span>
-    <span *ngIf="!hasKey" class="status-missing">&#10007; No API Key configured</span>
+    <span *ngIf="hasKey" class="status-ok">&#10003; {{ 'settings.apiKeyConfigured' | translate }}</span>
+    <span *ngIf="!hasKey" class="status-missing">&#10007; {{ 'settings.noApiKeyConfigured' | translate }}</span>
   </div>
 
   <!-- Message -->
@@ -20,29 +20,29 @@
 
   <form [formGroup]="tmdbForm" novalidate>
     <div class="form-group mb-3">
-      <label for="movieDbApiKey" class="form-label">Movie Database API Key</label>
+      <label for="movieDbApiKey" class="form-label">{{ 'settings.movieDatabaseApiKey' | translate }}</label>
       <div class="input-group">
         <input
           class="form-control dark-input"
           id="movieDbApiKey"
           formControlName="movieDbApiKey"
           [type]="showKey ? 'text' : 'password'"
-          placeholder="Enter your TMDB API key..."
+          [placeholder]="'settings.enterYourTmdbApiKey' | translate"
         >
         <button class="btn btn-outline-secondary" type="button" (click)="showKey = !showKey">
-          {{ showKey ? 'Hide' : 'Show' }}
+          {{ (showKey ? 'common.hide' : 'common.show') | translate }}
         </button>
       </div>
       <div *ngIf="tmdbForm.get('movieDbApiKey')?.invalid && tmdbForm.get('movieDbApiKey')?.touched"
            class="text-danger mt-1" style="font-size: 13px;">
-        Please enter a Movie Database Key.
+        {{ 'tmdb.keyRequired' | translate }}
       </div>
     </div>
     <button class="btn btn-info me-2" type="button" (click)="testTmdbKey()" [disabled]="testing || saving">
-      {{ testing ? 'Testing...' : 'Test' }}
+      {{ (testing ? 'common.testing' : 'notifications.test') | translate }}
     </button>
     <button class="btn btn-primary" type="button" (click)="saveTmdbKey()" [disabled]="testing || saving">
-      {{ saving ? 'Saving...' : 'Save' }}
+      {{ (saving ? 'common.saving' : 'common.save') | translate }}
     </button>
   </form>
 </div>

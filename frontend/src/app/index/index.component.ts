@@ -91,10 +91,14 @@ export class IndexComponent implements OnInit {
         const history = [...(config.run_history || []), ...(config.last_run ? [config.last_run] : [])]
           .sort((a, b) => this.scheduleDate(b.timestamp).getTime() - this.scheduleDate(a.timestamp).getTime());
         const frequencies: Record<string, string> = {
-          hourly: 'Hourly', daily: 'Daily', weekly: 'Weekly', biweekly: 'Twice monthly', monthly: 'Monthly',
+          hourly: 'dashboard.frequency.hourly', daily: 'dashboard.frequency.daily',
+          weekly: 'dashboard.frequency.weekly', biweekly: 'dashboard.frequency.biweekly',
+          monthly: 'dashboard.frequency.monthly',
         };
         const types: ScheduleType[] = config.episodes ? ['movie', 'tv', 'episodes'] : ['movie', 'tv'];
-        const labels: Record<ScheduleType, string> = { movie: 'Movies', tv: 'TV Shows', episodes: 'TV Episodes' };
+        const labels: Record<ScheduleType, string> = {
+          movie: 'common.movies', tv: 'common.tvShows', episodes: 'recommended.tvEpisodes',
+        };
         this.schedules = types.map(type => {
           const block = config[type];
           // Older schedule history predates TV support and has no mediaType.
@@ -102,7 +106,7 @@ export class IndexComponent implements OnInit {
           return {
             type, label: labels[type],
             enabled: !!block?.enabled,
-            frequency: frequencies[block?.preset] || 'Scheduled',
+            frequency: frequencies[block?.preset] || 'scanHistory.scheduled',
             libraries: block?.libraries?.join(', ') || block?.library || '',
             nextRun: this.formatLocalTime(block?.next_run),
             lastRun, lastRunTime: this.formatLocalTime(lastRun?.timestamp),

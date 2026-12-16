@@ -10,6 +10,7 @@ from app.services.notification_service import NotificationService
 from app.services.plex_service import PlexService
 from app.services.schedule_service import ScheduleService
 from app.services.tv_completeness import TvCompletenessService, server_scope
+from app.services.tmdb_service import TmdbService
 
 
 class TvCompletenessTests(unittest.TestCase):
@@ -18,7 +19,10 @@ class TvCompletenessTests(unittest.TestCase):
         self.media = Mock()
         self.media.get_active_server.return_value = self.active
         self.tmdb = Mock(api_key='configured')
-        self.tmdb.get_tv_season_numbers.return_value = [1, 2]
+        self.tmdb.get_tv_scan_metadata.return_value = {
+            'name': 'Série localisée',
+            'seasons': [1, 2], 'posterUrl': 'https://image.tmdb.org/t/p/w500/poster.jpg',
+        }
         self.tmdb.resolve_tv_tmdb_id.return_value = (42, None)
         self.tmdb.get_tv_season_episodes.side_effect = [
             [{'episode_number': n, 'air_date': air_date} for n, air_date in (
@@ -53,7 +57,13 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertTrue(result['includesOwnedEpisodes'])
         self.assertEqual(result['checkedCount'], 1)
         self.assertEqual(result['uncheckedCount'], 1)
+        self.assertEqual(self.service.status(self.scope)['progress'], {
+            'processed': 1, 'total': 1, 'currentShow': 'Series',
+        })
         archive, tv = result['shows']
+        self.assertEqual(archive['name'], 'Série localisée')
+        self.assertEqual(tv['name'], 'Série localisée')
+        self.assertEqual(archive['posterUrl'], 'https://image.tmdb.org/t/p/w500/poster.jpg')
         self.assertEqual(archive['library'], 'Archive')
         self.assertEqual([(ep['number'], ep['owned']) for ep in archive['seasons'][0]['episodes']],
                          [(1, False), (2, True)])
@@ -66,7 +76,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertEqual(tv['missingEpisodeCount'], 2)
         self.assertFalse(tv['seasons'][0]['wholeSeason'])
         self.assertTrue(tv['seasons'][1]['wholeSeason'])
-        self.assertEqual(self.tmdb.get_tv_season_numbers.call_count, 1)
+        self.assertEqual(self.tmdb.get_tv_scan_metadata.call_count, 1)
         self.tmdb.resolve_tv_tmdb_id.assert_called_once_with(imdb_id='tt123')
 
     def test_exclusions_apply_to_saved_results_and_can_be_restored(self):
@@ -113,7 +123,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(result['uncheckedCount'], 1)
         self.assertEqual(result['incompleteCount'], 0)
-        self.tmdb.get_tv_season_numbers.assert_not_called()
+        self.tmdb.get_tv_scan_metadata.assert_not_called()
 
     def test_api_returns_saved_result_and_validates_exclusions(self):
         self.scan()
@@ -169,3 +179,28 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertEqual(notify.call_args.args[0], 'email')
         self.assertIn('Incomplete TV shows: 1', notify.call_args.args[2])
         self.assertIn('Shows that could not be checked: 1', notify.call_args.args[2])
+
+    def test_tmdb_episode_metadata_uses_preferred_language_and_original_fallback(self):
+        tmdb = TmdbService.__new__(TmdbService)
+        tmdb._base_url = 'https://api.themoviedb.org/3'
+        tmdb._api_key = 'key'
+        tmdb._language = 'fr'
+        localized = Mock(status_code=200)
+        localized.raise_for_status = Mock()
+        localized.json.return_value = {'episodes': [
+            {'id': 1, 'name': 'Pilote', 'overview': ''},
+        ]}
+        original = Mock(status_code=200)
+        original.raise_for_status = Mock()
+        original.json.return_value = {'episodes': [
+            {'id': 1, 'name': 'Pilot', 'overview': 'Original summary'},
+        ]}
+        tmdb._session = Mock()
+        tmdb._session.get.side_effect = [localized, original]
+
+        episodes = tmdb.get_tv_season_episodes(42, 1)
+
+        self.assertEqual(episodes[0]['name'], 'Pilote')
+        self.assertEqual(episodes[0]['overview'], 'Original summary')
+        self.assertEqual(tmdb._session.get.call_args_list[0].kwargs['params']['language'], 'fr')
+        self.assertNotIn('language', tmdb._session.get.call_args_list[1].kwargs['params'])

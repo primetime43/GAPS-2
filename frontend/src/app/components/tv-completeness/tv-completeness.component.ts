@@ -7,17 +7,19 @@ import { exhaustMap, takeWhile, timer } from 'rxjs';
 import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
   CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
 
 const EPISODE_VIEWS = ['all', 'owned', 'missing'] as const;
 type EpisodeView = typeof EPISODE_VIEWS[number];
+const INCLUDE_SPECIALS_KEY = 'gaps-tv-completeness-include-specials';
 
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent],
+  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -33,12 +35,16 @@ export class TvCompletenessComponent implements OnInit {
   error = '';
   library = '';
   query = '';
-  includeSpecials = true;
+  includeSpecials = this.loadIncludeSpecials();
   expandedShow = '';
   readonly expandedSeasons = new Set<number>();
   showExclusions = false;
   readonly episodeViews = EPISODE_VIEWS;
-  episodeView: EpisodeView = 'all';
+  episodeView: EpisodeView = 'missing';
+
+  episodeViewKey(view: EpisodeView): string {
+    return `discovery.view.${view}`;
+  }
 
   constructor(private activeServer: ActiveServerService, private completeness: TvCompletenessService) {}
 
@@ -74,6 +80,10 @@ export class TvCompletenessComponent implements OnInit {
     return new Set(this.incompleteShows.map(show => show.tmdbId)).size;
   }
 
+  get visibleCount(): number {
+    return this.visibleShows.length;
+  }
+
   get visibleShows(): IncompleteShow[] {
     const query = this.query.trim().toLowerCase();
     return this.incompleteShows.filter(show =>
@@ -84,6 +94,11 @@ export class TvCompletenessComponent implements OnInit {
     this.selected = this.selected.includes(library)
       ? this.selected.filter(name => name !== library)
       : [...this.selected, library];
+  }
+
+  setIncludeSpecials(include: boolean): void {
+    this.includeSpecials = include;
+    try { localStorage.setItem(INCLUDE_SPECIALS_KEY, String(include)); } catch { /* storage can be disabled */ }
   }
 
   toggleShow(key: string): void {
@@ -168,5 +183,9 @@ export class TvCompletenessComponent implements OnInit {
     this.scanning = false;
     this.loading = false;
     this.saving = false;
+  }
+
+  private loadIncludeSpecials(): boolean {
+    try { return localStorage.getItem(INCLUDE_SPECIALS_KEY) === 'true'; } catch { return false; }
   }
 }

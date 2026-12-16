@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { PreferencesService, UserPreferences, DEFAULT_PREFERENCES } from '../../../services/preferences.service';
 import { ActiveServerService } from '../../../services/active-server.service';
 import { MediaLibrary } from '../../../models/media-server.model';
+import { I18nService } from '../../../services/i18n.service';
 
 @Component({
     selector: 'app-user-preferences-settings',
@@ -18,21 +19,8 @@ export class UserPreferencesSettingsComponent implements OnInit {
   loading = true;
 
   languages = [
-    { code: 'en', name: 'English' },
-    { code: 'es', name: 'Spanish' },
-    { code: 'fr', name: 'French' },
-    { code: 'de', name: 'German' },
-    { code: 'it', name: 'Italian' },
-    { code: 'pt', name: 'Portuguese' },
-    { code: 'ja', name: 'Japanese' },
-    { code: 'ko', name: 'Korean' },
-    { code: 'zh', name: 'Chinese' },
-    { code: 'ru', name: 'Russian' },
-    { code: 'nl', name: 'Dutch' },
-    { code: 'sv', name: 'Swedish' },
-    { code: 'da', name: 'Danish' },
-    { code: 'no', name: 'Norwegian' },
-    { code: 'pl', name: 'Polish' },
+    { code: 'en', nameKey: 'language.en' },
+    { code: 'fr', nameKey: 'language.fr' },
   ];
 
   pageSizeOptions = [25, 50, 100, 200];
@@ -75,6 +63,7 @@ export class UserPreferencesSettingsComponent implements OnInit {
   constructor(
     private preferencesService: PreferencesService,
     private activeServerService: ActiveServerService,
+    private i18n: I18nService,
   ) {}
 
   ngOnInit(): void {
@@ -102,6 +91,7 @@ export class UserPreferencesSettingsComponent implements OnInit {
     this.preferencesService.save(this.prefs).subscribe({
       next: (saved) => {
         this.prefs = { ...saved };
+        this.i18n.use(saved.language);
         this.saving = false;
         this.saved = true;
         setTimeout(() => this.saved = false, 3000);

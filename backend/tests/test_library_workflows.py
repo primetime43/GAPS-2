@@ -61,6 +61,16 @@ class LibraryWorkflowTests(unittest.TestCase):
                 self.assertIn('Library', cache)
         self.assertEqual(self.app.tmdb_service.find_gaps_for_movie.call_args.kwargs['owned_tmdb_ids'], {10})
         self.assertEqual(self.app.tvdb_service.find_gaps_for_show.call_args.args[1], {20})
+        self.assertEqual(self.app.tmdb_service.start_scan.call_args.kwargs['owned_movies'][0]['libraries'], ['Library'])
+
+    def test_movie_scan_preserves_all_libraries_for_duplicate_owned_movies(self):
+        response = self.client.post('/api/recommendations/scan', json={
+            'libraryNames': ['Movies', 'Archive'],
+        })
+        self.assertEqual(response.status_code, 200)
+        owned = self.app.tmdb_service.start_scan.call_args.kwargs['owned_movies']
+        self.assertEqual(len(owned), 1)
+        self.assertEqual(owned[0]['libraries'], ['Movies', 'Archive'])
 
     def test_partial_library_failures_abort_all_ownership_workflows(self):
         for path in ['/api/recommendations/movie', '/api/recommendations/similar',

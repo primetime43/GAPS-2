@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ScheduleLastRun, SCHEDULE_LABELS } from '../../services/schedule.service';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 interface TrendPoint {
   run: ScheduleLastRun;
@@ -21,7 +22,7 @@ interface TrendSeries {
 @Component({
   selector: 'app-schedule-history',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, TranslatePipe],
   templateUrl: './schedule-history.component.html',
   styleUrls: ['./schedule-history.component.scss'],
 })

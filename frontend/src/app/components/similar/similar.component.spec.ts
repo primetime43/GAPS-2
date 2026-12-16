@@ -7,6 +7,7 @@ import { SimilarComponent } from './similar.component';
 import { ActiveServerService, ActiveServer } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
 import { PreferencesService, DEFAULT_PREFERENCES } from '../../services/preferences.service';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 import { RecommendationService } from '../../services/recommendation.service';
 import { SonarrService } from '../../services/sonarr.service';
 import { Show } from '../../models/show.model';
@@ -90,7 +91,7 @@ describe('SimilarComponent', () => {
     recommendationService.getSimilarMovies.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, FormsModule, RouterTestingModule],
+      imports: [DiscoveryHeaderComponent, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [SimilarComponent, CompactNumberPipe],
       providers: [
         { provide: ActiveServerService, useValue: activeServerService },

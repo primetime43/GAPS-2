@@ -1,9 +1,9 @@
 <div class="container top-margin">
   <img loading="lazy" src="assets/images/final-2.svg" alt="Gaps Logo" style="width:50%;height:50%;" class="center">
 
-  <h3 class="mt-4">About</h3>
+  <h3 class="mt-4">{{ 'nav.about' | translate }}</h3>
   <p class="text-muted mb-2" style="font-size: 14px;">
-    Version <strong>{{ version }}</strong><ng-container *ngIf="shortCommit">
+    {{ 'about.version' | translate }} <strong>{{ version }}</strong><ng-container *ngIf="shortCommit">
       &nbsp;&mdash;
       <a *ngIf="commitUrl; else plainCommit" [href]="commitUrl" target="_blank" rel="noopener" class="activeLink">
         <code>{{ shortCommit }}</code>
@@ -13,51 +13,46 @@
   </p>
 
   <p class="text-muted" *ngIf="build?.installType">
-    {{ build?.installType === 'docker' ? 'Docker' : 'Source checkout' }}
+    {{ (build?.installType === 'docker' ? 'updates.docker' : 'updates.sourceCheckout') | translate }}
     <span *ngIf="build?.registry"> · {{ build?.registry }}</span>
     · {{ build?.channel | titlecase }}
-    <span *ngIf="build?.buildSource === 'github-actions'"> · Built by GitHub Actions</span>
-    <span *ngIf="build?.branch"> · Branch: {{ build?.branch }}</span>
+    <span *ngIf="build?.buildSource === 'github-actions'"> · {{ 'about.builtByGithubActions' | translate }}</span>
+    <span *ngIf="build?.branch"> · {{ 'about.branch' | translate }} {{ build?.branch }}</span>
   </p>
-  <p class="text-muted text-break" *ngIf="build?.image">Image: {{ build?.image }}</p>
-  <a routerLink="/settings/updates">Manage updates</a>
+  <p class="text-muted text-break" *ngIf="build?.image">{{ 'about.image' | translate }} {{ build?.image }}</p>
+  <a routerLink="/settings/updates">{{ 'about.manageUpdates' | translate }}</a>
 
   <p class="text-muted">
-    <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> is a rewrite of the original
-    <a class="activeLink" href="https://github.com/JasonHHouse/gaps" target="_blank">GAPS project</a>, now written in Python instead of
-    Java. GAPS finds movies you're missing in your media server (Plex, Jellyfin, or Emby). It's a great way to find
-    additional movies that you might be interested in based on collections from your library.
+    <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> {{ 'about.rewriteStart' | translate }}
+    <a class="activeLink" href="https://github.com/JasonHHouse/gaps" target="_blank">{{ 'about.originalProject' | translate }}</a>.
+    {{ 'about.rewriteEnd' | translate }}
   </p>
   <p class="text-muted">
-    The <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a> project aims to bring the same
-    functionality with the simplicity and versatility of Python.
+    {{ 'about.projectStart' | translate }} <a class="activeLink" href="https://github.com/primetime43/GAPS-2" target="_blank">GAPS 2</a>
+    {{ 'about.projectEnd' | translate }}
   </p>
-  <p class="text-muted">Gaps searches through your media server library. It then queries for known
-    movies in the same collection using The MovieDB, which you will need to get. Don't worry, we'll walk you through
-    those steps. Anyway, if those movies don't exist in your library, Gaps will recommend getting those
-    movies, legally of course.</p>
-  <p class="text-muted">An example would be having a copy of 'Alien (1979)' and Gaps recommending
-    'Aliens (1986)' and 'Alien 3 (1992)' to be added to your collection.</p>
+  <p class="text-muted">{{ 'about.howItWorks' | translate }}</p>
+  <p class="text-muted">{{ 'about.example' | translate }}</p>
 
   <hr class="divider">
 
-  <h3>Release History</h3>
-  <p class="text-muted small">Expand a release to read its notes.
-    <a href="https://github.com/primetime43/GAPS-2/releases" target="_blank" rel="noopener" class="activeLink">Full release history on GitHub</a>
+  <h3>{{ 'about.releaseHistory' | translate }}</h3>
+  <p class="text-muted small">{{ 'about.expandRelease' | translate }}
+    <a href="https://github.com/primetime43/GAPS-2/releases" target="_blank" rel="noopener" class="activeLink">{{ 'about.fullHistory' | translate }}</a>
   </p>
 
-  <div *ngIf="releasesLoading" class="text-muted mt-3">Loading releases...</div>
+  <div *ngIf="releasesLoading" class="text-muted mt-3">{{ 'about.loadingReleases' | translate }}</div>
   <div *ngIf="releasesError" class="text-danger mt-3">{{ releasesError }}</div>
   <div *ngIf="!releasesLoading && !releasesError && releases.length === 0" class="text-muted mt-3">
-    No releases found.
+    {{ 'about.noReleasesFound' | translate }}
   </div>
 
-  <nav *ngIf="releasePageCount > 1" class="release-pagination" aria-label="Release history pages">
+  <nav *ngIf="releasePageCount > 1" class="release-pagination" [attr.aria-label]="'about.releaseHistoryPages' | translate">
     <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="releasePage === 1"
-            (click)="setReleasePage(releasePage - 1)">Previous</button>
-    <span class="text-muted small" aria-live="polite">Page {{ releasePage }} of {{ releasePageCount }}</span>
+            (click)="setReleasePage(releasePage - 1)">{{ 'common.previous' | translate }}</button>
+    <span class="text-muted small" aria-live="polite">{{ 'common.page' | translate }} {{ releasePage }} {{ 'common.of' | translate }} {{ releasePageCount }}</span>
     <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="releasePage === releasePageCount"
-            (click)="setReleasePage(releasePage + 1)">Next</button>
+            (click)="setReleasePage(releasePage + 1)">{{ 'common.next' | translate }}</button>
   </nav>
 
   <details *ngFor="let release of visibleReleases" class="changelog-entry mt-3" [open]="release === releases[0]">
@@ -66,6 +61,6 @@
       <small class="text-muted release-date">{{ release.published_at | date:'mediumDate' }}</small>
     </summary>
     <div class="release-body mt-3 text-muted" [innerHTML]="release.bodyHtml"></div>
-    <a [href]="release.html_url" target="_blank" rel="noopener" class="release-link mt-2 d-inline-block">View on GitHub</a>
+    <a [href]="release.html_url" target="_blank" rel="noopener" class="release-link mt-2 d-inline-block">{{ 'about.viewOnGithub' | translate }}</a>
   </details>
 </div>

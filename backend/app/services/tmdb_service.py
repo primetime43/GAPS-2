@@ -5,8 +5,10 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import requests
+
+from app.models.language import normalize_language
 from app.services import config_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
 
@@ -129,11 +131,29 @@ class TmdbService:
 
     def reload_preferences(self) -> None:
         """Reload preference-derived scan settings from the config store."""
+        previous_language = self._language
         self._apply_preferences()
+        if self._language == previous_language:
+            return
+        with self._cache_lock:
+            self._id_cache.clear()
+            self._movie_collection_cache.clear()
+            self._collection_cache.clear()
+            self._mc_cache_ts.clear()
+            self._coll_cache_ts.clear()
+            self._person_credits_cache.clear()
+            self._popular_people_cache.clear()
+            self._genre_cache.clear()
+        try:
+            os.remove(self._cache_file)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning("Failed to remove localized TMDB cache %s: %s", self._cache_file, e)
 
     def _apply_preferences(self) -> None:
         prefs = config_store.get('preferences', {})
-        self._language = prefs.get('language', 'en')
+        self._language = normalize_language(prefs.get('language'))
         self._quality_filter_enabled = bool(prefs.get('qualityFilterEnabled', False))
         try:
             self._min_rating = float(prefs.get('minRating', 0) or 0)
@@ -233,7 +253,7 @@ class TmdbService:
         one-time migration when the dedicated file isn't present yet.
         """
         collection_data = self._read_cache_json(self._cache_file)
-        if collection_data:
+        if collection_data and collection_data.get('language', 'en') == self._language:
             self._load_collection_sections(collection_data)
 
         id_data = self._read_cache_json(self._id_cache_file)
@@ -341,6 +361,7 @@ class TmdbService:
 
         payload: dict = {
             'version': 1,
+            'language': self._language,
             'movie_collection': {
                 str(key): {'value': value, 'at': mc_ts.get(key, now)}
                 for key, value in mc_snapshot
@@ -597,6 +618,7 @@ class TmdbService:
         owned_tmdb_ids: set[int],
         show_existing: bool,
         owned_title_year: set[str] | None = None,
+        libraries: set[str] | None = None,
     ) -> list[dict]:
         """Build gap entry dicts from collection data.
 
@@ -622,6 +644,8 @@ class TmdbService:
             # filters. Scheduled notifications apply their thresholds separately.
             poster = part.get("poster_path")
             release_date = part.get("release_date") or ""
+            if not is_owned and (not release_date or release_date > date.today().isoformat()):
+                continue
             entries.append({
                 "tmdbId": part_id,
                 "name": part.get("title", "Unknown"),
@@ -630,6 +654,7 @@ class TmdbService:
                 "posterUrl": f"{self._image_base_url}{poster}" if poster else None,
                 "overview": part.get("overview", ""),
                 "collectionName": collection_name,
+                "libraries": sorted(libraries or []),
                 "owned": is_owned,
                 "voteAverage": part.get("vote_average") or 0,
                 "voteCount": part.get("vote_count") or 0,
@@ -741,7 +766,8 @@ class TmdbService:
             return None
         # Old scans discarded low-rated titles. Rebuild once using the warm
         # cache instead of carrying an incomplete result set into quick updates.
-        if not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled'):
+        if (not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled')
+                or not prior.get('release_filter_complete') or not prior.get('library_provenance_complete')):
             return None
         if not isinstance(prior.get('gaps'), list) or not isinstance(prior.get('owned_keys'), list):
             return None
@@ -805,6 +831,8 @@ class TmdbService:
                 'owned_keys': [self._movie_key(m) for m in owned_movies],
                 'rating_filter_complete': True,
                 'ownership_reconciled': True,
+                'release_filter_complete': True,
+                'library_provenance_complete': True,
             })
         except OSError as e:
             logger.warning("Failed to persist last_scan: %s", e)
@@ -897,7 +925,7 @@ class TmdbService:
                 processed['n'] += 1
                 done = processed['n']
             self._scan.update(generation, processed=done, current_movie=movie.get('name', ''))
-            return tmdb_id, collection_id
+            return tmdb_id, collection_id, set(movie.get('libraries') or [])
 
         # Phase 1: resolve ids + collection membership for every owned movie.
         with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
@@ -907,30 +935,35 @@ class TmdbService:
             return [], None
 
         collection_ids: set[int] = set()
+        collection_libraries: dict[int, set[str]] = {}
         for result in results:
             if not result:
                 continue
-            tmdb_id, collection_id = result
+            tmdb_id, collection_id, movie_libraries = result
             if tmdb_id:
                 owned_tmdb_ids.add(tmdb_id)
             if collection_id:
                 collection_ids.add(collection_id)
+                collection_libraries.setdefault(collection_id, set()).update(movie_libraries)
         self._scan.update(generation, collections_found=len(collection_ids))
 
         # Phase 2: fetch the unique collections concurrently, then build gaps
         # against the now-complete owned set.
         def fetch_collection(collection_id: int):
             if not self._scan.is_current(generation):
-                return None
-            return self._get_collection(api_key, collection_id)
+                return collection_id, None
+            return collection_id, self._get_collection(api_key, collection_id)
 
         with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
             coll_datas = list(pool.map(fetch_collection, collection_ids))
 
         gaps: list[dict] = []
-        for coll_data in coll_datas:
+        for collection_id, coll_data in coll_datas:
             if coll_data:
-                gaps.extend(self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing))
+                gaps.extend(self._build_gap_entries(
+                    coll_data, owned_tmdb_ids, show_existing,
+                    libraries=collection_libraries.get(collection_id),
+                ))
 
         gaps.sort(key=lambda g: (g["collectionName"], g["year"]))
         self._save_collection_cache()
@@ -970,6 +1003,7 @@ class TmdbService:
         self._scan.update(generation, total=len(new_movies), processed=0)
 
         affected_collection_ids: set[int] = set()
+        affected_collection_libraries: dict[int, set[str]] = {}
         for i, movie in enumerate(new_movies):
             if not self._scan.is_current(generation):
                 break
@@ -989,6 +1023,7 @@ class TmdbService:
             collection_id = self._get_collection_id(api_key, tmdb_id)
             if collection_id:
                 affected_collection_ids.add(collection_id)
+                affected_collection_libraries.setdefault(collection_id, set()).update(movie.get('libraries') or [])
 
         self._scan.update(generation, collections_found=len(affected_collection_ids))
 
@@ -1002,8 +1037,16 @@ class TmdbService:
             if not coll_data:
                 continue
             affected_names.add(coll_data.get("name", "Unknown Collection"))
+            previous_libraries = {
+                library for gap in prior_gaps
+                if gap.get('collectionName') == coll_data.get("name", "Unknown Collection")
+                for library in gap.get('libraries', [])
+            }
             rebuilt.extend(
-                self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing, owned_title_year))
+                self._build_gap_entries(
+                    coll_data, owned_tmdb_ids, show_existing, owned_title_year,
+                    previous_libraries | affected_collection_libraries.get(collection_id, set()),
+                ))
 
         # Collections untouched by additions retain their previous entries.
         merged: list[dict] = [g for g in prior_gaps if g.get("collectionName") not in affected_names]
@@ -1132,23 +1175,76 @@ class TmdbService:
                 return None, 'Failed to resolve the TV show on TMDB. Please try again.'
         return None, 'This TV show has no matching series ID on TMDB.'
 
-    def get_tv_season_numbers(self, series_id: int) -> list[int] | None:
+    def get_tv_scan_metadata(self, series_id: int) -> dict | None:
+        """Return the TMDB fields needed by an episode-completeness scan."""
         series = self._get_tv_metadata(f'/tv/{series_id}', allow_missing=True)
         if series is None:
             return None
-        return sorted({season['season_number'] for season in series['seasons']})
+        poster = series.get('poster_path')
+        return {
+            'name': series.get('name') or series.get('original_name') or '',
+            'seasons': sorted({season['season_number'] for season in series['seasons']}),
+            'posterUrl': f'{self._image_base_url}{poster}' if poster else None,
+        }
+
+    def get_tv_season_numbers(self, series_id: int) -> list[int] | None:
+        metadata = self.get_tv_scan_metadata(series_id)
+        return metadata['seasons'] if metadata else None
 
     def get_tv_season_episodes(self, series_id: int, season_number: int) -> list[dict]:
         return self._get_tv_metadata(f'/tv/{series_id}/season/{season_number}')['episodes']
 
     def _get_tv_metadata(self, path: str, *, allow_missing: bool = False) -> dict | None:
         response = self._session.get(
-            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
+            f'{self._base_url}{path}',
+            params={'api_key': self.api_key, 'language': self._language},
+            timeout=10,
         )
         if allow_missing and response.status_code == 404:
             return None
         response.raise_for_status()
-        return response.json()
+        localized = response.json()
+        if self._language == 'en':
+            return localized
+
+        # TMDB can return a translated record with individual text fields left
+        # blank. Fetch the base record only in that case and fill those gaps so
+        # episode/season names and summaries always have an original-language
+        # fallback.
+        def missing_text(value) -> bool:
+            if value is None:
+                return True
+            if isinstance(value, str):
+                return not value.strip()
+            if isinstance(value, list):
+                return any(
+                    isinstance(item, dict)
+                    and any(missing_text(item.get(key)) for key in ('name', 'overview'))
+                    for item in value
+                )
+            return False
+
+        localized_keys = [key for key in ('name', 'overview', 'episodes') if key in localized]
+        if not any(missing_text(localized.get(key)) for key in localized_keys):
+            return localized
+        fallback = self._session.get(
+            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
+        )
+        fallback.raise_for_status()
+        original = fallback.json()
+        for key in ('name', 'overview'):
+            if missing_text(localized.get(key)):
+                localized[key] = original.get(key)
+        if isinstance(localized.get('episodes'), list) and isinstance(original.get('episodes'), list):
+            originals = {item.get('id'): item for item in original['episodes'] if isinstance(item, dict)}
+            for item in localized['episodes']:
+                if not isinstance(item, dict):
+                    continue
+                source = originals.get(item.get('id'), {})
+                for key in ('name', 'overview'):
+                    if missing_text(item.get(key)):
+                        item[key] = source.get(key)
+        return localized
 
     # -- Actor / actress gaps (issue #49) --
     # Unlike collection gaps (a background scan of the whole library), an actor

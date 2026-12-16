@@ -182,15 +182,18 @@ def scan_library_gaps():
     # Merge movies and IDs from all selected libraries
     owned_movies = []
     owned_ids = set()
-    seen_keys = set()
+    seen_movies = {}
     for name in names:
         library_data = cache.get(name, {})
         for movie in library_data.get('movies', []):
             # Deduplicate by tmdbId or name+year
             key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-            if key not in seen_keys:
-                seen_keys.add(key)
-                owned_movies.append(movie)
+            if key not in seen_movies:
+                tagged = {**movie, 'libraries': [name]}
+                seen_movies[key] = tagged
+                owned_movies.append(tagged)
+            elif name not in seen_movies[key]['libraries']:
+                seen_movies[key]['libraries'].append(name)
         owned_ids.update(library_data.get('tmdbIds', []))
 
     used_incremental = tmdb.start_scan(

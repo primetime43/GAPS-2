@@ -12,6 +12,7 @@ import { ActorService } from '../../services/actor.service';
 import { PreferencesService, DEFAULT_PREFERENCES } from '../../services/preferences.service';
 import { RecommendationService } from '../../services/recommendation.service';
 import { TvdbService } from '../../services/tvdb.service';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 import { RadarrService } from '../../services/radarr.service';
 import { SonarrService } from '../../services/sonarr.service';
 import { TmdbService } from '../../services/tmdb/tmdb.service';
@@ -43,7 +44,7 @@ describe('ActorsComponent', () => {
     imdb = jasmine.createSpyObj('ImdbService', ['getRatings']);
     imdb.getRatings.and.returnValue(of({ ratings: {} }));
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, RouterTestingModule, FormsModule],
+      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, RouterTestingModule, FormsModule, TranslatePipe],
       declarations: [ActorsComponent, ConfirmModalComponent, CompactNumberPipe],
       providers: [
         { provide: ActorService, useValue: actors },

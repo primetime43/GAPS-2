@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { of, Subject, throwError } from 'rxjs';
 import { SonarrService, SonarrTag } from '../../../services/sonarr.service';
 import { SonarrSettingsComponent } from './sonarr-settings.component';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 
 describe('Sonarr defaults and library mappings', () => {
   let fixture: ComponentFixture<SonarrSettingsComponent>;
@@ -19,7 +20,7 @@ describe('Sonarr defaults and library mappings', () => {
     service.getTags.and.returnValue(of([{ id: 7, label: 'gaps' }, { id: 2, label: 'requests' }]));
     service.getLibraries.and.returnValue(of([{ source: 'plex', server: 'Plex', library: 'TV Shows' }]));
     await TestBed.configureTestingModule({
-      imports: [CommonModule, FormsModule],
+      imports: [CommonModule, FormsModule, TranslatePipe],
       declarations: [SonarrSettingsComponent],
       providers: [{ provide: SonarrService, useValue: service }],
     }).compileComponents();

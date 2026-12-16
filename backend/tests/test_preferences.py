@@ -24,6 +24,8 @@ class PreferencesTests(unittest.TestCase):
         app = Flask(__name__)
         app.register_blueprint(preferences_bp, url_prefix='/api/preferences')
         app.tmdb_service = Mock()
+        app.tvdb_service = Mock()
+        self.app = app
         self.client = app.test_client()
 
     def test_old_executable_settings_are_excluded_when_loading_preferences(self):
@@ -47,6 +49,26 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(prefs['moviesPerPage'], 200)
             self.assertEqual(prefs['language'], 'fr')
             self.assertEqual(prefs['missingFilters'], {'view': 'missing', 'sortBy': 'year'})
+        self.app.tmdb_service.reload_preferences.assert_called_once_with()
+        self.app.tvdb_service.reload_preferences.assert_called_once_with()
+
+    def test_unsupported_saved_language_falls_back_to_english(self):
+        self.saved['preferences']['language'] = 'es'
+
+        response = self.client.get('/api/preferences')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['language'], 'en')
+
+    def test_unsupported_language_cannot_be_saved(self):
+        response = self.client.post('/api/preferences', json={'language': 'es'})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Unsupported language', response.json['error'])
+        self.assertEqual(self.saved['preferences']['language'], 'fr')
+        self.put.assert_not_called()
+        self.app.tmdb_service.reload_preferences.assert_not_called()
+        self.app.tvdb_service.reload_preferences.assert_not_called()
 
 
 if __name__ == '__main__':

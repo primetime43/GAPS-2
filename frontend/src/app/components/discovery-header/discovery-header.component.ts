@@ -5,13 +5,14 @@ import { RouterModule } from '@angular/router';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { MediaLibrary } from '../../models/media-server.model';
 import { RatingSource, SortDirection } from '../../services/gap-view.service';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 /** Shared introduction/library picker and results toolbar for discovery views.
  * Views retain their data loading, filtering, and saved preferences. */
 @Component({
   selector: 'app-discovery-header',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule, TranslatePipe],
   templateUrl: './discovery-header.component.html',
   styleUrls: ['./discovery-header.component.scss'],
 })
@@ -29,9 +30,9 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() showLibraries = true;
   @Input() librariesDisabled = false;
   @Input() requireLibrary = false;
-  @Input() libraryLabel = 'Check ownership in:';
+  @Input() libraryLabel = 'discovery.libraryLabel';
   @Input() title = '';
-  @Input() backLabel = 'Back';
+  @Input() backLabel = 'discovery.back';
   @Input() loading = false;
   @Input() loadingMessage = '';
   @Input() view: 'all' | 'owned' | 'missing' = 'all';
@@ -39,7 +40,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() ownedCount = 0;
   @Input() missingCount = 0;
   @Input() search = '';
-  @Input() searchPlaceholder = 'Filter results by title...';
+  @Input() searchPlaceholder = 'discovery.filterByTitle';
   @Input() sortBy: Sort;
   @Input() sortDirection?: SortDirection;
   @Input() sortOptions: ReadonlyArray<{ value: string; label: string }> = [
@@ -58,7 +59,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() ratingSource: RatingSource = 'tmdb';
   @Input() allowTmdbSource = true;
   @Input() ratingsAvailable = true;
-  @Input() ratingHelp = 'Set either minimum to 0 to ignore it. Titles without the selected rating or vote count are excluded when that minimum is set.';
+  @Input() ratingHelp = 'discovery.minimumHelp';
   @Input() linkProvider: Link;
   @Input() linkOptions: ReadonlyArray<{ value: string; label: string }> = [
     { value: 'tmdb', label: 'TMDB' }, { value: 'imdb', label: 'IMDb' },
@@ -94,18 +95,24 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
 
   directionLabel(direction: SortDirection): string {
     const ascending = direction === 'asc';
-    const meaning = this.sortBy === 'name' ? (ascending ? 'A–Z' : 'Z–A')
-      : this.sortBy === 'year' ? (ascending ? 'oldest first' : 'newest first')
-      : (ascending ? 'low to high' : 'high to low');
-    return `${ascending ? 'Ascending' : 'Descending'} (${meaning})`;
+    if (this.sortBy === 'name') return ascending ? 'discovery.sort.az' : 'discovery.sort.za';
+    if (this.sortBy === 'year') return ascending ? 'discovery.sort.oldest' : 'discovery.sort.newest';
+    return ascending ? 'discovery.sort.lowHigh' : 'discovery.sort.highLow';
   }
 
   sortLabel(option: { value: string; label: string }): string {
-    if (this.mediaType === 'tv' && option.value === 'relevance') return 'Relevance';
-    if (!this.ratingsAvailable) return option.label;
-    if (option.value === 'rating') return `Rating (${this.ratingSourceLabel})`;
-    if (option.value === 'votes') return `Vote count (${this.ratingSourceLabel})`;
-    return option.label;
+    if (this.mediaType === 'tv' && option.value === 'relevance') return 'discovery.sort.relevance';
+    if (this.ratingsAvailable && option.value === 'rating') {
+      return this.effectiveRatingSource === 'imdb' ? 'discovery.sort.ratingImdb' : 'discovery.sort.ratingTmdb';
+    }
+    if (this.ratingsAvailable && option.value === 'votes') {
+      return this.effectiveRatingSource === 'imdb' ? 'discovery.sort.votesImdb' : 'discovery.sort.votesTmdb';
+    }
+    const keys: Record<string, string> = {
+      default: 'discovery.sort.default', year: 'discovery.sort.year', name: 'discovery.sort.title',
+      rating: 'discovery.sort.rating', votes: 'discovery.sort.votes',
+    };
+    return keys[option.value] || option.label;
   }
 
   sortAvailable(value: string): boolean {

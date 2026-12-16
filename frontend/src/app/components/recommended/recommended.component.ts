@@ -47,6 +47,8 @@ interface UnifiedProgress {
   groupsLabel: string;  // "collections found" | "franchises found"
 }
 
+const RESULT_VIEW_KEY = 'gaps-missing-movies-result-view';
+
 // Per-integration behavior for the generic "send to *arr" plumbing.
 interface DownloaderDef {
   label: string;
@@ -79,8 +81,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   selectedLibraries: string[] = [];
   items: BrowseItem[] = [];
   itemFilter = '';
-  // Primary owned/missing selector + secondary "show future" toggle — the same
-  // filter bar the Actors view uses.
+  // Primary owned/missing selector plus the TV-only "show future" toggle.
+  // Movie scans discard unreleased gaps before results reach the UI.
   view: 'all' | 'owned' | 'missing' = 'all';
   showFuture = true;
   // Reversible movie result filters; zero means no minimum.
@@ -97,6 +99,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   itemsPerPage = 50;
   currentPage = 1;
   searchFilter = '';
+  resultLibrary = '';
+  resultView: 'cards' | 'table' = this.loadResultView();
   posterPrefetch = false;
   private posterPrefetchTimer?: ReturnType<typeof setTimeout>;
   private posterPrefetchGeneration = 0;
@@ -167,6 +171,31 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   trackByGapId(_index: number, gap: Gap): number {
     return gap.id;
+  }
+
+  get resultLibraries(): string[] {
+    return [...new Set(this.allGaps.flatMap(gap => gap.libraries || []))].sort();
+  }
+
+  setResultView(view: 'cards' | 'table'): void {
+    this.resultView = view;
+    try { localStorage.setItem(RESULT_VIEW_KEY, view); } catch { /* storage can be disabled */ }
+  }
+
+  onPosterError(event: Event, gap: Gap): void {
+    const image = event.target as HTMLImageElement;
+    const attempts = Number(image.dataset['retry'] || 0);
+    if (attempts >= 2 || !gap.posterUrl) {
+      gap.posterUrl = null;
+      return;
+    }
+    image.dataset['retry'] = String(attempts + 1);
+    const separator = gap.posterUrl.includes('?') ? '&' : '?';
+    setTimeout(() => image.src = `${gap.posterUrl}${separator}retry=${attempts + 1}`, 250 * (attempts + 1));
+  }
+
+  onPosterLoad(event: Event): void {
+    delete (event.target as HTMLImageElement).dataset['retry'];
   }
 
   // Memoized windowed view of filteredGroups capped at renderLimit cards.
@@ -409,6 +438,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.scanMode = false;
       this.errorMessage = '';
       this.searchFilter = '';
+      this.resultLibrary = '';
       this.downloaderLibraries = [];
       return;
     }
@@ -500,6 +530,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.loadingGaps = false;
     this.loadingItems = false;
     this.searchFilter = '';
+    this.resultLibrary = '';
     this.errorMessage = '';
     // The genre filter is movie-only; clear it so it can't hide all TV results.
     this.genreFilter = null;
@@ -1109,6 +1140,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       tmdbVotes: g.voteCount ?? undefined,
       genreIds: g.genreIds || [],
       popularity: g.popularity || 0,
+      libraries: Array.isArray(g.libraries) ? g.libraries : [],
     }));
   }
 
@@ -1430,7 +1462,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   applyFilter(): void {
     this.syncImdbResults();
+    if (this.resultLibrary && !this.resultLibraries.includes(this.resultLibrary)) this.resultLibrary = '';
     let filtered = this.allGaps;
+    if (this.mediaType === 'movie' && this.resultLibrary) {
+      filtered = filtered.filter(g => (g.libraries || []).includes(this.resultLibrary));
+    }
     if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
@@ -1450,13 +1486,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // while "Missing (N)" still reports the unfiltered total.
     const matchesGenre = (g: Gap) =>
       this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
+    const matchesLibrary = (g: Gap) =>
+      this.mediaType !== 'movie' || !this.resultLibrary || (g.libraries || []).includes(this.resultLibrary);
+    const query = this.searchFilter.trim().toLowerCase();
+    const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
+      || g.groupName.toLowerCase().includes(query);
 
-    this.ownedCount = this.allGaps.filter(g => g.owned && matchesGenre(g)).length;
+    this.ownedCount = this.allGaps.filter(g => g.owned && matchesGenre(g) && matchesLibrary(g) && matchesSearch(g)).length;
     this.missingCount = this.allGaps.filter(g =>
       !g.owned
       && !this.ignoredIds.has(g.id)
       && (this.showFuture || !this.isFutureRelease(g))
       && matchesGenre(g)
+      && matchesLibrary(g)
+      && matchesSearch(g)
       && this.passesRatingFilter(g)
     ).length;
 
@@ -1473,7 +1516,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.collectionGroups = Array.from(groups.entries()).map(([name, gaps]) => ({ name, gaps }));
     this.availableGenres = this.gapView.availableGenres(this.allGaps, this.genres);
 
-    const query = this.searchFilter.trim().toLowerCase();
     if (!query) {
       this.filteredGroups = this.collectionGroups;
     } else {
@@ -1505,6 +1547,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.renderLimit = this.RENDER_CHUNK;
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();
+  }
+
+  private loadResultView(): 'cards' | 'table' {
+    try { return localStorage.getItem(RESULT_VIEW_KEY) === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
   }
 
   // -- Radarr (movies) / Sonarr (TV) --

@@ -1,4 +1,5 @@
 from flask import Blueprint, jsonify, request, current_app
+from app.models.language import SUPPORTED_LANGUAGES, normalize_language
 from app.services import config_store
 
 preferences_bp = Blueprint('preferences', __name__)
@@ -45,6 +46,7 @@ def _saved_preferences():
     # Retired executable settings must not reappear in API responses or saves.
     saved.pop('port', None)
     saved.pop('autoOpenBrowser', None)
+    saved['language'] = normalize_language(saved.get('language'))
     return saved
 
 
@@ -62,6 +64,8 @@ def get_preferences():
 @preferences_bp.route('', methods=['POST'])
 def save_preferences():
     data = request.get_json() or {}
+    if 'language' in data and data['language'] not in SUPPORTED_LANGUAGES:
+        return jsonify({'error': 'Unsupported language. Choose English or French.'}), 400
     # Only save known keys
     saved = _saved_preferences()
     for key in DEFAULTS:
@@ -70,5 +74,7 @@ def save_preferences():
     config_store.put('preferences', saved)
     # Notify services of preference changes
     current_app.tmdb_service.reload_preferences()
+    if hasattr(current_app, 'tvdb_service'):
+        current_app.tvdb_service.reload_preferences()
     prefs = {**DEFAULTS, **saved}
     return jsonify(prefs)

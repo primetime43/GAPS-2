@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { UserPreferencesSettingsComponent } from './user-preferences-settings.component';
 import { DEFAULT_PREFERENCES } from '../../../services/preferences.service';
 import { environment } from '../../../../environments/environment';
+import { I18nService } from '../../../services/i18n.service';
+import { TranslatePipe } from '../../../pipes/translate.pipe';
 
 describe('UserPreferencesSettingsComponent', () => {
   let component: UserPreferencesSettingsComponent;
@@ -14,7 +16,7 @@ describe('UserPreferencesSettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, FormsModule],
+      imports: [HttpClientTestingModule, FormsModule, TranslatePipe],
       declarations: [UserPreferencesSettingsComponent],
     }).compileComponents();
 
@@ -76,6 +78,7 @@ describe('UserPreferencesSettingsComponent', () => {
 
     component.prefs.moviesPerPage = 100;
     component.prefs.mediaServerTimeout = 60;
+    component.prefs.language = 'fr';
     component.save();
 
     expect(component.saving).toBeTrue();
@@ -85,19 +88,21 @@ describe('UserPreferencesSettingsComponent', () => {
     expect(req.request.body.moviesPerPage).toBe(100);
     expect(req.request.body.mediaServerTimeout).toBe(60);
 
-    req.flush({ ...defaultPrefs, moviesPerPage: 100, mediaServerTimeout: 60 });
+    req.flush({ ...defaultPrefs, moviesPerPage: 100, mediaServerTimeout: 60, language: 'fr' });
     tick();
 
     expect(component.saving).toBeFalse();
     expect(component.saved).toBeTrue();
     expect(component.prefs.moviesPerPage).toBe(100);
     expect(component.prefs.mediaServerTimeout).toBe(60);
+    expect(TestBed.inject(I18nService).translate('nav.dashboard')).toBe('Tableau de bord');
   }));
 
   it('should have expected language options', () => {
-    expect(component.languages.length).toBeGreaterThan(5);
-    expect(component.languages.some(l => l.code === 'en' && l.name === 'English')).toBeTrue();
-    expect(component.languages.some(l => l.code === 'fr' && l.name === 'French')).toBeTrue();
+    expect(component.languages).toEqual([
+      { code: 'en', nameKey: 'language.en' },
+      { code: 'fr', nameKey: 'language.fr' },
+    ]);
   });
 
   it('should have expected page size options', () => {

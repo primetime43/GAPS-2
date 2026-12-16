@@ -21,6 +21,7 @@ export interface IncompleteShow {
   tmdbId: number;
   name: string;
   year: number | null;
+  posterUrl?: string | null;
   library: string;
   missingEpisodeCount: number;
   affectedSeasonCount: number;
@@ -37,6 +38,7 @@ export interface EpisodeExclusion {
 export interface CompletenessStatus {
   scanning: boolean;
   error: string | null;
+  progress?: { processed: number; total: number; currentShow: string } | null;
   exclusions: EpisodeExclusion[];
   result: {
     libraries: string[];

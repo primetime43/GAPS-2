@@ -7,6 +7,7 @@ import { BehaviorSubject } from 'rxjs';
 import { ScanHistoryComponent } from './scan-history.component';
 import { ScanHistoryEntry } from '../../services/scan-history.service';
 import { environment } from '../../../environments/environment';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 describe('ScanHistoryComponent', () => {
   let component: ScanHistoryComponent;
@@ -42,7 +43,7 @@ describe('ScanHistoryComponent', () => {
   beforeEach(async () => {
     queryParamMap$ = new BehaviorSubject(convertToParamMap({}));
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, RouterTestingModule],
+      imports: [HttpClientTestingModule, RouterTestingModule, TranslatePipe],
       declarations: [ScanHistoryComponent],
       providers: [
         { provide: ActivatedRoute, useValue: { queryParamMap: queryParamMap$.asObservable() } },

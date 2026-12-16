@@ -4,7 +4,8 @@ from unittest.mock import Mock, patch
 from flask import Flask
 
 from app.blueprints.plex import plex_bp
-from app.services.plex_service import PlexService
+from app.services.plex_service import PLEX_CLIENT_HEADERS, PlexService
+from plexapi import BASE_HEADERS
 
 
 class PlexLinkingTests(unittest.TestCase):
@@ -34,6 +35,19 @@ class PlexLinkingTests(unittest.TestCase):
         self.assertEqual([lib['type'] for lib in libraries], ['movie', 'show', 'artist'])
         self.assertEqual(token, 'test-token')
         self.assertIsNone(error)
+
+    def test_plex_requests_identify_as_gaps_2(self):
+        self.assertEqual(BASE_HEADERS['X-Plex-Product'], 'GAPS 2')
+        self.assertEqual(BASE_HEADERS['X-Plex-Device-Name'], 'GAPS 2')
+        self.assertEqual(BASE_HEADERS['X-Plex-Version'], PLEX_CLIENT_HEADERS['X-Plex-Version'])
+
+    @patch('app.services.plex_service.MyPlexPinLogin')
+    def test_oauth_uses_gaps_2_client_headers(self, pin_login):
+        pin_login.return_value.oauthUrl.return_value = 'https://plex.tv/link'
+
+        self.assertEqual(self.service.authenticate(), 'https://plex.tv/link')
+
+        pin_login.assert_called_once_with(oauth=True, headers=PLEX_CLIENT_HEADERS)
 
     @patch('app.services.plex_service.PlexServer')
     def test_unlisted_connection_is_rejected(self, direct):
