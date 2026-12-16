@@ -1,6 +1,6 @@
 <main class="container top-margin pb-5">
   @let result = status?.result;
-  @let showCount = incompleteCount;
+  @let showCount = visibleCount;
   <a class="btn btn-sm btn-outline-light mb-3" routerLink="/recommended">&larr; Missing movies and TV shows</a>
 
   <app-discovery-header section="intro" idPrefix="episode-scan" mediaType="tv"
@@ -28,6 +28,23 @@
           {{ selected.length ? 'Ready to check the selected libraries' : 'Choose your libraries above' }}
         }
       </div>
+      @if (scanning && status?.progress; as progress) {
+        <div class="scan-progress mt-3" aria-live="polite">
+          <div class="progress" role="progressbar" aria-label="TV episode scan progress" aria-valuemin="0" aria-valuemax="100"
+            [attr.aria-valuenow]="progress.total ? (progress.processed / progress.total * 100 | number:'1.0-0') : null">
+            <div class="progress-bar" [class.progress-bar-striped]="!progress.total"
+              [style.width.%]="progress.total ? progress.processed / progress.total * 100 : 100"></div>
+          </div>
+          <p class="text-muted small mt-2 mb-0">
+            @if (progress.total) {
+              {{ progress.processed | number }} / {{ progress.total | number }} shows checked
+            } @else {
+              Loading selected TV libraries…
+            }
+            <span *ngIf="progress.currentShow"> · {{ progress.currentShow }}</span>
+          </p>
+        </div>
+      }
       <a class="activeLink small" routerLink="/settings/schedule">Schedule scans</a>
     </div>
   </app-discovery-header>
@@ -98,7 +115,7 @@
             </select>
             <div class="form-check mb-0 text-nowrap">
               <input #specialsFilter id="include-specials" type="checkbox" class="form-check-input"
-                [checked]="includeSpecials" (change)="includeSpecials = specialsFilter.checked">
+                [checked]="includeSpecials" (change)="setIncludeSpecials(specialsFilter.checked)">
               <label for="include-specials" class="form-check-label">Include specials</label>
             </div>
           </div>
@@ -125,6 +142,9 @@
                           <button type="button" class="show-toggle" [attr.aria-expanded]="open"
                             [attr.aria-controls]="open ? 'missing-episodes-' + $index : null">
                             <span class="show-chevron" aria-hidden="true"></span>
+                            <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
+                              [alt]="show.name + ' poster'" loading="lazy">
+                            <ng-template #noPoster><span class="show-poster-placeholder" aria-hidden="true">No image</span></ng-template>
                             <span>
                               {{ show.name }}
                               <small *ngIf="show.year" class="text-muted fw-normal ms-1">{{ show.year }}</small>
