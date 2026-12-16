@@ -451,13 +451,13 @@
                 <td class="result-row-year">{{ gap.year }}</td>
                 <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
                 <td class="result-row-actions">
-                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
-                    (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                   <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
                     [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
                     [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
                     {{ downloaderButtonLabel(gap.id) }}
                   </button>
+                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
+                    (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                 </td>
               </tr>
             </tbody>

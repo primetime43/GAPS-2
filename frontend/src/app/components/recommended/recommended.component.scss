@@ -307,7 +307,7 @@
   width: 80px;
   height: 120px;
   border-radius: 4px;
-  object-fit: cover;
+  object-fit: contain;
   background: #1a1a1a;
 }
 
@@ -393,13 +393,18 @@
     font-size: .875rem;
   }
 
-  .result-row-actions {
+  .result-table > tbody > tr > .result-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: end;
     align-self: end;
+    gap: .35rem .5rem;
     white-space: normal;
   }
 
-  .result-row-actions .btn {
-    margin-top: .35rem;
+  .result-row-actions .btn + .btn {
+    margin-left: 0;
   }
 
   .table-poster {
