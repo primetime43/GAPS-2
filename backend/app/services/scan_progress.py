@@ -24,9 +24,12 @@ from app.services import config_store
 
 
 class ScanProgressTracker:
-    def __init__(self, *, extra_fields: dict, seed_key: str):
+    def __init__(
+        self, *, extra_fields: dict, seed_key: str, seed_provider: str | None = None,
+    ):
         self._extra_fields = dict(extra_fields)
         self._seed_key = seed_key
+        self._seed_provider = seed_provider
         self._lock = threading.Lock()
         self._generation = 0
         self._progress = self._initial_progress()
@@ -48,6 +51,12 @@ class ScanProgressTracker:
     def _initial_progress(self) -> dict:
         progress = self._base_progress()
         last = config_store.get(self._seed_key)
+        if last and self._seed_provider:
+            # Provider-less TV scan records predate the provider selector and
+            # were always produced by TheTVDB.
+            stored_provider = last.get('provider') or 'tvdb'
+            if stored_provider != self._seed_provider:
+                last = None
         if last:
             progress['status'] = 'done'
             progress['gaps'] = last.get('gaps', [])

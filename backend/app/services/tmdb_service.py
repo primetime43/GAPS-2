@@ -127,6 +127,7 @@ class TmdbService:
         self._tv_scan = ScanProgressTracker(
             extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
             seed_key='last_tv_scan',
+            seed_provider='tmdb',
         )
 
     @property

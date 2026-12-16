@@ -34,6 +34,34 @@ class ScanProgressTests(unittest.TestCase):
         self.assertTrue(tracker.fail(current, 'Current error'))
         self.assertEqual(tracker.snapshot['error'], 'Current error')
 
+    def test_tv_scan_restore_only_accepts_its_provider(self):
+        stored = {
+            'provider': 'tmdb', 'gaps': [{'tmdbId': 10}],
+            'total_owned': 1, 'libraries': ['TV'], 'completed_at': 'now',
+        }
+        with patch('app.services.scan_progress.config_store.get', return_value=stored):
+            tmdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan', seed_provider='tmdb',
+            )
+            tvdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan', seed_provider='tvdb',
+            )
+        self.assertEqual(tmdb.snapshot['status'], 'done')
+        self.assertEqual(tmdb.snapshot['gaps'], [{'tmdbId': 10}])
+        self.assertEqual(tvdb.snapshot['status'], 'idle')
+
+    def test_providerless_tv_scan_restore_is_legacy_tvdb(self):
+        stored = {'gaps': [{'tvdbId': 20}], 'total_owned': 1}
+        with patch('app.services.scan_progress.config_store.get', return_value=stored):
+            tvdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan', seed_provider='tvdb',
+            )
+            tmdb = ScanProgressTracker(
+                extra_fields={}, seed_key='last_tv_scan', seed_provider='tmdb',
+            )
+        self.assertEqual(tvdb.snapshot['status'], 'done')
+        self.assertEqual(tmdb.snapshot['status'], 'idle')
+
     @patch('app.services.scan_history.record')
     def test_errors_from_cancelled_workers_do_not_create_failed_history(self, record):
         for cls in (TmdbService, TvdbService):
