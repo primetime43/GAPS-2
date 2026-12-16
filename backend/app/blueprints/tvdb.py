@@ -169,7 +169,7 @@ def scan_tv_gaps():
     if not names:
         return jsonify(error='libraryName or libraryNames is required'), 400
 
-    provider = _provider()
+    provider = _request_provider()
     tvdb = current_app.tvdb_service
     scan_service = current_app.tmdb_service if provider == 'tmdb' else tvdb
     if provider == 'tmdb' and not scan_service.api_key:
@@ -220,7 +220,7 @@ def scan_tv_gaps():
 
 @tvdb_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
-    progress = (current_app.tmdb_service.tv_scan_progress if _provider() == 'tmdb'
+    progress = (current_app.tmdb_service.tv_scan_progress if _request_provider() == 'tmdb'
                 else current_app.tvdb_service.scan_progress)
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
@@ -229,7 +229,7 @@ def scan_progress():
 
 @tvdb_bp.route('/scan/cancel', methods=['POST'])
 def cancel_scan():
-    cancelled = (current_app.tmdb_service.cancel_tv_scan() if _provider() == 'tmdb'
+    cancelled = (current_app.tmdb_service.cancel_tv_scan() if _request_provider() == 'tmdb'
                  else current_app.tvdb_service.cancel_scan())
     return jsonify(cancelled=cancelled)
 
