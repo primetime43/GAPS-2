@@ -222,15 +222,17 @@ def scan_tv_gaps():
             owned_shows=owned_shows, owned_series_ids=owned_ids,
             show_existing=show_existing, library_names=names,
         )
-    return jsonify(status='started', total_owned=len(owned_ids))
+    return jsonify(status='started', total_owned=len(owned_ids), provider=provider)
 
 
 @tvdb_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
-    progress = (current_app.tmdb_service.tv_scan_progress if _request_provider() == 'tmdb'
+    provider = _request_provider()
+    progress = (current_app.tmdb_service.tv_scan_progress if provider == 'tmdb'
                 else current_app.tvdb_service.scan_progress)
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
+        progress['provider'] = provider
     return jsonify(progress)
 
 

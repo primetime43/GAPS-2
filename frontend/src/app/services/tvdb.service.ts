@@ -88,8 +88,8 @@ export class TvdbService {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/tvdb/test`, { api_key: apiKey, pin });
   }
 
-  startScan(req: TvdbScanRequest): Observable<{ status: string; total_owned: number }> {
-    return this.http.post<{ status: string; total_owned: number }>(
+  startScan(req: TvdbScanRequest): Observable<{ status: string; total_owned: number; provider?: ScanStatus['provider'] }> {
+    return this.http.post<{ status: string; total_owned: number; provider?: ScanStatus['provider'] }>(
       `${environment.apiUrl}/tvdb/scan`,
       req,
     );
