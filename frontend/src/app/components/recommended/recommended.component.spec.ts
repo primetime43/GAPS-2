@@ -21,6 +21,7 @@ import { TmdbService } from '../../services/tmdb/tmdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { CompactNumberPipe } from '../../pipes/compact-number.pipe';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { I18nService } from '../../services/i18n.service';
 
 @Component({ selector: 'app-confirm-modal', template: '', standalone: false })
 class MockConfirmModalComponent {
@@ -991,12 +992,17 @@ describe('RecommendedComponent', () => {
   it('formats TMDB recommendation groups through translations', () => {
     component.mediaType = 'tv';
     component.tvProvider = 'tmdb';
+    const i18n = TestBed.inject(I18nService);
 
-    const normalized = (component as any).normalizeGaps([{
+    const raw = [{
       tmdbId: 10, name: 'Related', year: 2020, recommendationSource: 'Owned', owned: false,
-    }]);
+    }];
 
-    expect(normalized[0].groupName).toBe('Recommended from Owned');
+    expect((component as any).normalizeGaps(raw)[0].groupName).toBe('Recommended from Owned');
+
+    i18n.use('fr');
+    expect((component as any).normalizeGaps(raw)[0].groupName).toBe('Recommandé à partir de Owned');
+    i18n.use('en');
   });
 
   it('offers custom lists and checks the selected list using the current library context', () => {
