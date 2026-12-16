@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 export interface ScanHistoryGap {
-  // movie entries carry tmdbId + collectionName; tv entries carry tvdbId + franchiseName.
+  // Movie entries carry a TMDB id; TV entries carry the selected provider's id.
   tmdbId?: number;
   tvdbId?: number;
   name: string;
@@ -18,6 +18,7 @@ export interface ScanHistoryEntry {
   id?: string;
   timestamp: string;
   mediaType: 'movie' | 'tv';
+  provider?: 'tvdb' | 'tmdb';
   libraries: string[];
   totalOwned: number;
   missing: number;
@@ -43,6 +44,7 @@ export interface ScanHistoryGapsResponse {
   rating_filter_complete?: boolean;
   gaps: any[];
   mediaType: 'movie' | 'tv';
+  provider?: 'tvdb' | 'tmdb';
   libraries: string[];
   totalOwned: number;
   timestamp: string;

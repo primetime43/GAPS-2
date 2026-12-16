@@ -1,9 +1,7 @@
 <app-confirm-modal
   [visible]="showFreshScanConfirm"
   [title]="'recommended.fullRescanQuestion' | translate"
-  [message]="mediaType === 'tv'
-    ? 'Recheck every show in the selected libraries with fresh data from TheTVDB. This clears cached data and takes longer than a normal scan.'
-    : 'Recheck every movie in the selected libraries with fresh data from TMDB. This clears cached data and takes significantly longer than a quick update.'"
+  [message]="freshScanMessage"
   confirmText="Full Rescan"
   type="info"
   (confirmed)="onFreshScanConfirm()"
@@ -41,15 +39,16 @@
     <app-discovery-header section="intro" idPrefix="rec" [showMediaToggle]="true"
       [mediaType]="mediaType" (mediaTypeChange)="setMediaType($event)" [mediaDisabled]="loadingGaps"
       [title]="mediaType === 'tv' ? 'recommended.findMissingTvShows' : 'recommended.findMissingMovies'"
-      [description]="mediaType === 'tv' ? 'recommended.findMissingTvShowsDescription' : 'recommended.findMissingMoviesDescription'"
+      [description]="mediaType === 'tv'
+        ? (tvProvider === 'tmdb' ? 'recommended.findRelatedTvShowsDescription' : 'recommended.findMissingTvShowsDescription')
+        : 'recommended.findMissingMoviesDescription'"
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [showLibraries]="mediaType === 'movie' || tvdbEnabled" [librariesDisabled]="loadingGaps"
       libraryLabel="discovery.librariesToCheck" (libraryToggle)="toggleLibrarySelection($event)">
       <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">{{ 'recommended.tvEpisodes' | translate }}</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
-        TheTVDB is not configured.
-        <a [routerLink]="['/settings/tvdb']" class="alert-link">{{ 'recommended.addTvdbKey' | translate }}</a>
-        to enable TV franchise scanning.
+        {{ 'recommended.providerNotConfigured' | translate:{ provider: (tvProvider === 'tmdb' ? 'TMDB' : 'TheTVDB') } }}
+        <a [routerLink]="[tvProvider === 'tmdb' ? '/settings/tmdb' : '/settings/tvdb']" class="alert-link">{{ 'recommended.configureProvider' | translate }}</a>
       </div>
 
       <div library-actions class="scan-action">
@@ -61,10 +60,10 @@
           {{ (loadingGaps && scanMode ? 'recommended.checkingGaps' : canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps') | translate }}
         </button>
         <p id="scan-action-help" class="scan-help mb-0 mt-2">
-          {{ canQuickUpdate
-            ? 'Quick update: checks for library changes and updates your previous results.'
-            : mediaType === 'tv' ? 'Checks every selected show for missing franchise titles.'
-            : 'Checks every selected movie for missing collection titles.' }}
+          {{ (canQuickUpdate
+            ? 'recommended.quickUpdateHelp'
+            : mediaType === 'tv' ? (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp')
+            : 'recommended.movieScanHelp') | translate }}
         </p>
       </div>
       <div library-details>
@@ -79,7 +78,7 @@
               {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
             </ng-template>
           </div>
-          <button type="button" class="btn btn-link btn-sm advanced-toggle p-0"
+          <button *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
                   (click)="showAdvanced = !showAdvanced"
                   [attr.aria-expanded]="showAdvanced" aria-controls="scan-options">
             <span class="advanced-caret" [class.open]="showAdvanced">▸</span>
@@ -87,7 +86,7 @@
           </button>
         </div>
 
-        <div *ngIf="showAdvanced" id="scan-options" class="scan-options mt-3">
+        <div *ngIf="showAdvanced && (mediaType === 'movie' || tvProvider === 'tvdb')" id="scan-options" class="scan-options mt-3">
           <div class="scan-option-row">
             <div>
               <h6 class="mb-1">{{ 'recommended.fullRescan' | translate }}</h6>
@@ -132,7 +131,9 @@
         <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
       </div>
       <p class="text-muted">
-        These titles are already in your library. Select one to check its {{ mediaType === 'tv' ? 'franchise' : 'collection' }}, or use the scan button above to check all selected libraries.
+        {{ (mediaType === 'movie'
+          ? 'recommended.browseMovieHelp'
+          : tvProvider === 'tmdb' ? 'recommended.browseTmdbTvHelp' : 'recommended.browseTvdbTvHelp') | translate }}
       </p>
       <input
         class="form-control dark-input mb-3"
@@ -144,7 +145,7 @@
       >
       <div class="movie-grid">
         <button type="button" *ngFor="let item of pagedItems; let i = index; trackBy: trackByBrowseItem" class="movie-card clickable" (click)="selectItem(item)"
-                [attr.aria-label]="'Check ' + item.name + (mediaType === 'tv' ? ' franchise' : ' collection')">
+                [attr.aria-label]="browseItemAriaLabel(item)">
           <img
             *ngIf="item.posterUrl"
             [src]="item.posterUrl"
@@ -193,7 +194,9 @@
     <div *ngIf="loadingGaps" class="mt-4">
       <div *ngIf="!scanMode" class="text-center">
         <div class="spinner"></div>
-        <p class="text-muted mt-2">Finding {{ mediaType === 'tv' ? 'franchise' : 'collection' }} gaps...</p>
+        <p class="text-muted mt-2">{{ (mediaType === 'movie'
+          ? 'recommended.findingCollectionGaps'
+          : tvProvider === 'tmdb' ? 'recommended.findingRecommendedShows' : 'recommended.findingFranchiseGaps') | translate }}</p>
       </div>
 
       <div *ngIf="scanMode" class="scan-progress-container">
@@ -214,7 +217,7 @@
           <p class="text-muted mt-2">{{ 'recommended.startingScan' | translate }}</p>
         </div>
         <div *ngIf="freshScanActive" class="fresh-scan-notice mt-2">
-          {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' ? 'TheTVDB' : 'TMDB') } }}
+          {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
         </div>
         <div *ngIf="incrementalActive" class="fresh-scan-notice mt-2">
           Quick update — only checking movies added since the last scan.
@@ -232,7 +235,7 @@
     <!-- Gaps results -->
     <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length > 0">
       <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
-        [title]="selectedItem ? ((mediaType === 'tv' ? 'Franchise' : 'Collection') + ' for: ' + selectedItem.name + ' (' + selectedItem.year + ')') : ('Found ' + missingCount + ' missing ' + (mediaType === 'tv' ? 'shows' : 'movies'))"
+        [title]="resultsTitle"
         [view]="view" (viewChange)="setView($event)" [allCount]="allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
@@ -471,7 +474,7 @@
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>
-        <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">{{ 'recommended.franchiseComplete' | translate }}</span>
+        <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">{{ (tvProvider === 'tmdb' ? 'recommended.noTmdbRecommendations' : 'recommended.franchiseComplete') | translate }}</span>
         <span *ngIf="selectedItem && mediaType === 'tv' && selectedTvListId">{{ 'recommended.customListComplete' | translate }}</span>
         <span *ngIf="scanMode">{{ 'recommended.noScanGaps' | translate }}</span>
       </p>

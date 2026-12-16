@@ -44,7 +44,7 @@ def _is_future_release(gap: dict, today: str, current_year: int) -> bool:
     return year <= 0 or year > current_year
 
 
-def actionable_missing(media_type: str, gaps: list[dict]) -> list[dict]:
+def actionable_missing(media_type: str, gaps: list[dict], provider: str | None = None) -> list[dict]:
     """Filter a not-owned 'missing' list down to the gaps a user would act on,
     the same way the dashboard does — so manual and scheduled scans report
     identical counts (issue #47 follow-up):
@@ -56,8 +56,9 @@ def actionable_missing(media_type: str, gaps: list[dict]) -> list[dict]:
     Scheduled notification thresholds are applied separately by the caller.
     """
     is_movie = media_type != 'tv'
-    id_key = 'tmdbId' if is_movie else 'tvdbId'
-    ignored_key = 'ignored_movies' if is_movie else 'ignored_shows'
+    tmdb_tv = not is_movie and provider == 'tmdb'
+    id_key = 'tmdbId' if is_movie or tmdb_tv else 'tvdbId'
+    ignored_key = 'ignored_movies' if is_movie else ('ignored_tmdb_shows' if tmdb_tv else 'ignored_shows')
     ignored = set(config_store.get(ignored_key, []) or [])
     result = [g for g in gaps if g.get(id_key) not in ignored]
 
@@ -69,7 +70,7 @@ def actionable_missing(media_type: str, gaps: list[dict]) -> list[dict]:
     return result
 
 
-def _strip_gap(media_type: str, gap: dict) -> dict:
+def _strip_gap(media_type: str, gap: dict, provider: str | None = None) -> dict:
     """Keep compact export/display fields, including posters independently of caches."""
     # Preserve absence for legacy gaps so reopening can retry a failed lookup.
     poster = {'posterUrl': gap['posterUrl']} if 'posterUrl' in gap else {}
@@ -77,8 +78,13 @@ def _strip_gap(media_type: str, gap: dict) -> dict:
         return {
             **poster,
             'tvdbId': gap.get('tvdbId'),
+            'tmdbId': gap.get('tmdbId'),
+            'imdbId': gap.get('imdbId'),
             'name': gap.get('name', ''),
             'year': gap.get('year', ''),
+            'releaseDate': gap.get('releaseDate', ''),
+            'overview': gap.get('overview', ''),
+            'slug': gap.get('slug'),
             'franchiseName': gap.get('franchiseName', ''),
             'owned': bool(gap.get('owned', False)),
         }
@@ -108,6 +114,7 @@ def record(
     message: str = '',
     completed_at: str | None = None,
     gaps: list[dict] | None = None,
+    provider: str | None = None,
 ) -> None:
     """Append a scan record to the persistent history (capped at MAX_HISTORY).
 
@@ -117,20 +124,22 @@ def record(
     sees on the dashboard.
     """
     mt = 'tv' if media_type == 'tv' else 'movie'
+    normalized_provider = ('tmdb' if provider == 'tmdb' else 'tvdb') if mt == 'tv' else 'tmdb'
     if gaps is not None:
-        gaps = actionable_missing(mt, gaps)
+        gaps = actionable_missing(mt, gaps, normalized_provider)
         missing = len(gaps)
     entry = {
         'id': uuid.uuid4().hex,
         'timestamp': completed_at or datetime.now(timezone.utc).isoformat(),
         'mediaType': mt,
+        'provider': normalized_provider,
         'libraries': list(libraries or []),
         'totalOwned': int(total_owned or 0),
         'missing': int(missing or 0),
         'status': status,
         'trigger': trigger,  # 'manual' | 'scheduled'
         'message': message,
-        'gaps': [_strip_gap(mt, g) for g in (gaps or [])],
+        'gaps': [_strip_gap(mt, g, normalized_provider) for g in (gaps or [])],
         'rating_filter_complete': mt == 'movie',
     }
     try:
@@ -191,9 +200,11 @@ def get_by_id(entry_id: str) -> dict | None:
     return None
 
 
-def save_posters(entry_id: str, media_type: str, gaps: list[dict]) -> None:
+def save_posters(
+    entry_id: str, media_type: str, gaps: list[dict], provider: str | None = None,
+) -> None:
     """Backfill legacy poster fields without replacing a concurrent history update."""
-    id_key = 'tvdbId' if media_type == 'tv' else 'tmdbId'
+    id_key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
     posters = {g.get(id_key): g['posterUrl'] for g in gaps if 'posterUrl' in g}
     if not posters:
         return

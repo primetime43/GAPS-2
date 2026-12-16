@@ -13,6 +13,10 @@ export class TvdbSettingsComponent implements OnInit {
     api_key: '',
     pin: '',
     language: 'eng',
+    provider: 'tvdb',
+    tvdb_enabled: false,
+    tmdb_enabled: false,
+    selected_enabled: false,
   };
   testing = false;
   saving = false;
@@ -126,7 +130,7 @@ export class TvdbSettingsComponent implements OnInit {
   clearConfig(): void {
     this.tvdb.clearConfig().subscribe({
       next: () => {
-        this.config = { enabled: false, api_key: '', pin: '', language: 'eng' };
+        this.config = { enabled: false, api_key: '', pin: '', language: 'eng', provider: 'tvdb', tvdb_enabled: false, tmdb_enabled: false, selected_enabled: false };
         this.showMessage('TheTVDB settings cleared.', 'success');
       },
       error: (err) => this.showMessage(err.error?.error || 'Failed to clear settings', 'error'),

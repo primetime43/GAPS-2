@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 import requests
 
@@ -123,6 +123,10 @@ class TmdbService:
         self._scan = ScanProgressTracker(
             extra_fields={'current_movie': '', 'collections_found': 0, 'rating_filter_complete': False},
             seed_key='last_scan',
+        )
+        self._tv_scan = ScanProgressTracker(
+            extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
+            seed_key='last_tv_scan',
         )
 
     @property
@@ -1094,6 +1098,143 @@ class TmdbService:
         owned_title_year: set[str] | None = None, pages: int = 3,
     ) -> tuple[list[dict] | None, str | None]:
         return self._find_recommendations(api_key, tmdb_id, owned_tmdb_ids, owned_title_year, pages, 'tv')
+
+    def find_tv_recommendation_gaps(
+        self,
+        owned_shows: list[dict],
+        owned_tmdb_ids: set[int],
+        show_existing: bool = False,
+        generation: int | None = None,
+    ) -> list[dict]:
+        """Find missing shows from TMDB's localized recommendations feed.
+
+        TMDB has no TV equivalent of movie collections or TheTVDB's official
+        franchise lists. Keep each recommendation set grouped under the owned
+        show that produced it so the relationship remains clear to the user.
+        """
+        shows = [show for show in owned_shows if isinstance(show.get('tmdbId'), int)]
+        title_year = {
+            f"{(show.get('name') or '').strip().lower()}|{show.get('year') or ''}"
+            for show in owned_shows
+        }
+        self._tv_scan.update(generation, phase='shows', total=len(shows), processed=0)
+        gaps: list[dict] = []
+
+        def fetch(show: dict):
+            entries, error = self.find_similar_shows(
+                self._api_key or '', show['tmdbId'], owned_tmdb_ids, title_year, pages=1,
+            )
+            if error:
+                raise RuntimeError(error)
+            return show, entries or []
+
+        processed = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {pool.submit(fetch, show): show for show in shows}
+            for future in as_completed(futures):
+                if not self._tv_scan.is_current(generation):
+                    return []
+                source, entries = future.result()
+                processed += 1
+                group = f"Recommended from {source.get('name') or 'Unknown show'}"
+                for entry in entries:
+                    if entry.get('owned') and not show_existing:
+                        continue
+                    entry['franchiseName'] = group
+                    gaps.append(entry)
+                self._tv_scan.update(
+                    generation,
+                    processed=processed,
+                    current_show=source.get('name', ''),
+                    franchises_found=processed,
+                )
+
+        gaps.sort(key=lambda gap: (gap['franchiseName'].casefold(), str(gap.get('year', ''))))
+        return gaps
+
+    @property
+    def tv_scan_progress(self) -> dict:
+        return self._tv_scan.snapshot
+
+    def start_tv_scan(
+        self,
+        owned_shows: list[dict],
+        owned_tmdb_ids: set[int],
+        show_existing: bool = False,
+        library_names: list[str] | None = None,
+    ) -> None:
+        libraries = list(library_names or [])
+        generation = self._tv_scan.begin(
+            total=len(owned_shows), total_owned=len(owned_tmdb_ids), libraries=libraries,
+        )
+        threading.Thread(
+            target=self._run_tv_scan,
+            args=(list(owned_shows), set(owned_tmdb_ids), show_existing, libraries, generation),
+            daemon=True,
+        ).start()
+
+    def cancel_tv_scan(self) -> bool:
+        return self._tv_scan.cancel()
+
+    def _run_tv_scan(
+        self,
+        owned_shows: list[dict],
+        owned_tmdb_ids: set[int],
+        show_existing: bool,
+        libraries: list[str],
+        generation: int,
+    ) -> None:
+        try:
+            gaps = self.find_tv_recommendation_gaps(
+                owned_shows, owned_tmdb_ids, show_existing, generation,
+            )
+            completed_at = datetime.now(timezone.utc).isoformat()
+            if not self._tv_scan.finish(
+                generation, gaps=gaps, total_owned=len(owned_tmdb_ids), completed_at=completed_at,
+            ):
+                return
+            config_store.put('last_tv_scan', {
+                'provider': 'tmdb', 'gaps': gaps, 'total_owned': len(owned_tmdb_ids),
+                'libraries': libraries, 'completed_at': completed_at,
+            })
+            missing = [gap for gap in gaps if not gap.get('owned')]
+            scan_history.record(
+                media_type='tv', provider='tmdb', libraries=libraries,
+                total_owned=len(owned_tmdb_ids), missing=len(missing),
+                completed_at=completed_at, gaps=missing,
+            )
+        except Exception as error:
+            if self._tv_scan.fail(generation, str(error)):
+                logger.exception('TMDB TV scan failed')
+                scan_history.record(
+                    media_type='tv', provider='tmdb', libraries=libraries,
+                    total_owned=len(owned_tmdb_ids), missing=0, status='error',
+                    message=str(error),
+                )
+
+    def hydrate_tv_gaps(self, gaps: list[dict]) -> list[dict]:
+        """TMDB TV history already stores all fields required for display."""
+        return list(gaps)
+
+    def get_tv_history_posters(self, series_ids: list[int]) -> dict[int, str | None]:
+        if not series_ids or not self._api_key:
+            return {}
+
+        def lookup(series_id):
+            try:
+                response = self._session.get(
+                    f"{self._base_url}/tv/{series_id}",
+                    params={'api_key': self._api_key, 'language': self._language}, timeout=10,
+                )
+                if response.status_code != 200:
+                    return None
+                poster = response.json().get('poster_path')
+                return series_id, f"{self._image_base_url}{poster}" if poster else None
+            except (requests.RequestException, ValueError):
+                return None
+
+        with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
+            return dict(result for result in pool.map(lookup, series_ids) if result is not None)
 
     def _find_recommendations(
         self, api_key: str, tmdb_id: int, owned_tmdb_ids: set[int],

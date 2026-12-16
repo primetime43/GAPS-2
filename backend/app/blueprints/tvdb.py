@@ -20,9 +20,25 @@ def _stored_secret(field: str) -> str:
     return (config_store.get('tvdb', {}) or {}).get(field, '')
 
 
+def _provider() -> str:
+    provider = (config_store.get('preferences', {}) or {}).get('tvMetadataProvider', 'tvdb')
+    return provider if provider in ('tvdb', 'tmdb') else 'tvdb'
+
+
+def _request_provider() -> str:
+    data = request.get_json(silent=True) or {}
+    provider = request.args.get('provider') or data.get('provider') or _provider()
+    return provider if provider in ('tvdb', 'tmdb') else _provider()
+
+
 @tvdb_bp.route('/config', methods=['GET'])
 def get_config():
     cfg = current_app.tvdb_service.get_config()
+    provider = _provider()
+    cfg['provider'] = provider
+    cfg['tvdb_enabled'] = cfg['enabled']
+    cfg['tmdb_enabled'] = bool(current_app.tmdb_service.api_key)
+    cfg['selected_enabled'] = cfg['tmdb_enabled'] if provider == 'tmdb' else cfg['tvdb_enabled']
     # Reveal the real secrets only when the UI explicitly asks (via the Show
     # button); otherwise echo masked placeholders so casual reads don't leak them.
     reveal = request.args.get('reveal', 'false').lower() == 'true'
@@ -73,18 +89,49 @@ def test_connection():
 def get_gaps_for_show():
     """Find franchise gaps for a single show (click-through lookup)."""
     series_id = request.args.get('tvdbId', type=int)
+    tmdb_id = request.args.get('tmdbId', type=int)
     library_name = request.args.get('libraryName', default='', type=str)
     library_names = request.args.getlist('libraryNames')
     source = request.args.get('source', default='plex', type=str)
     show_existing = request.args.get('showExisting', 'false').lower() == 'true'
     list_id = request.args.get('listId', type=int)
 
-    if not series_id or series_id < 1:
-        return jsonify(error='A positive tvdbId is required'), 400
+    provider = _request_provider()
+    provider_id = tmdb_id if provider == 'tmdb' else series_id
+    id_name = 'tmdbId' if provider == 'tmdb' else 'tvdbId'
+    if not provider_id or provider_id < 1:
+        return jsonify(error=f'A positive {id_name} is required'), 400
     if 'listId' in request.args and (list_id is None or list_id < 1):
         return jsonify(error='listId must be a positive integer'), 400
-    if not current_app.tvdb_service.is_configured:
+    if provider == 'tvdb' and not current_app.tvdb_service.is_configured:
         return jsonify(error='No TheTVDB API key configured'), 400
+
+    if provider == 'tmdb':
+        tmdb = current_app.tmdb_service
+        if not tmdb.api_key:
+            return jsonify(error='No TMDB API key configured'), 400
+        service = _get_service(source)
+        names = library_names if library_names else ([library_name] if library_name else [])
+        cache, error = load_library_cache(service, names, 'tv')
+        if error:
+            return jsonify(error=error), 502
+        owned_ids = set()
+        owned_title_year = set()
+        for name in names:
+            library = cache.get(name, {})
+            owned_ids.update(library.get('tmdbIds', []))
+            owned_title_year.update(
+                f"{(show.get('name') or '').strip().lower()}|{show.get('year') or ''}"
+                for show in library.get('shows', [])
+            )
+        gaps, error = tmdb.find_similar_shows(
+            tmdb.api_key, provider_id, owned_ids, owned_title_year, pages=3,
+        )
+        if error:
+            return jsonify(error=error), 502
+        for gap in gaps or []:
+            gap['franchiseName'] = 'TMDB Recommendations'
+        return jsonify(gaps=gaps or [], hasOfficialList=True, customLists=[])
 
     choices, error = current_app.tvdb_service.get_lists_for_show(series_id)
     if error:
@@ -122,16 +169,21 @@ def scan_tv_gaps():
     if not names:
         return jsonify(error='libraryName or libraryNames is required'), 400
 
+    provider = _provider()
     tvdb = current_app.tvdb_service
-    if not tvdb.is_configured:
+    scan_service = current_app.tmdb_service if provider == 'tmdb' else tvdb
+    if provider == 'tmdb' and not scan_service.api_key:
+        return jsonify(error='No TMDB API key configured'), 400
+    if provider == 'tvdb' and not tvdb.is_configured:
         return jsonify(error='No TheTVDB API key configured'), 400
 
-    if tvdb.scan_progress.get('status') == 'scanning':
+    progress = scan_service.tv_scan_progress if provider == 'tmdb' else tvdb.scan_progress
+    if progress.get('status') == 'scanning':
         return jsonify(error='A scan is already in progress'), 409
 
     service = _get_service(source)
 
-    if fresh_scan:
+    if fresh_scan and provider == 'tvdb':
         tvdb.clear_cache()
     cache, error = load_library_cache(service, names, 'tv', refresh=True)
     if error:
@@ -142,29 +194,34 @@ def scan_tv_gaps():
     for name in names:
         data_for_lib = cache.get(name, {})
         for show in data_for_lib.get('shows', []):
-            sid = show.get('tvdbId')
+            sid = show.get('tmdbId' if provider == 'tmdb' else 'tvdbId')
             if isinstance(sid, int) and sid not in seen:
                 seen.add(sid)
                 owned_shows.append(show)
-        owned_ids.update(data_for_lib.get('tvdbIds', []))
+        owned_ids.update(data_for_lib.get('tmdbIds' if provider == 'tmdb' else 'tvdbIds', []))
 
     if not owned_ids and any(cache.get(name, {}).get('shows') for name in names):
         return jsonify(
-            error='No TV shows with TheTVDB IDs found in the selected libraries.'
+            error=f'No TV shows with {"TMDB" if provider == "tmdb" else "TheTVDB"} IDs found in the selected libraries.'
         ), 400
 
-    tvdb.start_scan(
-        owned_shows=owned_shows,
-        owned_series_ids=owned_ids,
-        show_existing=show_existing,
-        library_names=names,
-    )
+    if provider == 'tmdb':
+        scan_service.start_tv_scan(
+            owned_shows=owned_shows, owned_tmdb_ids=owned_ids,
+            show_existing=show_existing, library_names=names,
+        )
+    else:
+        tvdb.start_scan(
+            owned_shows=owned_shows, owned_series_ids=owned_ids,
+            show_existing=show_existing, library_names=names,
+        )
     return jsonify(status='started', total_owned=len(owned_ids))
 
 
 @tvdb_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
-    progress = current_app.tvdb_service.scan_progress
+    progress = (current_app.tmdb_service.tv_scan_progress if _provider() == 'tmdb'
+                else current_app.tvdb_service.scan_progress)
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
     return jsonify(progress)
@@ -172,23 +229,29 @@ def scan_progress():
 
 @tvdb_bp.route('/scan/cancel', methods=['POST'])
 def cancel_scan():
-    cancelled = current_app.tvdb_service.cancel_scan()
+    cancelled = (current_app.tmdb_service.cancel_tv_scan() if _provider() == 'tmdb'
+                 else current_app.tvdb_service.cancel_scan())
     return jsonify(cancelled=cancelled)
 
 
 @tvdb_bp.route('/ignored', methods=['GET'])
 def get_ignored():
     """Return the list of ignored TheTVDB series IDs."""
-    return ignored_helpers.get_ignored('ignored_shows')
+    key = 'ignored_tmdb_shows' if _request_provider() == 'tmdb' else 'ignored_shows'
+    return ignored_helpers.get_ignored(key)
 
 
 @tvdb_bp.route('/ignored', methods=['POST'])
 def add_ignored():
     """Add one or more shows to the ignored list."""
+    if _request_provider() == 'tmdb':
+        return ignored_helpers.add_ignored('ignored_tmdb_shows', 'tmdbId', 'tmdbIds')
     return ignored_helpers.add_ignored('ignored_shows', 'tvdbId', 'tvdbIds')
 
 
 @tvdb_bp.route('/ignored', methods=['DELETE'])
 def remove_ignored():
     """Remove one or more shows from the ignored list."""
+    if _request_provider() == 'tmdb':
+        return ignored_helpers.remove_ignored('ignored_tmdb_shows', 'tmdbId', 'tmdbIds')
     return ignored_helpers.remove_ignored('ignored_shows', 'tvdbId', 'tvdbIds')

@@ -13,6 +13,9 @@ DEFAULTS = {
     'hideOwnedByDefault': False,
     'hideFutureReleasesByDefault': False,
     'language': 'en',
+    # Provider used by Find Missing TV Shows. TVDB uses official franchise
+    # lists; TMDB uses its localized TV recommendations feed.
+    'tvMetadataProvider': 'tvdb',
     'posterPrefetch': False,
     'imageCacheEnabled': False,
     'mediaServerTimeout': 30,
@@ -23,7 +26,7 @@ DEFAULTS = {
     'minVoteCount': 0,      # TMDB vote_count (number of ratings)
     # Where movie poster/title clicks go: 'tmdb' or 'imdb'. IMDb
     # links resolve lazily through the backend (TMDB list responses don't carry
-    # IMDb IDs); TV titles always link to TheTVDB regardless of this setting.
+    # IMDb IDs); TV titles use the selected TV metadata provider.
     'externalLinkProvider': 'tmdb',
     'actorTvLinkProvider': 'tvdb',
     # Show rating badges on cards, per provider. TMDB ratings are free (captured
@@ -66,6 +69,8 @@ def save_preferences():
     data = request.get_json() or {}
     if 'language' in data and data['language'] not in SUPPORTED_LANGUAGES:
         return jsonify({'error': 'Unsupported language. Choose English or French.'}), 400
+    if 'tvMetadataProvider' in data and data['tvMetadataProvider'] not in ('tvdb', 'tmdb'):
+        return jsonify({'error': 'Unsupported TV metadata provider.'}), 400
     # Only save known keys
     saved = _saved_preferences()
     for key in DEFAULTS:

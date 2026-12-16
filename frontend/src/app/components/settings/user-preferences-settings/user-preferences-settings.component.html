@@ -29,6 +29,20 @@
         </div>
       </div>
 
+      <!-- Missing TV provider -->
+      <div class="pref-row">
+        <div class="pref-row-text">
+          <h5>{{ 'preferences.tvProvider.title' | translate }}</h5>
+          <p class="small">{{ 'preferences.tvProvider.description' | translate }}</p>
+        </div>
+        <div class="pref-row-control">
+          <select class="form-select dark-select" [(ngModel)]="prefs.tvMetadataProvider">
+            <option value="tvdb">TheTVDB</option>
+            <option value="tmdb">TMDB</option>
+          </select>
+        </div>
+      </div>
+
       <!-- Movies Per Page -->
       <div class="pref-row">
         <div class="pref-row-text">
