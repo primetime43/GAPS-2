@@ -1,10 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { MediaLibrary } from '../../models/media-server.model';
 import { GapSortKey, RatingSource, SortDirection } from '../../services/gap-view.service';
+import { I18nService } from '../../services/i18n.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 
 export const DISCOVERY_SORT_OPTIONS: ReadonlyArray<{ value: GapSortKey; label: string }> = [
@@ -25,6 +26,7 @@ export const DISCOVERY_SORT_OPTIONS: ReadonlyArray<{ value: GapSortKey; label: s
   styleUrls: ['./discovery-header.component.scss'],
 })
 export class DiscoveryHeaderComponent<Sort extends string, Link extends string> {
+  private readonly i18n = inject(I18nService);
   readonly views = ['all', 'owned', 'missing'] as const;
   @Input({ required: true }) idPrefix = '';
   @Input() section: 'intro' | 'results' = 'results';
@@ -107,7 +109,14 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
     return ascending ? 'discovery.sort.lowHigh' : 'discovery.sort.highLow';
   }
 
-  sortLabel(option: { value: string; label: string }): string {
+  get alphabeticalSortOptions(): ReadonlyArray<{ value: string; label: string }> {
+    const language = this.i18n.language;
+    return this.sortOptions
+      .map(option => ({ value: option.value, label: this.i18n.translate(this.sortLabel(option)) }))
+      .sort((a, b) => a.label.localeCompare(b.label, language));
+  }
+
+  private sortLabel(option: { value: string; label: string }): string {
     if (this.mediaType === 'tv' && option.value === 'relevance') return 'discovery.sort.relevance';
     if (this.ratingsAvailable && option.value === 'rating') {
       return this.effectiveRatingSource === 'imdb' ? 'discovery.sort.ratingImdb' : 'discovery.sort.ratingTmdb';

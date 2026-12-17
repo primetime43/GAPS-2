@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DiscoveryHeaderComponent } from './discovery-header.component';
+import { I18nService } from '../../services/i18n.service';
 
 describe('DiscoveryHeaderComponent', () => {
   let fixture: ComponentFixture<DiscoveryHeaderComponent<string, string>>;
@@ -24,6 +25,24 @@ describe('DiscoveryHeaderComponent', () => {
     const change = spyOn(fixture.componentInstance.viewChange, 'emit');
     fixture.nativeElement.querySelectorAll('[aria-label="Owned or missing"] button')[2].click();
     expect(change).toHaveBeenCalledWith('missing');
+  });
+
+  it('orders the displayed sort labels in the current language and preserves selection', async () => {
+    const i18n = TestBed.inject(I18nService);
+    const sort: HTMLSelectElement = fixture.nativeElement.querySelector('.result-sort');
+    const labels = () => Array.from(sort.options, option => option.text);
+    expect(labels()).toEqual(['Default', 'Rating (TMDB)', 'Title', 'Vote count (TMDB)', 'Year']);
+    expect(sort.value).toBe('year');
+
+    try {
+      i18n.use('fr');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(labels()).toEqual(['Année', 'Nombre de votes (TMDB)', 'Note (TMDB)', 'Par défaut', 'Titre']);
+      expect(sort.value).toBe('year');
+    } finally {
+      i18n.use('en');
+    }
   });
 
   it('renders result options as one framed control with an inset active pill', () => {
