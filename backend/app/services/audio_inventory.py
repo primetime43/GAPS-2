@@ -100,10 +100,12 @@ class ItemAudioInventory:
     def __init__(self, source, service, include_collections):
         self.source = source
         self.service = service
-        self.base = service._base()
-        self.url = f'{self.base}/Users/{service._user_id}/Items' if service._user_id else f'{self.base}/Items'
+        self.connection = service.connection_snapshot()
+        if not self.connection:
+            raise AudioInventoryError('Connect a media server first.')
+        self.base = self.connection.base_url
         self.timeout = config_store.get('preferences', {}).get('mediaServerTimeout', 30)
-        libraries, error = service.fetch_libraries()
+        libraries, error = service.fetch_libraries(connection=self.connection)
         if error:
             raise AudioInventoryError('Could not read media server libraries.')
         self.libraries = {library['title']: library.get('id') for library in libraries or []}
@@ -112,7 +114,7 @@ class ItemAudioInventory:
         self.collection_warning = False
 
     def _items(self, kind, **params):
-        items, status = self.service._fetch_all_items(self.url, {
+        items, status = self.service._fetch_all_items(self.connection, {
             'IncludeItemTypes': kind, 'Recursive': 'true', 'ExcludeLocationTypes': 'Virtual',
             'EnableUserData': 'false', 'CollapseBoxSetItems': 'false', **params,
         }, self.timeout, max_items=AUDIO_ITEM_LIMIT)
@@ -135,7 +137,7 @@ class ItemAudioInventory:
                 collection = {'id': box['Id'], 'name': box.get('Name') or ''}
                 tag = (box.get('ImageTags') or {}).get('Primary')
                 if tag:
-                    collection['posterUrl'] = poster_url(self.source, self.base, self.service._api_key,
+                    collection['posterUrl'] = poster_url(self.source, self.base, self.connection.api_key,
                                                          item_id=box['Id'], image_tag=tag)
                 for movie in self._items('Movie', ParentId=box['Id']):
                     if movie['Id'] in movie_ids:
@@ -180,7 +182,7 @@ class ItemAudioInventory:
                 'seasonWebUrl': item_web_url(self.source, self.base, server_id, item.get('SeasonId')),
                 'year': parent.get('ProductionYear') if not series_id or series_id in shows else None,
                 'season': item.get('ParentIndexNumber'), 'episode': item.get('IndexNumber'),
-                'posterUrl': poster_url(self.source, self.base, self.service._api_key, item_id=poster_id,
+                'posterUrl': poster_url(self.source, self.base, self.connection.api_key, item_id=poster_id,
                                         image_tag=tag) if tag else None,
                 'versions': versions,
                 'collections': [],

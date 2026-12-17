@@ -107,15 +107,15 @@ def collect_tv_inventory(cache: dict, names: list[str], provider: str,
     return list(shows.values()), owned_ids
 
 
-def load_item_episodes(service, library_name, url, timeout):
+def load_item_episodes(service, library_name, connection, timeout):
     """Load Emby/Jellyfin episode numbers without accessing any media paths."""
-    libraries, error = service.fetch_libraries()
+    libraries, error = service.fetch_libraries(connection=connection)
     if error:
         return None, 'Could not load media server libraries'
     library_id = next((lib['id'] for lib in libraries or [] if lib['title'] == library_name), None)
     if not library_id:
         return None, 'TV library not found'
-    items, status = service._fetch_all_items(url, {
+    items, status = service._fetch_all_items(connection, {
         'ParentId': library_id, 'IncludeItemTypes': 'Episode', 'Recursive': 'true',
         'ExcludeLocationTypes': 'Virtual',
     }, timeout)

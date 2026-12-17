@@ -38,7 +38,7 @@ class JellyfinAuthTests(unittest.TestCase):
         self.assertEqual(result, (True, 'New server'))
         get.assert_called_once_with(
             'http://new.test/base/System/Info',
-            headers={'Authorization': 'MediaBrowser Token="new-key"'}, timeout=10,
+            headers={'Authorization': 'MediaBrowser Token="new-key"'}, timeout=10, allow_redirects=False,
         )
         self.assertEqual(self.service._api_key, 'saved-key')
         self.assertEqual(self.service._server_url, 'http://jellyfin.test/jellyfin')
@@ -90,7 +90,7 @@ class JellyfinAuthTests(unittest.TestCase):
         self.assertEqual(libraries[0]['id'], 'movies')
         get.assert_called_once_with(
             'http://jellyfin.test/jellyfin/Library/VirtualFolders',
-            headers=self.headers, timeout=10,
+            headers=self.headers, timeout=10, allow_redirects=False,
         )
 
     @patch('app.services.jellyfin_service.requests.get')

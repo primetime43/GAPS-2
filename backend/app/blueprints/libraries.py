@@ -169,8 +169,9 @@ def image_proxy():
             token = active.get('token', '')
             # For Plex, use the stored server URL or try to get it from the connection
             server_url = active.get('serverUrl', '')
-            if not server_url and service._server_conn:
-                server_url = service._server_conn._baseurl
+            cached = service._server_conn if not server_url else None
+            if cached and service._server_conn_name == active['server'] and cached._token == token:
+                server_url = cached._baseurl
             if not server_url:
                 return jsonify(error='No server URL'), 404
             fallback_url = f"{server_url.rstrip('/')}{thumb}"
@@ -182,17 +183,18 @@ def image_proxy():
 
         elif source in ('jellyfin', 'emby'):
             service = current_app.jellyfin_service if source == 'jellyfin' else current_app.emby_service
-            if not service._server_url or not service._api_key:
+            connection = service.connection_snapshot()
+            if not connection:
                 return jsonify(error='Not connected'), 404
-            server_url = service._base()
-            token = service._api_key
+            server_url = connection.base_url
+            token = connection.api_key
             # These providers already returned thumbnails; keep their existing
             # size while adding versioned browser caching.
             params = {'maxHeight': 300}
             if image_tag:
                 params['tag'] = image_tag
             url = f"{server_url}/Items/{item_id}/Images/Primary?" + urlencode(params)
-            headers = service._headers()
+            headers = service.connection_headers(token)
 
         else:
             return jsonify(error='Unknown source'), 400

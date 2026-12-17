@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 
 from flask import Flask
 
+from app.models.media_connection import ItemServerConnection
+
 from app.blueprints.audio_analysis import audio_analysis_bp
 from app.services.audio_analysis import PROFILES_KEY, AudioAnalysisService, classify, classify_versions, language_code, result_key
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, ItemAudioInventory, plex_items
@@ -89,7 +91,7 @@ class AudioInventoryTests(TestCase):
         for source in ('emby', 'jellyfin'):
             with self.subTest(source=source):
                 provider = Mock(_user_id='user', _api_key='not-in-urls')
-                provider._base.return_value = 'http://example.test/media'
+                provider.connection_snapshot.return_value = ItemServerConnection('http://example.test/media', 'fixture-key')
                 provider.fetch_libraries.return_value = (ACTIVE['libraries'], None)
                 episode = {'Id': 'ep', 'Name': 'Premiere', 'SeriesId': 'show', 'SeriesName': 'Show',
                            'SeasonId': 'season', 'ServerId': 'local-server',
@@ -116,7 +118,7 @@ class AudioInventoryTests(TestCase):
 
     def test_collection_memberships_are_loaded_from_owned_movies(self):
         service = Mock(_user_id=None, _api_key='not-in-urls')
-        service._base.return_value = 'http://example.test'
+        service.connection_snapshot.return_value = ItemServerConnection('http://example.test', 'fixture-key')
         service.fetch_libraries.return_value = (ACTIVE['libraries'], None)
         service._fetch_all_items.side_effect = [
             ([{'Id': 'set', 'Name': 'Saga', 'ImageTags': {'Primary': 'cover'}}], None),

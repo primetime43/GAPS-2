@@ -12,7 +12,7 @@ class PosterLoadingTests(unittest.TestCase):
     def setUp(self):
         self.app = Flask(__name__)
         self.app.register_blueprint(libraries_bp, url_prefix='/api/libraries')
-        self.active = {'serverUrl': 'http://plex.test:32400', 'token': 'secret-token'}
+        self.active = {'server': 'Saved Plex', 'serverUrl': 'http://plex.test:32400', 'token': 'secret-token'}
         self.app.plex_service = Mock()
         self.app.plex_service.get_active_server.return_value = self.active
         self.client = self.app.test_client()
@@ -80,6 +80,14 @@ class PosterLoadingTests(unittest.TestCase):
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.session.get.assert_not_called()
         self.assertNotEqual(self.url, poster_url('plex', self.active['serverUrl'], self.active['token'], thumb=self.thumb))
+
+    def test_legacy_plex_setting_does_not_use_a_preview_connection_for_posters(self):
+        self.active.pop('serverUrl')
+        self.app.plex_service._server_conn = Mock(_baseurl='http://preview.test', _token='preview-fixture-key')
+        self.app.plex_service._server_conn_name = self.active['server']
+        response = self.client.get('/api/libraries/image-proxy', query_string={'source': 'plex', 'thumb': self.thumb})
+        self.assertEqual(response.status_code, 404)
+        self.session.get.assert_not_called()
 
     def test_image_versions_change_with_server_and_artwork(self):
         self.assertNotEqual(self.url, poster_url('plex', 'http://other.test', 'secret-token', thumb=self.thumb))

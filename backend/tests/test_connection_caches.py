@@ -55,14 +55,21 @@ class ConnectionCacheTests(unittest.TestCase):
                 self.assertEqual(service.movies_cache, {})
                 self.assertEqual(service.shows_cache, {})
 
-    def test_reconnect_without_user_discovery_drops_old_user_and_media(self):
+    def test_preview_without_user_discovery_leaves_the_saved_connection_in_place(self):
         for cls in (JellyfinService, EmbyService):
             with self.subTest(server=cls.__name__), patch('requests.get', return_value=Mock(status_code=403)):
                 service = cls()
                 self.seed(service)
+                service._server_url = 'http://old.test'
+                service._api_key = 'old-key'
                 service._user_id = 'old-user'
                 service.test_connection = Mock(return_value=(True, 'New'))
-                self.assertTrue(service.connect('http://new.test', 'key')[0])
+                service._read_libraries = Mock(return_value=([], None))
+                self.assertEqual(service.preview_connection('http://new.test', 'key'), ('New', [], None))
+                self.assertEqual(service.connection_snapshot().user_id, 'old-user')
+                self.assertTrue(service.movies_cache)
+                self.assertTrue(service.shows_cache)
+                service.save_active_server('http://new.test', 'key', 'New')
                 self.assertIsNone(service._user_id)
                 self.assertEqual(service.movies_cache, {})
                 self.assertEqual(service.shows_cache, {})
@@ -88,12 +95,62 @@ class ConnectionCacheTests(unittest.TestCase):
         for source in ('jellyfin', 'emby'):
             with self.subTest(source=source):
                 service = Mock()
-                service.connect.return_value = (True, 'Server', None)
-                service.fetch_libraries.return_value = (None, 'HTTP 403')
+                service.preview_connection.return_value = ('Server', None, 'HTTP 403')
                 setattr(app, f'{source}_service', service)
                 response = app.test_client().post(f'/api/{source}/connect', json={'serverUrl': 'http://test', 'apiKey': 'key'})
                 self.assertEqual(response.status_code, 502)
                 self.assertFalse(response.json['connected'])
+
+    @patch('app.blueprints.libraries._poster_session')
+    def test_poster_uses_the_credentials_from_its_destination_snapshot(self, session):
+        app = Flask(__name__)
+        app.register_blueprint(libraries_bp, url_prefix='/api/libraries')
+        get = session.return_value.get
+        get.return_value = Mock(status_code=200, headers={'Content-Type': 'image/jpeg'},
+                                iter_content=Mock(return_value=[b'\xff\xd8\xfffixture-poster']))
+        for source, cls in (('jellyfin', JellyfinService), ('emby', EmbyService)):
+            with self.subTest(source=source):
+                service = cls()
+                setattr(app, f'{source}_service', service)
+                service.save_active_server('http://original.test', 'original-fixture-key', 'Original')
+                build_headers = service.connection_headers
+                expected = build_headers('original-fixture-key')
+
+                def change_connection(api_key):
+                    service.save_active_server('http://other.test', 'other-fixture-key', 'Other')
+                    return build_headers(api_key)
+
+                with patch.object(service, 'connection_headers', side_effect=change_connection):
+                    response = app.test_client().get(f'/api/libraries/image-proxy?source={source}&itemId=poster')
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(get.call_args.args[0].startswith('http://original.test/'))
+                self.assertEqual(get.call_args.kwargs['headers'], expected)
+
+    @patch('requests.get')
+    def test_paginated_inventory_keeps_the_same_destination_and_credentials(self, get):
+        for cls in (JellyfinService, EmbyService):
+            with self.subTest(server=cls.__name__):
+                service = cls()
+                service.save_active_server('http://original.test', 'original-fixture-key', 'Original')
+                service._libraries_cache = [{'id': 'movies', 'title': 'Movies'}]
+                get.reset_mock()
+
+                def load_page(url, *, headers, params, **kwargs):
+                    if params['StartIndex'] == '0':
+                        service.save_active_server('http://other.test', 'other-fixture-key', 'Other')
+                    return Mock(status_code=200, json=Mock(return_value={
+                        'Items': [{'Name': 'Movie'}], 'TotalRecordCount': 2,
+                    }))
+
+                get.side_effect = load_page
+                movies, error = service.get_movies('Movies')
+                self.assertIsNone(movies)
+                self.assertEqual(error, 'Media connection changed.')
+                self.assertEqual(get.call_count, 2)
+                for call in get.call_args_list:
+                    self.assertEqual(call.args[0], 'http://original.test/Items')
+                    self.assertEqual(call.kwargs['headers'], service.connection_headers('original-fixture-key'))
+                    self.assertFalse(call.kwargs['allow_redirects'])
 
 
 class PosterCacheTests(unittest.TestCase):

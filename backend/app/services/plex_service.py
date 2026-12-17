@@ -121,15 +121,18 @@ class PlexService:
 
     def _get_server(self, server_name: str, *, preview: bool = False) -> PlexServer | None:
         """Get a cached server connection, or connect if needed."""
-        active = self._active_server if self._active_server and self._active_server['server'] == server_name else None
+        active = self._active_server
+        if active and active['server'] != server_name:
+            active = None
         token = (active or {}).get('token', self._token) if not preview else self._token
-        if self._server_conn and self._server_conn_name == server_name and (not active or self._server_conn._token == token):
-            return self._server_conn
+        cached = self._server_conn
+        if cached and self._server_conn_name == server_name and cached._token == token:
+            return cached
 
         # Try direct URL from active server (manual connection)
         if active and active.get('serverUrl') and (not preview or active.get('token') == token):
             try:
-                server = PlexServer(self._active_server['serverUrl'], token, timeout=self._timeout())
+                server = PlexServer(active['serverUrl'], token, timeout=self._timeout())
                 self._server_conn = server
                 self._server_conn_name = server_name
                 return server
@@ -149,11 +152,12 @@ class PlexService:
                 working_url = getattr(server, '_baseurl', None)
                 logger.info("Connected to Plex server '%s' via MyPlexAccount (%s)", server_name, working_url)
                 # Cache the URL that actually worked so future connects skip discovery.
-                if not preview and working_url and active and active.get('serverUrl') != working_url:
-                    self._active_server['serverUrl'] = working_url
+                if (not preview and working_url and active and self._active_server is active
+                        and active.get('serverUrl') != working_url):
+                    active['serverUrl'] = working_url
                     config_store.put('plex', {
                         'token': token,
-                        'active_server': self._active_server,
+                        'active_server': active,
                     })
                 return server
             except Exception as e:
