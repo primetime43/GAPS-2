@@ -33,6 +33,7 @@ ENV APP_CHANNEL=${APP_CHANNEL}
 ENV APP_BUILD_SOURCE=${APP_BUILD_SOURCE}
 ENV APP_INSTALL_TYPE=docker
 LABEL io.gaps.updater.protocol="1"
+LABEL io.gaps.web-access="1"
 
 
 COPY backend/requirements.txt ./

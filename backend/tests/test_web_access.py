@@ -11,7 +11,7 @@ def make_client(**env):
     app = Flask(__name__)
     app.add_url_rule('/', view_func=lambda: 'GAPS')
     app.add_url_rule('/api/settings', 'settings', view_func=lambda: 'settings', methods=['GET', 'POST'])
-    with patch.dict(os.environ, {'GAPS_BIND_ADDRESS': '', 'GAPS_HTTP_PASSWORD': '', **env}):
+    with patch.dict(os.environ, {'APP_INSTALL_TYPE': '', 'GAPS_BIND_ADDRESS': '', 'GAPS_HTTP_PASSWORD': '', **env}):
         if not env.get('GAPS_BIND_ADDRESS'):
             os.environ.pop('GAPS_BIND_ADDRESS')
         configure_web_access(app)
@@ -42,3 +42,11 @@ class WebAccessTests(unittest.TestCase):
             self.assertIn('Basic', response.headers['WWW-Authenticate'])
             self.assertEqual(client.get(path, auth=('gaps', 'wrong')).status_code, 401)
             self.assertEqual(client.get(path, auth=('gaps', 'fixture-password')).status_code, 200)
+
+    def test_docker_requires_a_declared_binding_or_password(self):
+        with self.assertRaisesRegex(RuntimeError, 'GAPS_BIND_ADDRESS'):
+            make_client(APP_INSTALL_TYPE='docker')
+        client = make_client(APP_INSTALL_TYPE='docker', GAPS_BIND_ADDRESS='127.0.0.1')
+        self.assertEqual(client.get('/').status_code, 200)
+        client = make_client(APP_INSTALL_TYPE='docker', GAPS_HTTP_PASSWORD='fixture-password')
+        self.assertEqual(client.get('/').status_code, 401)

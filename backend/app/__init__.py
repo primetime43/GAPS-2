@@ -90,6 +90,15 @@ def create_app(config_name=None):
 
     from app.services.media_servers import DISCONNECTED_SCAN_SCOPE, active_scan_scope, scan_scope
 
+    connection_changes = {'plex.save_data', 'plex.remove_active_server',
+                          'jellyfin.save', 'jellyfin.remove_active_server',
+                          'emby.save', 'emby.remove_active_server'}
+
+    @app.before_request
+    def remember_audio_connection():
+        if request.endpoint in connection_changes:
+            app.audio_analysis_service.remember_connection(request.blueprint)
+
     @app.before_request
     def bind_scan_scope():
         if request.blueprint in ('recommendations', 'tvdb', 'scan_history', 'schedule', 'actors'):

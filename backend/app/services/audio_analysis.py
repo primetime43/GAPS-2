@@ -177,31 +177,58 @@ class AudioAnalysisService:
         return [self._public(profile) for profile in self._profiles().values() if profile['scope'] == scope]
 
     def _public(self, profile):
-        public = {key: value for key, value in profile.items() if key not in ('scope', 'source')}
+        private = ('scope', 'source', 'serverIdentity', 'recoveryRoot', 'recovered')
+        public = {key: value for key, value in profile.items() if key not in private}
         public['nextRunAt'] = self.app.schedule_service.next_audio_run(profile['id']) if profile['schedule'] else None
         return public
 
     @staticmethod
     def _recoverable(profiles, source, active, scope):
-        legacy_scope = legacy_server_scope(source, active)
-        if legacy_scope == scope:
-            return
+        identity = legacy_server_scope(source, active)
+        if scope == identity:
+            return ()
+        existing = {profile.get('recoveryRoot', profile['id']) for profile in profiles.values()
+                    if profile['scope'] == scope}
+        candidates = {}
         for profile in profiles.values():
-            if profile['source'] != source or profile['scope'] != legacy_scope or profile.get('recovered'):
+            root = profile.get('recoveryRoot', profile['id'])
+            if (root in existing or profile['source'] != source or profile.get('recovered')
+                    or profile.get('serverIdentity', profile['scope']) != identity):
                 continue
             try:
                 settings = normalize_profile(profile, active)
             except AudioAnalysisError:
                 continue
-            yield profile, settings
+            candidates[root] = (profile, settings)
+        return candidates.values()
+
+    def remember_connection(self, source):
+        """Attach a server identity to previously saved profiles while their account is active."""
+        media = media_service_for(self.app, source)
+        active = media.get_active_server()
+        if not active or not active.get('server'):
+            return
+        scope = server_scope(source, active, media)
+        identity = legacy_server_scope(source, active)
+        if scope == identity or media.get_active_server() is not active:
+            return
+        with self._lock:
+            profiles = self._profiles()
+            scoped = [profile for profile in profiles.values()
+                      if profile['scope'] == scope and not profile.get('serverIdentity')]
+            if scoped:
+                for profile in scoped:
+                    profile['serverIdentity'] = identity
+                config_store.put(PROFILES_KEY, profiles)
 
     def recoverable_count(self, source, active, scope):
-        return sum(1 for _ in self._recoverable(self._profiles(), source, active, scope))
+        return len(self._recoverable(self._profiles(), source, active, scope))
 
     def recover(self, source, active, scope):
         with self._lock:
             profiles = self._profiles()
             candidates = list(self._recoverable(profiles, source, active, scope))
+            identity = legacy_server_scope(source, active)
             names = {profile['name'].casefold() for profile in profiles.values() if profile['scope'] == scope}
             copies = []
             for old, settings in candidates:
@@ -213,14 +240,19 @@ class AudioAnalysisService:
                     index += 1
                 names.add(name.casefold())
                 profile = {**settings, 'name': name, 'id': uuid4().hex,
-                           'scope': scope, 'source': source, 'exclusions': {}}
-                old['recovered'] = True
+                           'scope': scope, 'source': source, 'exclusions': {}, 'serverIdentity': identity,
+                           'recoveryRoot': old.get('recoveryRoot', old['id'])}
+                legacy_id = None
+                if old['scope'] == identity:
+                    old['recovered'] = True
+                    legacy_id = old['id']
                 profiles[profile['id']] = profile
-                copies.append((old['id'], profile))
+                copies.append((legacy_id, profile))
             if copies:
                 config_store.put(PROFILES_KEY, profiles)
-            for old_id, profile in copies:
-                self.app.schedule_service.set_audio_schedule({'id': old_id, 'schedule': None})
+            for legacy_id, profile in copies:
+                if legacy_id:
+                    self.app.schedule_service.set_audio_schedule({'id': legacy_id, 'schedule': None})
                 if profile['schedule']:
                     self.app.schedule_service.set_audio_schedule(profile)
             return [self._public(profile) for _, profile in copies]
@@ -237,6 +269,7 @@ class AudioAnalysisService:
 
     def save(self, source, active, data, profile_id=None):
         scope = server_scope(source, active, media_service_for(self.app, source))
+        identity = legacy_server_scope(source, active)
         changes = normalize_profile(data, active)
         with self._lock:
             profiles = self._profiles()
@@ -252,6 +285,8 @@ class AudioAnalysisService:
                 profile_id = uuid4().hex
                 profile = {'id': profile_id, 'scope': scope, 'source': source, 'exclusions': {}}
             updated = {**profile, **changes}
+            if scope != identity:
+                updated['serverIdentity'] = identity
             profiles[profile_id] = updated
             config_store.put(PROFILES_KEY, profiles)
             if profile.get('schedule') != updated['schedule']:

@@ -268,6 +268,39 @@ class AudioProfileTests(TestCase):
                          [f"audio_scan_{recovered['id']}"])
         self.assertIn(result_key(old['id']), self.store)
 
+    def test_recovery_after_key_rotation_keeps_account_results_and_exclusions_separate(self):
+        schedule = {'preset': 'weekly', 'day': 'thu', 'hour': 5, 'minute': 30, 'zone': 'UTC'}
+        old_connection = ACTIVE | {'token': 'old-fixture-key'}
+        self.app.plex_service.get_active_server.return_value = old_connection
+        old = self.create({'schedule': schedule})
+        old_profile = self.store[PROFILES_KEY][old['id']]
+        old_profile.pop('serverIdentity')  # Simulate a profile saved before rotation recovery existed.
+        old_profile['exclusions'] = {'item/1': 'Private title'}
+        old_result = {'rows': [{'title': 'Private title', 'languages': ['fr'], 'missing': []}]}
+        self.store[result_key(old['id'])] = old_result
+        self.service.remember_connection('plex')
+
+        self.app.plex_service.get_active_server.return_value = old_connection | {'serverUrl': 'http://other.test'}
+        self.assertEqual(self.client.get(self.path).json['recoverableCount'], 0)
+        self.app.plex_service.get_active_server.return_value = old_connection | {'token': 'rotated-fixture-key'}
+        self.assertEqual(self.client.get(self.path).json['recoverableCount'], 1)
+        self.assertEqual(self.client.get(f"{self.path}/{old['id']}").json['errorKey'], 'audio.error.notFound')
+        copied = self.client.post(f'{self.path}/recover').json['profiles'][0]
+        self.assertEqual(copied['schedule'], schedule)
+        self.assertIsNotNone(copied['nextRunAt'])
+        self.assertEqual(copied['exclusions'], {})
+        self.assertNotIn('serverIdentity', copied)
+        self.assertIsNone(self.client.get(f"{self.path}/{copied['id']}").json['result'])
+        self.assertEqual(self.client.post(f'{self.path}/recover').json['profiles'], [])
+
+        self.app.plex_service.get_active_server.return_value = old_connection | {'token': 'third-fixture-key'}
+        self.assertEqual(self.client.get(self.path).json['recoverableCount'], 1)
+        self.app.plex_service.get_active_server.return_value = old_connection
+        self.assertEqual(self.client.get(self.path).json['recoverableCount'], 0)
+        status = self.client.get(f"{self.path}/{old['id']}").json
+        self.assertEqual(status['result'], old_result)
+        self.assertEqual(status['profile']['exclusions'], {'item/1': 'Private title'})
+
     @patch('app.services.audio_analysis.plex_items')
     def test_only_one_audio_scan_runs_and_a_queued_scan_can_be_cancelled(self, inventory):
         first = self.create()
