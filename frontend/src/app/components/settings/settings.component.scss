@@ -6,10 +6,6 @@
   margin-left: auto;
 }
 
-.transparent-tab {
-  background-color: transparent !important;
-}
-
 .nav-tabs .nav-link {
   color: #fff !important;
   border: 1px solid transparent;
@@ -28,4 +24,26 @@
 
 .nav-tabs {
   border-bottom-color: #444;
+}
+
+@media (max-width: 767.98px) {
+  .settings-page {
+    padding-bottom: 1.5rem;
+  }
+
+  .settings-picker {
+    padding: .25rem 0 .875rem;
+    border-bottom: 1px solid #444;
+
+    .form-label {
+      margin-bottom: .25rem;
+      color: #b5bbc1;
+      font-size: .875rem;
+      font-weight: 500;
+    }
+
+    .form-select {
+      min-height: 44px;
+    }
+  }
 }

@@ -1,64 +1,21 @@
-<div class="container darkBackground">
+<div class="container darkBackground settings-page">
   <h3 class="top-margin">{{ 'nav.settings' | translate }}</h3>
-  <ul class="nav nav-tabs">
-    <li class="nav-item">
-      <a class="nav-link transparent-tab regular-text"
-         routerLink="/settings/tmdb"
-         routerLinkActive="active">TMDB</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/imdb"
-         routerLinkActive="active">IMDb</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/tvdb"
-         routerLinkActive="active">TheTVDB</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/plex"
-         routerLinkActive="active">Plex</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/jellyfin"
-         routerLinkActive="active">Jellyfin</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/emby"
-         routerLinkActive="active">Emby</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/schedule"
-         routerLinkActive="active">{{ 'settings.schedule' | translate }}</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/notifications"
-         routerLinkActive="active">{{ 'settings.notifications' | translate }}</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/radarr"
-         routerLinkActive="active">Radarr</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/sonarr"
-         routerLinkActive="active">Sonarr</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text"
-         routerLink="/settings/user-preferences"
-         routerLinkActive="active">{{ 'settings.userPreferences' | translate }}</a>
-    </li>
-    <li class="nav-item">
-      <a class="nav-link regular-text" routerLink="/settings/updates" routerLinkActive="active">{{ 'settings.updates' | translate }}</a>
-    </li>
+  <div class="settings-picker d-md-none">
+    <label class="form-label" for="settings-section">{{ 'settings.section' | translate }}</label>
+    <select id="settings-section" class="form-select dark-select" data-bs-theme="dark"
+      [ngModel]="activeSection" (ngModelChange)="selectSection($event)">
+      @for (section of sections; track section.path) {
+        <option [value]="section.path">{{ section.label | translate }}</option>
+      }
+    </select>
+  </div>
+  <ul class="nav nav-tabs d-none d-md-flex">
+    @for (section of sections; track section.path) {
+      <li class="nav-item">
+        <a class="nav-link regular-text" [routerLink]="[section.path]"
+          routerLinkActive="active" ariaCurrentWhenActive="page">{{ section.label | translate }}</a>
+      </li>
+    }
   </ul>
   <div class="tab-content top-margin">
     <router-outlet></router-outlet>

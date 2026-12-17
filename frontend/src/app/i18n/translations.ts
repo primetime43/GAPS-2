@@ -439,6 +439,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'scheduleHistory.result': { en: 'Result', fr: 'Résultat' },
   'scheduleHistory.pageOf': { en: 'Page {{page}} of {{pages}}', fr: 'Page {{page}} sur {{pages}}' },
   'scheduleHistory.noHistory': { en: 'No scheduled scans recorded yet. Completed runs will appear here.', fr: 'Aucune analyse planifiée enregistrée. Les exécutions terminées apparaîtront ici.' },
+  'settings.section': { en: 'Section', fr: 'Rubrique' },
   'settings.schedule': { en: 'Schedule', fr: 'Planification' },
   'settings.notifications': { en: 'Notifications', fr: 'Notifications' },
   'settings.userPreferences': { en: 'User Preferences', fr: 'Préférences utilisateur' },
