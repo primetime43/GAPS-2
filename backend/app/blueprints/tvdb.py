@@ -1,7 +1,7 @@
 import logging
 from flask import Blueprint, jsonify, request, current_app
 from app.services import config_store
-from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache
+from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
 
 logger = logging.getLogger(__name__)
@@ -39,12 +39,8 @@ def get_config():
     cfg['tvdb_enabled'] = cfg['enabled']
     cfg['tmdb_enabled'] = bool(current_app.tmdb_service.api_key)
     cfg['selected_enabled'] = cfg['tmdb_enabled'] if provider == 'tmdb' else cfg['tvdb_enabled']
-    # Reveal the real secrets only when the UI explicitly asks (via the Show
-    # button); otherwise echo masked placeholders so casual reads don't leak them.
-    reveal = request.args.get('reveal', 'false').lower() == 'true'
-    if not reveal:
-        cfg['api_key'] = _MASK if cfg.get('api_key') else ''
-        cfg['pin'] = _MASK if cfg.get('pin') else ''
+    cfg['api_key'] = _MASK if cfg.get('api_key') else ''
+    cfg['pin'] = _MASK if cfg.get('pin') else ''
     return jsonify(cfg)
 
 
@@ -192,11 +188,9 @@ def scan_tv_gaps():
     if progress.get('status') == 'scanning':
         return jsonify(error='A scan is already in progress'), 409
 
-    service = _get_service(source)
-
     if fresh_scan and provider == 'tvdb':
         tvdb.clear_cache()
-    cache, error = load_library_cache(service, names, 'tv', refresh=True)
+    cache, error = load_scan_library_cache(current_app, source, names, 'tv')
     if error:
         return jsonify(error=error), 502
     owned_shows, owned_ids = collect_tv_inventory(cache, names, provider)

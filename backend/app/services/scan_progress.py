@@ -21,6 +21,7 @@ it cannot change the manual scan's progress. A real (int) generation is guarded
 import threading
 
 from app.services import config_store
+from app.services.media_servers import scan_scope
 
 
 class ScanProgressTracker:
@@ -32,8 +33,10 @@ class ScanProgressTracker:
         self._seed_provider = seed_provider
         self._lock = threading.Lock()
         self._generation = 0
+        self._scope = scan_scope.get()
         self._progress = self._initial_progress()
         self._completed = dict(self._progress)
+        self._completed_scope = self._scope
 
     def _base_progress(self) -> dict:
         """A fresh idle progress dict with the media-specific fields reset."""
@@ -74,14 +77,16 @@ class ScanProgressTracker:
     def snapshot(self) -> dict:
         """A copy of the current progress dict, safe to hand to a request."""
         with self._lock:
-            return dict(self._progress)
+            if self._scope == scan_scope.get():
+                return dict(self._progress)
+        return self.completed_snapshot
 
     @property
     def completed_snapshot(self) -> dict:
         """Return the latest successful scan independently of current progress."""
         persisted = self._initial_progress()
         with self._lock:
-            if self._completed['status'] == 'done' and (
+            if self._completed_scope == scan_scope.get() and self._completed['status'] == 'done' and (
                 persisted['status'] != 'done'
                 or (self._completed['completed_at'] or '') >= (persisted['completed_at'] or '')
             ):
@@ -93,6 +98,7 @@ class ScanProgressTracker:
         first so any still-winding-down previous scan stops and is ignored."""
         with self._lock:
             self._generation += 1
+            self._scope = scan_scope.get()
             self._progress = self._base_progress()
             self._progress.update({
                 'status': 'scanning',
@@ -105,7 +111,7 @@ class ScanProgressTracker:
     def cancel(self) -> bool:
         """Stop the running scan. Returns True if one was running."""
         with self._lock:
-            if self._progress['status'] != 'scanning':
+            if self._scope != scan_scope.get() or self._progress['status'] != 'scanning':
                 return False
             self._generation += 1
             self._progress = self._base_progress()
@@ -138,6 +144,7 @@ class ScanProgressTracker:
             self._progress['completed_at'] = completed_at
             self._progress['status'] = 'done'
             self._completed = dict(self._progress)
+            self._completed_scope = self._scope
             return True
 
     def fail(self, generation: int, error: str) -> bool:

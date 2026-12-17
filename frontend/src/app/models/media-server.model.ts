@@ -5,6 +5,7 @@ export interface MediaLibrary {
 
 export interface ActiveServerResponse {
   server: string;
-  token: string;
+  hasToken?: boolean;
+  server_url?: string;
   libraries: MediaLibrary[];
 }

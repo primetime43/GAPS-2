@@ -3,34 +3,33 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve --proxy-config proxy.conf.json",
+    "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },
   "private": true,
   "overrides": {
-    "http-proxy": "npm:http-proxy-3@^1.23.3"
+    "tar": "8.0.2"
   },
   "dependencies": {
-    "@angular/common": "^19.2.19",
-    "@angular/compiler": "^19.2.19",
-    "@angular/core": "^19.2.19",
-    "@angular/forms": "^19.2.19",
-    "@angular/platform-browser": "^19.2.19",
-    "@angular/platform-browser-dynamic": "^19.2.19",
-    "@angular/router": "^19.2.19",
+    "@angular/common": "21.2.27",
+    "@angular/compiler": "21.2.27",
+    "@angular/core": "21.2.27",
+    "@angular/forms": "21.2.27",
+    "@angular/platform-browser": "21.2.27",
+    "@angular/platform-browser-dynamic": "21.2.27",
+    "@angular/router": "21.2.27",
     "bootstrap": "^5.3.1",
     "marked": "^17.0.4",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zone.js": "~0.15.1"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "^19.2.22",
-    "@angular/cli": "~19.2.22",
-    "@angular/compiler-cli": "^19.2.19",
+    "@angular/cli": "21.2.33",
+    "@angular/compiler-cli": "21.2.27",
     "@types/jasmine": "~4.3.0",
     "jasmine-core": "~4.6.0",
     "karma": "~6.4.0",
@@ -38,6 +37,7 @@
     "karma-coverage": "~2.2.0",
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
-    "typescript": "~5.8.3"
+    "typescript": "5.9.3",
+    "@angular/build": "21.2.33"
   }
 }

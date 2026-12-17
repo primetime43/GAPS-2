@@ -13,7 +13,7 @@ echo === Setting up Backend ===
 REM Check Python
 where python >nul 2>&1
 if %errorlevel% neq 0 (
-    echo ERROR: Python not found. Please install Python 3.9+
+    echo ERROR: Python not found. Please install Python 3.11 or later.
     exit /b 1
 )
 
@@ -34,7 +34,7 @@ echo === Setting up Frontend ===
 REM Check Node
 where node >nul 2>&1
 if %errorlevel% neq 0 (
-    echo ERROR: Node.js not found. Please install Node.js 20+
+    echo ERROR: Node.js not found. Please install Node.js 24 LTS.
     exit /b 1
 )
 
@@ -42,7 +42,7 @@ REM Install Node deps if needed
 if not exist "%FRONTEND_DIR%\node_modules" (
     echo Installing Node dependencies...
     cd /d "%FRONTEND_DIR%"
-    call npm install
+    call npm ci
 )
 
 echo.

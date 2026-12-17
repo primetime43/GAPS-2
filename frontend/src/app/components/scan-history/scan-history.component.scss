@@ -146,8 +146,8 @@
 
 .table-wrapper {
   overflow-x: auto;
-  border: 1px solid #333;
-  border-radius: 6px;
+  border: 1px solid var(--result-table-border);
+  border-radius: var(--result-table-radius);
 }
 
 .history-table {

@@ -8,6 +8,7 @@ from requests.exceptions import RequestException
 from app.services import config_store
 from app.services.poster_urls import poster_url
 
+AUDIO_ITEM_LIMIT = 100_000
 
 class AudioInventoryError(Exception):
     pass
@@ -42,8 +43,12 @@ def plex_items(service, library, kind, *, report_total=lambda _: None):
     section = server.library.section(library)
     base = active.get('serverUrl') or server._baseurl
     machine_id = getattr(server, 'machineIdentifier', None)
-    shows = {} if kind == 'movie' else {str(show.ratingKey): show for show in section.search(libtype='show')}
-    items = section.search(libtype='movie' if kind == 'movie' else 'episode')
+    shows = {} if kind == 'movie' else {
+        str(show.ratingKey): show for show in section.search(libtype='show', maxresults=AUDIO_ITEM_LIMIT)
+    }
+    items = section.search(libtype='movie' if kind == 'movie' else 'episode', maxresults=AUDIO_ITEM_LIMIT + 1)
+    if len(items) > AUDIO_ITEM_LIMIT:
+        raise AudioInventoryError('The library exceeds the audio scan item limit.')
     report_total(len(items))
     collection_posters = {}
     if kind == 'movie' and items:
@@ -110,7 +115,7 @@ class ItemAudioInventory:
         items, status = self.service._fetch_all_items(self.url, {
             'IncludeItemTypes': kind, 'Recursive': 'true', 'ExcludeLocationTypes': 'Virtual',
             'EnableUserData': 'false', 'CollapseBoxSetItems': 'false', **params,
-        }, self.timeout)
+        }, self.timeout, max_items=AUDIO_ITEM_LIMIT)
         if status is not None:
             raise AudioInventoryError(f'Media server {kind} request failed (HTTP {status}).')
         return [item for item in items if item.get('Id') and item.get('LocationType') != 'Virtual'

@@ -1,6 +1,5 @@
-import logging
 import os
-from flask import Flask, send_from_directory
+from flask import Flask, g, request, send_from_directory
 from flask_cors import CORS
 
 
@@ -14,12 +13,8 @@ def create_app(config_name=None):
 
     CORS(app)
 
-    # Set up buffered log handler so the UI can display logs
-    from app.services.log_handler import log_handler
-    log_handler.setFormatter(logging.Formatter('%(name)s - %(message)s'))
-    root_logger = logging.getLogger()
-    root_logger.addHandler(log_handler)
-    root_logger.setLevel(logging.DEBUG)
+    from app.services.log_handler import configure_logging
+    configure_logging(production=config_name == 'production')
 
     # Initialize services and store on app
     from app.services.plex_service import PlexService
@@ -91,6 +86,21 @@ def create_app(config_name=None):
     app.register_blueprint(updates_bp, url_prefix='/api/updates')
     app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
     app.register_blueprint(audio_analysis_bp, url_prefix='/api/audio-analysis')
+
+    from app.services.media_servers import DISCONNECTED_SCAN_SCOPE, active_scan_scope, scan_scope
+
+    @app.before_request
+    def bind_scan_scope():
+        if request.blueprint in ('recommendations', 'tvdb', 'scan_history', 'schedule', 'actors'):
+            payload = request.get_json(silent=True)
+            source = request.args.get('source') or (payload.get('source') if isinstance(payload, dict) else None)
+            g.scan_scope_token = scan_scope.set(active_scan_scope(app, source) or DISCONNECTED_SCAN_SCOPE)
+
+    @app.teardown_request
+    def reset_scan_scope(_error):
+        token = g.pop('scan_scope_token', None)
+        if token is not None:
+            scan_scope.reset(token)
 
     # In production, serve Angular dist
     backend_dir = os.path.dirname(os.path.dirname(__file__))

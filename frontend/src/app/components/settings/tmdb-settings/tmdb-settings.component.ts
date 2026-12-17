@@ -30,9 +30,6 @@ export class TmdbSettingsComponent implements OnInit {
     this.tmdbService.getStatus().subscribe({
       next: (status) => {
         this.hasKey = status.hasKey;
-        if (status.apiKey) {
-          this.tmdbForm.patchValue({ movieDbApiKey: status.apiKey });
-        }
       },
       error: () => {}
     });
@@ -40,7 +37,7 @@ export class TmdbSettingsComponent implements OnInit {
 
   testTmdbKey(): void {
     const apiKey = this.tmdbForm.get('movieDbApiKey')?.value;
-    if (!apiKey) {
+    if (!apiKey && !this.hasKey) {
       this.showMessage('Please enter an API key first.', 'error');
       return;
     }
@@ -72,12 +69,29 @@ export class TmdbSettingsComponent implements OnInit {
     this.tmdbService.saveApiKey(apiKey).subscribe({
       next: (res) => {
         this.hasKey = true;
+        this.tmdbForm.reset({ movieDbApiKey: '' });
         this.showMessage(res.message || 'API key saved successfully!', 'success');
         this.saving = false;
       },
       error: (err) => {
         const msg = err.error?.message || err.error?.error || 'Failed to save API key.';
         this.showMessage(msg, 'error');
+        this.saving = false;
+      }
+    });
+  }
+
+  clearTmdbKey(): void {
+    this.saving = true;
+    this.tmdbService.clearApiKey().subscribe({
+      next: () => {
+        this.hasKey = false;
+        this.tmdbForm.reset({ movieDbApiKey: '' });
+        this.clearMessage();
+        this.saving = false;
+      },
+      error: () => {
+        this.showMessage('Could not remove the TMDB API key.', 'error');
         this.saving = false;
       }
     });

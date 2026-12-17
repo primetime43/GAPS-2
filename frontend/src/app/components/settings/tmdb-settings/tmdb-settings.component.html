@@ -44,5 +44,8 @@
     <button class="btn btn-primary" type="button" (click)="saveTmdbKey()" [disabled]="testing || saving">
       {{ (saving ? 'common.saving' : 'common.save') | translate }}
     </button>
+    <button *ngIf="hasKey" class="btn btn-outline-danger ms-2" type="button" (click)="clearTmdbKey()" [disabled]="testing || saving">
+      {{ 'common.remove' | translate }}
+    </button>
   </form>
 </div>

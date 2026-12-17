@@ -1,3 +1,5 @@
+import type { MediaLibrary } from './media-server.model';
+
 export { MediaLibrary as PlexLibrary, ActiveServerResponse } from './media-server.model';
 
 export interface PlexAuthResponse {
@@ -6,8 +8,14 @@ export interface PlexAuthResponse {
 
 export interface PlexServersResponse {
   servers: string[];
-  token: string;
   serverConnections?: { [name: string]: PlexConnection[] };
+}
+
+export interface PlexSaveRequest {
+  server: string;
+  libraries: MediaLibrary[];
+  serverUrl?: string;
+  token?: string;
 }
 
 export interface PlexConnection {

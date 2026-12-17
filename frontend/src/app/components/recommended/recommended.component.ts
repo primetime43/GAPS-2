@@ -1657,10 +1657,23 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
       || g.groupName.toLowerCase().includes(query);
     const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
-    const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id) && matchesLibrary(g) && matchesSearch(g));
-    this.exclusionCount = exclusions.length;
+    const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id));
+    const represented = new Set(exclusions.map(entry => entry.id));
+    const useTvdb = isTv && this.tvProvider === 'tvdb';
+    const provider = useTvdb ? 'TheTVDB' : 'TMDB';
+    const fallbackGroup = this.i18n.translate('discovery.exclusionsOutsideResults');
+    for (const id of this.ignoredIds) {
+      if (represented.has(id)) continue;
+      exclusions.push({
+        id, name: `${provider} #${id}`, groupName: fallbackGroup, year: '', posterUrl: null, overview: '',
+        owned: false, radarrEligible: false, sonarrEligible: false,
+        externalUrl: useTvdb ? `https://thetvdb.com/dereferrer/series/${id}`
+          : `https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/${id}`,
+      });
+    }
+    this.exclusionCount = exclusions.filter(matchesSearch).length;
     let filtered = scoped.filter(g => !this.ignoredIds.has(g.id));
-    if (isTv) this.tvResultCount = filtered.filter(matchesSearch).length;
+    this.tvResultCount = filtered.filter(matchesSearch).length;
     if (this.showExclusions) {
       filtered = exclusions;
     } else if (this.view === 'owned') {
@@ -1674,7 +1687,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // while "Missing (N)" still reports the unfiltered total.
     const matchesGenre = (g: Gap) =>
       this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
-    this.ownedCount = scoped.filter(g => g.owned && matchesGenre(g) && matchesSearch(g)).length;
+    this.ownedCount = scoped.filter(g => g.owned && !this.ignoredIds.has(g.id) && matchesGenre(g) && matchesSearch(g)).length;
     const missing = scoped.filter(g =>
       !g.owned
       && !this.ignoredIds.has(g.id)

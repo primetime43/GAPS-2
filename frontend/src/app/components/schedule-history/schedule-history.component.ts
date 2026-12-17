@@ -3,6 +3,7 @@ import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from
 import { FormsModule } from '@angular/forms';
 import { ScheduleLastRun, SCHEDULE_LABELS } from '../../services/schedule.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 interface TrendPoint {
   run: ScheduleLastRun;
@@ -22,7 +23,7 @@ interface TrendSeries {
 @Component({
   selector: 'app-schedule-history',
   standalone: true,
-  imports: [CommonModule, FormsModule, TranslatePipe],
+  imports: [CommonModule, FormsModule, TranslatePipe, ResultPaginationComponent],
   templateUrl: './schedule-history.component.html',
   styleUrls: ['./schedule-history.component.scss'],
 })
@@ -61,10 +62,7 @@ export class ScheduleHistoryComponent implements OnChanges {
   get validLimit(): boolean {
     return Number.isInteger(this.draftLimit) && this.draftLimit >= 10 && this.draftLimit <= 500;
   }
-  get pageCount(): number { return Math.max(1, Math.ceil(this.filteredRuns.length / this.pageSize)); }
   get pageRows(): ScheduleLastRun[] { return this.filteredRuns.slice((this.page - 1) * this.pageSize, this.page * this.pageSize); }
-  get firstRow(): number { return this.filteredRuns.length ? (this.page - 1) * this.pageSize + 1 : 0; }
-  get lastRow(): number { return Math.min(this.page * this.pageSize, this.filteredRuns.length); }
 
   saveLimit(): void {
     if (this.validLimit && !this.saving) this.retentionChange.emit(this.draftLimit);

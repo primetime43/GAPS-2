@@ -24,8 +24,8 @@ def handle_scan_error(error):
 
 @tv_completeness_bp.route('', methods=['GET'])
 def get_status():
-    source, _, active = _connection()
-    return jsonify(current_app.tv_completeness_service.status(server_scope(source, active)))
+    source, media, active = _connection()
+    return jsonify(current_app.tv_completeness_service.status(server_scope(source, active, media)))
 
 
 @tv_completeness_bp.route('/scan', methods=['POST'])
@@ -41,7 +41,7 @@ def start_scan():
 
 @tv_completeness_bp.route('/exclusions', methods=['PUT'])
 def set_exclusion():
-    source, _, active = _connection()
+    source, media, active = _connection()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error='Invalid exclusion.'), 400
@@ -51,5 +51,5 @@ def set_exclusion():
             or (episode is not None and (season is None or type(episode) is not int or episode < 0))):
         return jsonify(error='Invalid show, season, or episode exclusion.'), 400
     return jsonify(current_app.tv_completeness_service.set_exclusion(
-        server_scope(source, active), tmdb_id, season, episode, exclude,
+        server_scope(source, active, media), tmdb_id, season, episode, exclude,
     ))

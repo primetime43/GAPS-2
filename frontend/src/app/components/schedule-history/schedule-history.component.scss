@@ -17,4 +17,8 @@
   li { display: flex; align-items: flex-start; gap: .5rem; font-size: 13px; }
 }
 .legend-swatch { width: 16px; height: 4px; margin-top: .5rem; flex-shrink: 0; }
-.history-table { font-size: 13px; td, th { padding: .45rem .35rem; } }
+.table-responsive {
+  border: 1px solid var(--result-table-border);
+  border-radius: var(--result-table-radius);
+}
+.history-table { margin-bottom: 0; font-size: 13px; td, th { padding: .45rem .35rem; } }

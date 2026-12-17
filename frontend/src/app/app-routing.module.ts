@@ -4,7 +4,6 @@ import { RouterModule, Routes } from '@angular/router';
 import { RecommendedComponent } from './components/recommended/recommended.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
-import { AboutComponent } from './components/about/about.component';
 import { LogsComponent } from './components/logs/logs.component';
 import { ScanHistoryComponent } from './components/scan-history/scan-history.component';
 import { TvCompletenessComponent } from './components/tv-completeness/tv-completeness.component';
@@ -33,7 +32,7 @@ const routes: Routes = [
     .then(module => module.AudioAnalysisComponent) },
   { path: 'similar', component: SimilarComponent },
   { path: 'actors', component: ActorsComponent, data: { reuse: true } },
-  { path: 'about', component: AboutComponent },
+  { path: 'about', loadComponent: () => import('./components/about/about.component').then(module => module.AboutComponent) },
   { path: 'logs', component: LogsComponent },
   { path: 'scan-history', component: ScanHistoryComponent },
   { path: 'settings', component: SettingsComponent, children: [

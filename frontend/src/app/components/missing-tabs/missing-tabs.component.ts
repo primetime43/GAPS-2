@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 
@@ -8,15 +8,10 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
   template: `
     <nav class="btn-group btn-group-sm segmented-control mb-3" [attr.aria-label]="'discovery.mediaType' | translate">
       @for (tab of tabs; track tab.type) {
-        @if (active() === 'episodes') {
-          <a class="btn btn-outline-secondary" routerLink="/recommended" [queryParams]="{ type: tab.type }">
-            {{ tab.label | translate }}
-          </a>
-        } @else {
-          <button type="button" class="btn" [class.btn-primary]="active() === tab.type"
-                  [class.btn-outline-secondary]="active() !== tab.type" [attr.aria-pressed]="active() === tab.type"
-                  [disabled]="disabled()" (click)="mediaChange.emit(tab.type)">{{ tab.label | translate }}</button>
-        }
+        <a class="btn" [routerLink]="disabled() ? null : '/recommended'" [queryParams]="{ type: tab.type }"
+           [class.btn-primary]="active() === tab.type" [class.btn-outline-secondary]="active() !== tab.type"
+           [class.disabled]="disabled()" [attr.aria-disabled]="disabled() ? 'true' : null"
+           [attr.aria-current]="active() === tab.type ? 'page' : null">{{ tab.label | translate }}</a>
       }
       <a class="btn" routerLink="/tv-completeness" [class.btn-primary]="active() === 'episodes'"
          [class.btn-outline-secondary]="active() !== 'episodes'"
@@ -27,7 +22,6 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
 export class MissingTabsComponent {
   readonly active = input.required<'movie' | 'tv' | 'episodes'>();
   readonly disabled = input(false);
-  readonly mediaChange = output<'movie' | 'tv'>();
   readonly tabs = [
     { type: 'movie', label: 'discovery.movies' },
     { type: 'tv', label: 'discovery.tvShows' },

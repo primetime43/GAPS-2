@@ -69,6 +69,7 @@ export class AudioAnalysisComponent {
   showFilters = false;
   error = '';
   showExclusions = false;
+  exclusionPage = 1;
   languageSearch = '';
   languageMatches: AudioLanguage[] = [];
   languageSearchStatus = '';
@@ -124,6 +125,11 @@ export class AudioAnalysisComponent {
     return Object.entries(this.exclusions).sort((a, b) => a[1].localeCompare(b[1]));
   }
 
+  get exclusionPageEntries(): [string, string][] {
+    const start = (this.exclusionPage - 1) * this.pageSize;
+    return this.exclusionEntries.slice(start, start + this.pageSize);
+  }
+
   get advancedFilterCount(): number {
     const filters = this.filters;
     return [filters.library, filters.available, filters.missing, filters.languageCount !== null,
@@ -165,6 +171,7 @@ export class AudioAnalysisComponent {
     this.exclusions = {};
     this.findLanguages('');
     this.showExclusions = false;
+    this.exclusionPage = 1;
     this.confirmDelete = false;
     this.openGroups.clear();
     this.openSeasons.clear();
@@ -317,6 +324,7 @@ export class AudioAnalysisComponent {
     this.api.exclude(this.server.source, this.id, key, excluded).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: exclusions => {
         this.exclusions = exclusions;
+        this.exclusionPage = Math.min(this.exclusionPage, Math.max(1, Math.ceil(Object.keys(exclusions).length / this.pageSize)));
         this.busy = false;
         this.rebuild();
       },

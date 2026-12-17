@@ -1,6 +1,8 @@
 """Saved audio scan profiles and their last successful library snapshots."""
+import json
 import logging
 import threading
+from collections import deque
 from datetime import datetime, timezone
 from functools import lru_cache
 from uuid import uuid4
@@ -9,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import pycountry
 
 from app.services import config_store
-from app.services.audio_inventory import AudioInventoryError, ItemAudioInventory, plex_items
+from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import server_scope
 
@@ -17,6 +19,8 @@ logger = logging.getLogger(__name__)
 PROFILES_KEY = 'audio_scan_profiles'
 SOURCES = ('plex', 'jellyfin', 'emby')
 LIBRARY_TYPES = {'movie': ('movie', 'movies'), 'tv': ('show', 'tvshows')}
+MAX_QUEUED_SCANS = 16
+MAX_RESULT_BYTES = 32 * 1024 * 1024
 
 
 def result_key(profile_id):
@@ -163,6 +167,8 @@ class AudioAnalysisService:
         self.app = app
         self._lock = threading.RLock()
         self._running = {}
+        self._pending = deque()
+        self._worker_running = False
         self._errors = {}
 
     def _profiles(self):
@@ -187,7 +193,7 @@ class AudioAnalysisService:
         return profile
 
     def save(self, source, active, data, profile_id=None):
-        scope = server_scope(source, active)
+        scope = server_scope(source, active, media_service_for(self.app, source))
         changes = normalize_profile(data, active)
         with self._lock:
             profiles = self._profiles()
@@ -257,34 +263,57 @@ class AudioAnalysisService:
             return profile['exclusions']
 
     def start(self, source, active, profile_id, *, scheduled=False):
-        scope = server_scope(source, active)
+        scope = server_scope(source, active, media_service_for(self.app, source))
         with self._lock:
             profile = self._profile(self._profiles(), scope, profile_id)
             if profile_id in self._running:
                 raise AudioAnalysisError('This configuration already has a scan in progress.', 'alreadyRunning')
+            if len(self._pending) >= MAX_QUEUED_SCANS:
+                raise AudioAnalysisError('The audio scan queue is full.', 'queueFull')
             settings = normalize_profile(profile, active)
+            job = (source, scope, profile_id, settings, 'scheduled' if scheduled else 'manual')
             self._running[profile_id] = {
-                'startedAt': datetime.now(timezone.utc).isoformat(), 'processed': 0,
+                'startedAt': None, 'processed': 0,
                 'total': len(settings['libraries']), 'library': '', 'itemsProcessed': 0,
                 'libraryItemsProcessed': 0, 'libraryItemsTotal': None, 'cancelling': False,
-                'phase': 'library',
+                'phase': 'queued',
             }
             self._errors.pop(profile_id, None)
-        if scheduled:
-            self._run(source, scope, profile_id, settings, 'scheduled')
-            return
-        try:
-            threading.Thread(target=self._run, args=(source, scope, profile_id, settings, 'manual'), daemon=True).start()
-        except RuntimeError:
+            if self._worker_running:
+                self._pending.append(job)
+                return
+            self._worker_running = True
+            if not scheduled:
+                try:
+                    threading.Thread(target=self._drain, args=(job,), daemon=True).start()
+                except RuntimeError:
+                    self._worker_running = False
+                    self._running.pop(profile_id, None)
+                    raise AudioAnalysisError('Could not start the audio scan.', 'start') from None
+                return
+        self._drain(job)
+
+    def _drain(self, job):
+        while job is not None:
             with self._lock:
-                self._running.pop(profile_id, None)
-            raise AudioAnalysisError('Could not start the audio scan.', 'start')
+                self._running[job[2]].update(phase='library', startedAt=datetime.now(timezone.utc).isoformat())
+            self._run(*job)
+            with self._lock:
+                job = self._pending.popleft() if self._pending else None
+                if job is None:
+                    self._worker_running = False
 
     def cancel(self, scope, profile_id):
         with self._lock:
             self._profile(self._profiles(), scope, profile_id)
             progress = self._running.get(profile_id)
             if progress and not progress.get('committed'):
+                queued = next((job for job in self._pending if job[2] == profile_id), None)
+                if queued:
+                    self._record_run(profile_id, queued[4], 'cancelled')
+                    self._pending.remove(queued)
+                    self._running.pop(profile_id)
+                    return
                 progress['cancelling'] = True
 
     def _check_cancelled(self, profile_id):
@@ -311,7 +340,7 @@ class AudioAnalysisService:
         source = profile['source']
         media = media_service_for(self.app, source)
         active = media.get_active_server()
-        if active and server_scope(source, active) == profile['scope']:
+        if active and server_scope(source, active, media) == profile['scope']:
             try:
                 self.start(source, active, profile_id, scheduled=True)
             except AudioAnalysisError as error:
@@ -330,6 +359,7 @@ class AudioAnalysisService:
         kind = settings['kind']
         outcome = 'failed'
         failure = None
+        bytes_written = 0
 
         def report_total(total):
             with self._lock:
@@ -350,7 +380,12 @@ class AudioAnalysisService:
                          else inventory.library_items(library, kind, report_total=report_total))
                 for row in items:
                     self._check_cancelled(profile_id)
+                    if len(rows) >= AUDIO_ITEM_LIMIT:
+                        raise AudioAnalysisError('Too many items to scan together. Select fewer libraries.', 'resultLimit')
                     row.update(classify_versions(row.pop('versions'), settings))
+                    bytes_written += len(json.dumps(row, ensure_ascii=True))
+                    if bytes_written > MAX_RESULT_BYTES:
+                        raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
                     rows.append(row)
                     with self._lock:
                         progress = self._running[profile_id]
@@ -364,6 +399,9 @@ class AudioAnalysisService:
                                            check_cancelled=lambda: self._check_cancelled(profile_id))
                 for row in rows:
                     row['collections'] = inventory.collections.get(row['id'], [])
+                    bytes_written += len(json.dumps(row['collections'], ensure_ascii=True))
+                    if bytes_written > MAX_RESULT_BYTES:
+                        raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
             if not self._same_server(media, source, scope):
                 raise AudioAnalysisError('The active media server changed during the scan.', 'serverChanged')
             result = {
@@ -403,7 +441,7 @@ class AudioAnalysisService:
     @staticmethod
     def _same_server(media, source, scope):
         active = media.get_active_server()
-        return active is not None and server_scope(source, active) == scope
+        return active is not None and server_scope(source, active, media) == scope
 
 
 def exclusion_labels(result):

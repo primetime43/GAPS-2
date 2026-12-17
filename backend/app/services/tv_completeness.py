@@ -1,10 +1,10 @@
-import hashlib
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from app.services import config_store
+from app.services.media_servers import server_scope
 
 logger = logging.getLogger(__name__)
 RESULTS_KEY = 'tv_completeness_results'
@@ -13,11 +13,6 @@ EXCLUSIONS_KEY = 'tv_completeness_exclusions'
 
 class CompletenessError(Exception):
     pass
-
-
-def server_scope(source, active):
-    url = (active.get('serverUrl') or active.get('server_url') or '').rstrip('/')
-    return hashlib.sha256(f"{source}\n{active['server']}\n{url}".encode()).hexdigest()
 
 
 def exclusion_key(tmdb_id, season=None, episode=None):
@@ -108,9 +103,9 @@ class TvCompletenessService:
             self._progress[scope] = {'processed': 0, 'total': 0, 'currentShow': ''}
 
     def start(self, source, media, active, libraries):
-        scope = server_scope(source, active)
+        scope = server_scope(source, active, media)
         self._begin(scope)
-        worker = threading.Thread(target=self._run, args=(scope, media, active, libraries), daemon=True)
+        worker = threading.Thread(target=self._run, args=(source, scope, media, active, libraries), daemon=True)
         try:
             worker.start()
         except RuntimeError:
@@ -119,9 +114,9 @@ class TvCompletenessService:
             raise
 
     def run_scheduled(self, source, media, active, libraries):
-        scope = server_scope(source, active)
+        scope = server_scope(source, active, media)
         self._begin(scope)
-        return self._run(scope, media, active, libraries)
+        return self._run(source, scope, media, active, libraries)
 
     def status(self, scope):
         with self._lock:
@@ -161,9 +156,12 @@ class TvCompletenessService:
             config_store.put(EXCLUSIONS_KEY, all_exclusions)
         return self.status(scope)
 
-    def _run(self, scope, media, active, libraries):
+    def _run(self, source, scope, media, active, libraries):
         try:
             result = self._scan(scope, media, active, libraries)
+            current = media.get_active_server()
+            if not current or server_scope(source, current, media) != scope:
+                raise CompletenessError('The active media server changed during the scan.')
             with self._lock:
                 results = config_store.get(RESULTS_KEY, {})
                 results[scope] = result

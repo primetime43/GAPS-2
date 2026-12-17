@@ -215,7 +215,9 @@
               <p class="mb-1">{{ 'audio.cancelling' | translate }}</p>
             } @else {
               <p class="mb-1">
-                @if (scan.phase === 'collections') {
+                @if (scan.phase === 'queued') {
+                  {{ 'audio.queued' | translate }}
+                } @else if (scan.phase === 'collections') {
                   {{ 'audio.checkingCollections' | translate }}
                 } @else {
                   {{ 'audio.scanProgress' | translate:{ library: scan.library || ('audio.selectedLibraries' | translate), processed: scan.processed, total: scan.total } }}
@@ -304,7 +306,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  @for (entry of exclusionEntries; track entry[0]) {
+                  @for (entry of exclusionPageEntries; track entry[0]) {
                     <tr>
                       <td>{{ exclusionLabel(entry) }}</td>
                       <td class="text-end">
@@ -317,6 +319,10 @@
                   }
                 </tbody>
               </table>
+            </div>
+            <div class="mt-3">
+              <app-result-pagination [total]="exclusionEntries.length" [pageSize]="pageSize" [page]="exclusionPage"
+                                     (pageChange)="exclusionPage = $event; resultsTop.scrollIntoView({ block: 'start' })"></app-result-pagination>
             </div>
           } @else {
             <p class="text-muted">{{ 'audio.noIgnoredItems' | translate }}</p>

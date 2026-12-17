@@ -128,13 +128,13 @@ class JellyfinAuthTests(unittest.TestCase):
             with self.subTest(source=source):
                 upstream = self.response({})
                 upstream.headers = {'Content-Type': 'image/jpeg'}
-                upstream.iter_content.return_value = iter([b'poster'])
+                upstream.iter_content.return_value = iter([b'\xff\xd8\xffposter'])
                 get.return_value = upstream
                 response = self.client.get(
                     f'/api/libraries/image-proxy?source={source}&itemId=movie-id',
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.data, b'poster')
+                self.assertEqual(response.data, b'\xff\xd8\xffposter')
                 self.assertEqual(get.call_args.kwargs['headers'], headers)
                 self.assertNotIn('key', get.call_args.args[0])
                 upstream.close.assert_called_once()

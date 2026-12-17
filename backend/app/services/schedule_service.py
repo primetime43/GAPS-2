@@ -7,7 +7,10 @@ from tzlocal import get_localzone
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from app.services import config_store, scan_history
-from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache
+from app.services.media_servers import (
+    DISCONNECTED_SCAN_SCOPE, active_scan_scope, collect_tv_inventory,
+    load_scan_library_cache, media_service_for, scan_scope,
+)
 from app.services.tv_completeness import CompletenessError
 
 logger = logging.getLogger(__name__)
@@ -169,7 +172,7 @@ class ScheduleService:
             libraries = self._block_libraries(cfg.get('movie', {}))
             source = cfg.get('movie', {}).get('source', cfg.get('source', 'plex'))
             if libraries:
-                self._run_movie_scan(libraries, source)
+                self._run_for_connection(self._run_movie_scan, libraries, source)
 
     def _run_tv_scan_job(self):
         if not self._app:
@@ -180,7 +183,7 @@ class ScheduleService:
             libraries = self._block_libraries(cfg.get('tv', {}))
             source = cfg.get('tv', {}).get('source', cfg.get('source', 'plex'))
             if libraries:
-                self._run_tv_scan(libraries, source)
+                self._run_for_connection(self._run_tv_scan, libraries, source)
 
     def _run_episode_scan_job(self):
         with self._app.app_context():
@@ -190,25 +193,35 @@ class ScheduleService:
             if not libraries:
                 return
             source = block.get('source', cfg.get('source', 'plex'))
-            media = self._get_media_service(source)
-            active = media.get_active_server() or {}
-            server = active.get('server', '')
-            context = dict(libraries=libraries, source=source, server=server, media_type='episodes')
-            try:
-                if not server:
-                    raise CompletenessError('No active media server.')
-                result, error = self._app.tv_completeness_service.run_scheduled(source, media, active, libraries)
-            except CompletenessError as error:
-                self._record_last_run(status='skipped', message=str(error), **context)
-                return
-            if error:
-                self._record_last_run(status='error', message=error, **context)
-                return
-            count = result['incompleteCount']
-            unchecked = result['uncheckedCount']
-            self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
-                                  message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
-            self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
+            self._run_for_connection(self._run_episode_scan, libraries, source)
+
+    def _run_for_connection(self, scan, libraries, source):
+        token = scan_scope.set(active_scan_scope(self._app, source) or DISCONNECTED_SCAN_SCOPE)
+        try:
+            scan(libraries, source)
+        finally:
+            scan_scope.reset(token)
+
+    def _run_episode_scan(self, libraries, source):
+        media = self._get_media_service(source)
+        active = media.get_active_server() or {}
+        server = active.get('server', '')
+        context = dict(libraries=libraries, source=source, server=server, media_type='episodes')
+        try:
+            if not server:
+                raise CompletenessError('No active media server.')
+            result, error = self._app.tv_completeness_service.run_scheduled(source, media, active, libraries)
+        except CompletenessError as error:
+            self._record_last_run(status='skipped', message=str(error), **context)
+            return
+        if error:
+            self._record_last_run(status='error', message=error, **context)
+            return
+        count = result['incompleteCount']
+        unchecked = result['uncheckedCount']
+        self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
+                              message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
+        self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
 
     def _run_movie_scan(self, library_names: list[str], source: str):
         label = ', '.join(library_names)
@@ -232,7 +245,7 @@ class ScheduleService:
             # cache was loaded (it otherwise persists for the process lifetime).
             # Merge owned movies across all selected libraries, deduped the same
             # way the Missing-page scan does.
-            cache, error = load_library_cache(media_service, library_names, 'movie', refresh=True)
+            cache, error = load_scan_library_cache(self._app, source, library_names, 'movie')
             if error:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error)
                 return
@@ -320,7 +333,7 @@ class ScheduleService:
 
             # Re-fetch every run so the scan sees shows added since the cache was
             # loaded; merge owned shows across all selected libraries.
-            cache, error = load_library_cache(media_service, library_names, 'tv', refresh=True)
+            cache, error = load_scan_library_cache(self._app, source, library_names, 'tv')
             if error:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv', provider=provider)
                 return

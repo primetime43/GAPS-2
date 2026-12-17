@@ -9,7 +9,7 @@ from flask import Flask
 
 from app.blueprints.audio_analysis import audio_analysis_bp
 from app.services.audio_analysis import AudioAnalysisService, classify, classify_versions, language_code
-from app.services.audio_inventory import ItemAudioInventory, plex_items
+from app.services.audio_inventory import AUDIO_ITEM_LIMIT, ItemAudioInventory, plex_items
 from app.services.schedule_service import ScheduleService
 
 
@@ -76,7 +76,7 @@ class AudioInventoryTests(TestCase):
             library=SimpleNamespace(section=lambda _: section),
         )
         [row] = list(plex_items(plex, 'Movies', 'movie'))
-        section.search.assert_called_once_with(libtype='movie')
+        section.search.assert_called_once_with(libtype='movie', maxresults=AUDIO_ITEM_LIMIT + 1)
         self.assertEqual(row['versions'], [{'height': 1080, 'streams': ['fre']}, {'height': 720, 'streams': ['eng']}])
         [collection] = row['collections']
         self.assertEqual((collection['id'], collection['name']), ('saga', 'Saga'))
@@ -236,6 +236,41 @@ class AudioProfileTests(TestCase):
         self.create({'preferred': 'yue'})
         saved = self.client.get(self.path).json['languages']
         self.assertTrue(any(language['code'] == 'yue' for language in saved))
+
+    def test_same_server_with_different_credentials_cannot_read_audio_profiles(self):
+        self.app.plex_service.get_active_server.return_value = ACTIVE | {'token': 'first-account'}
+        profile = self.create()
+        self.app.plex_service.get_active_server.return_value = ACTIVE | {'token': 'second-account'}
+        self.assertEqual(self.client.get(self.path).json['profiles'], [])
+        self.assertEqual(self.client.get(f"{self.path}/{profile['id']}").json['errorKey'], 'audio.error.notFound')
+
+    @patch('app.services.audio_analysis.plex_items')
+    def test_only_one_audio_scan_runs_and_a_queued_scan_can_be_cancelled(self, inventory):
+        first = self.create()
+        second = self.create({'name': 'Queued'})
+        first_url = f"{self.path}/{first['id']}"
+        second_url = f"{self.path}/{second['id']}"
+        started, proceed = Event(), Event()
+
+        def blocked(*args, **kwargs):
+            started.set()
+            proceed.wait(2)
+            return []
+
+        inventory.side_effect = blocked
+        self.assertEqual(self.client.post(f'{first_url}/scan').status_code, 202)
+        try:
+            self.assertTrue(started.wait(1))
+            self.assertEqual(self.client.post(f'{second_url}/scan').status_code, 202)
+            self.assertEqual(self.client.get(second_url).json['progress']['phase'], 'queued')
+            self.assertEqual(self.client.delete(f'{second_url}/scan').status_code, 202)
+            self.assertEqual(self.client.get(second_url).json['lastRun']['status'], 'cancelled')
+        finally:
+            proceed.set()
+        deadline = monotonic() + 2
+        while self.client.get(first_url).json['progress'] and monotonic() < deadline:
+            sleep(0.01)
+        inventory.assert_called_once()
 
     @patch('app.services.audio_analysis.plex_items')
     def test_saved_results_include_labels_for_rare_reported_languages(self, inventory):

@@ -34,8 +34,8 @@ export class HeaderComponent {
       || (path === '/recommended' && this.router.isActive('/tv-completeness', options));
   }
 
-  closeOnOutsideClick(target: Node): void {
-    if (this.menuOpen && !this.menuToggle.nativeElement.contains(target) && !this.menu.nativeElement.contains(target)) {
+  closeOnOutsideClick(target: EventTarget | null): void {
+    if (this.menuOpen && target instanceof Node && !this.menuToggle.nativeElement.contains(target) && !this.menu.nativeElement.contains(target)) {
       this.menuOpen = false;
     }
   }

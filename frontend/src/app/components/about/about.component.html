@@ -47,13 +47,8 @@
     {{ 'about.noReleasesFound' | translate }}
   </div>
 
-  <nav *ngIf="releasePageCount > 1" class="release-pagination" [attr.aria-label]="'about.releaseHistoryPages' | translate">
-    <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="releasePage === 1"
-            (click)="setReleasePage(releasePage - 1)">{{ 'common.previous' | translate }}</button>
-    <span class="text-muted small" aria-live="polite">{{ 'common.page' | translate }} {{ releasePage }} {{ 'common.of' | translate }} {{ releasePageCount }}</span>
-    <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="releasePage === releasePageCount"
-            (click)="setReleasePage(releasePage + 1)">{{ 'common.next' | translate }}</button>
-  </nav>
+  <app-result-pagination *ngIf="releasePageCount > 1" class="release-pagination" [total]="releases.length"
+    [pageSize]="releasesPerPage" [page]="releasePage" (pageChange)="setReleasePage($event)"></app-result-pagination>
 
   <details *ngFor="let release of visibleReleases" class="changelog-entry mt-3" [open]="release === releases[0]">
     <summary>

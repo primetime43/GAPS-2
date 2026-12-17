@@ -19,7 +19,6 @@ import { MissingTabsComponent } from './components/missing-tabs/missing-tabs.com
 import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
-import { AboutComponent } from './components/about/about.component';
 import { IndexComponent } from './index/index.component';
 import { PlexSettingsComponent } from './components/settings/plex-settings/plex-settings.component';
 import { JellyfinSettingsComponent } from './components/settings/jellyfin-settings/jellyfin-settings.component';
@@ -48,7 +47,6 @@ import { TranslatePipe } from './pipes/translate.pipe';
         RecommendedComponent,
         ActorsComponent,
         SimilarComponent,
-        AboutComponent,
         IndexComponent,
         PlexSettingsComponent,
         JellyfinSettingsComponent,

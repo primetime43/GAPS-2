@@ -71,7 +71,6 @@ describe('SimilarComponent', () => {
       ],
       response: {
         server: 'Test Plex',
-        token: '',
         libraries: [
           { title: 'Movies', type: 'movie' },
           { title: '4K Movies', type: 'movie' },

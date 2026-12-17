@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from flask import Flask
@@ -9,6 +10,7 @@ from app.blueprints.libraries import libraries_bp, _image_cache
 from app.services.jellyfin_service import JellyfinService
 from app.services.emby_service import EmbyService
 from app.services.plex_service import PlexService
+from app.services.media_servers import active_scan_scope, load_scan_library_cache, scan_scope
 
 
 class ConnectionCacheTests(unittest.TestCase):
@@ -21,6 +23,21 @@ class ConnectionCacheTests(unittest.TestCase):
     def seed(self, service):
         service._movies_cache = {'Movies': {'movies': [{'name': 'Old movie'}]}}
         service._shows_cache = {'TV': {'shows': [{'name': 'Old show'}]}}
+
+    def test_scan_rejects_inventory_if_the_account_changes_during_loading(self):
+        service = Mock(movies_cache={'Movies': {'movies': []}})
+        service.get_active_server.return_value = {'server': 'Same server', 'token': 'first-test-account'}
+        app = SimpleNamespace(plex_service=service)
+        token = scan_scope.set(active_scan_scope(app, 'plex'))
+        self.addCleanup(scan_scope.reset, token)
+
+        def switch_account():
+            service.get_active_server.return_value = {'server': 'Same server', 'token': 'second-test-account'}
+
+        service.clear_movies_cache.side_effect = switch_account
+        inventory, error = load_scan_library_cache(app, 'plex', ['Movies'], 'movie')
+        self.assertIsNone(inventory)
+        self.assertIn('connection changed', error)
 
     def test_saving_any_media_server_invalidates_owned_library_caches(self):
         for cls in (JellyfinService, EmbyService, PlexService):
@@ -93,19 +110,19 @@ class PosterCacheTests(unittest.TestCase):
         service._server_url = 'http://first.test'
         service._api_key = 'first-key'
         client = app.test_client()
-        first = Mock(status_code=200, content=b'first', headers={'Content-Type': 'image/jpeg'})
-        second = Mock(status_code=200, content=b'second', headers={'Content-Type': 'image/jpeg'})
-        third = Mock(status_code=200, content=b'third', headers={'Content-Type': 'image/jpeg'})
+        first, second, third = (Mock(status_code=200, headers={'Content-Type': 'image/jpeg'},
+                                     iter_content=Mock(return_value=[b'\xff\xd8\xff' + content]))
+                                for content in (b'first', b'second', b'third'))
         get.side_effect = [first, second, third]
         url = '/api/libraries/image-proxy?source=jellyfin&itemId=same-id'
-        self.assertEqual(client.get(url).data, b'first')
-        self.assertEqual(client.get(url).data, b'first')
+        self.assertEqual(client.get(url).data, b'\xff\xd8\xfffirst')
+        self.assertEqual(client.get(url).data, b'\xff\xd8\xfffirst')
         self.assertEqual(get.call_count, 1)
         service._server_url = 'http://second.test'
-        self.assertEqual(client.get(url).data, b'second')
+        self.assertEqual(client.get(url).data, b'\xff\xd8\xffsecond')
         service._api_key = 'new-key'
         response = client.get(url)
-        self.assertEqual(response.data, b'third')
+        self.assertEqual(response.data, b'\xff\xd8\xffthird')
         self.assertIn('no-cache', response.headers['Cache-Control'])
         for upstream in (first, second, third):
             upstream.close.assert_called_once()

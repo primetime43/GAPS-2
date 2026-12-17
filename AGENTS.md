@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-GAPS 2 is a Flask and Angular application. Backend code lives in `backend/app/`: HTTP routes are grouped under `blueprints/`, integrations and business logic under `services/`, and shared data shapes under `models/`. The Angular 19 client is in `frontend/src/app/`, with page components in `components/`, API clients in `services/`, and shared interfaces in `models/`. Static images and styles belong in `frontend/src/assets/` and `frontend/src/styles.scss`. Deployment files are under `docker/`; release automation is in `.github/workflows/`.
+GAPS 2 is a Flask and Angular application. Backend code lives in `backend/app/`: HTTP routes are grouped under `blueprints/`, integrations and business logic under `services/`, and shared data shapes under `models/`. The Angular 21 client is in `frontend/src/app/`, with page components in `components/`, API clients in `services/`, and shared interfaces in `models/`. Static images and styles belong in `frontend/src/assets/` and `frontend/src/styles.scss`. Deployment files are under `docker/`; release automation is in `.github/workflows/`.
 
 Frontend tests are colocated with source as `*.spec.ts`. Root scripts such as `run-dev.bat`, `run-dev.sh`, and `build-exe.bat` coordinate full-stack development and packaging.
 

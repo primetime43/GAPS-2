@@ -13,9 +13,7 @@ def get_config():
     cfg = current_app.sonarr_service.get_config()
     # Reveal the real API key only when the UI explicitly asks (via the Show
     # button); otherwise echo a masked placeholder.
-    reveal = request.args.get('reveal', 'false').lower() == 'true'
-    if not reveal:
-        cfg['api_key'] = '••••••' if cfg.get('api_key') else ''
+    cfg['api_key'] = '••••••' if cfg.get('api_key') else ''
     return jsonify(cfg)
 
 

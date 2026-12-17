@@ -7,8 +7,8 @@
 .audio-card,
 .audio-table-wrap {
   background: #292929;
-  border: 1px solid #495057;
-  border-radius: .5rem;
+  border: 1px solid var(--result-table-border);
+  border-radius: var(--result-table-radius);
 }
 
 .audio-panel {

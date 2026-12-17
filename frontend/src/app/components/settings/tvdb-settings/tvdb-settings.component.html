@@ -32,8 +32,8 @@
         [placeholder]="'settings.thetvdbApiKey' | translate"
         [(ngModel)]="config.api_key"
       >
-      <button class="btn btn-outline-secondary" type="button" (click)="toggleShowKey()" [disabled]="revealingKey">
-        {{ (revealingKey ? '...' : (showKey ? 'common.hide' : 'common.show')) | translate }}
+      <button class="btn btn-outline-secondary" type="button" (click)="toggleShowKey()">
+        {{ (showKey ? 'common.hide' : 'common.show') | translate }}
       </button>
     </div>
   </div>
@@ -47,8 +47,8 @@
         [placeholder]="'settings.onlyNeededForSomeUserSubscriptionKeys' | translate"
         [(ngModel)]="config.pin"
       >
-      <button class="btn btn-outline-secondary" type="button" (click)="toggleShowPin()" [disabled]="revealingPin">
-        {{ (revealingPin ? '...' : (showPin ? 'common.hide' : 'common.show')) | translate }}
+      <button class="btn btn-outline-secondary" type="button" (click)="toggleShowPin()">
+        {{ (showPin ? 'common.hide' : 'common.show') | translate }}
       </button>
     </div>
   </div>

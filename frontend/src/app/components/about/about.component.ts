@@ -1,7 +1,12 @@
 import { Component, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
+import { RouterLink } from '@angular/router';
+import { marked } from 'marked';
 import { environment } from '../../../environments/environment';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 import { BuildInfo } from '../../services/update.service';
+import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 interface GitHubRelease {
   tag_name: string;
@@ -16,7 +21,7 @@ interface GitHubRelease {
     selector: 'app-about',
     templateUrl: './about.component.html',
     styleUrls: ['./about.component.scss'],
-    standalone: false
+    imports: [CommonModule, RouterLink, TranslatePipe, ResultPaginationComponent],
 })
 export class AboutComponent implements OnInit {
   version = environment.version;
@@ -67,10 +72,7 @@ export class AboutComponent implements OnInit {
     this.http.get<GitHubRelease[]>(
       'https://api.github.com/repos/primetime43/GAPS-2/releases'
     ).subscribe({
-      next: async (data) => {
-        // Lazy-load marked only when the releases list renders (keeps it out of
-        // the main bundle).
-        const { marked } = await import('marked');
+      next: (data) => {
         this.releases = data.map(r => ({
           ...r,
           bodyHtml: marked.parse(r.body || '', { async: false }) as string,

@@ -101,6 +101,7 @@ class JellyfinService:
         if not self._server_url or not self._api_key:
             return None, 'Not connected'
 
+        connection = (self._server_url, self._api_key, self._user_id)
         try:
             if self._user_id:
                 url = f"{self._base()}/Users/{self._user_id}/Views"
@@ -125,6 +126,8 @@ class JellyfinService:
                 })
 
             with self._libraries_cache_lock:
+                if (self._server_url, self._api_key, self._user_id) != connection:
+                    return None, "Media connection changed."
                 self._libraries_cache = libraries
             return libraries, None
         except Exception as e:
@@ -199,14 +202,14 @@ class JellyfinService:
         with self._movies_cache_lock:
             self._movies_cache = {}
 
-    def _fetch_all_items(self, url: str, base_params: dict, timeout) -> tuple[list | None, int | None]:
+    def _fetch_all_items(self, url: str, base_params: dict, timeout, *, max_items=None) -> tuple[list | None, int | None]:
         """Fetch every item across pages. A single /Items response is capped, so a
         library larger than the cap would otherwise be silently truncated; page via
         StartIndex until TotalRecordCount is reached. Returns (items, None) on
         success or (None, http_status) on a non-200. Network errors propagate to
         the caller's try/except.
         """
-        page_size = 10000   # large page so normal libraries are still one request
+        page_size = 10000 if max_items is None else min(1000, max_items + 1)
         max_pages = 1000    # backstop against a server that ignores StartIndex
         items: list = []
         start = 0
@@ -217,6 +220,8 @@ class JellyfinService:
                 return None, resp.status_code
             data = resp.json()
             page = data.get('Items', []) or []
+            if max_items is not None and len(items) + len(page) > max_items:
+                raise ValueError('Media inventory exceeds the item limit.')
             items.extend(page)
             if not page:
                 break
@@ -232,6 +237,7 @@ class JellyfinService:
         return items, None
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
+        connection = (self._server_url, self._api_key, self._user_id)
         with self._movies_cache_lock:
             cached = self._movies_cache.get(library_name)
         if cached is not None:
@@ -310,6 +316,8 @@ class JellyfinService:
                     tmdb_ids.append(tmdb_id)
 
             with self._movies_cache_lock:
+                if (self._server_url, self._api_key, self._user_id) != connection:
+                    return None, "Media connection changed."
                 self._movies_cache[library_name] = {
                     'movies': movie_data,
                     'tmdbIds': tmdb_ids,
@@ -333,6 +341,7 @@ class JellyfinService:
 
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
+        connection = (self._server_url, self._api_key, self._user_id)
         with self._shows_cache_lock:
             cached = self._shows_cache.get(library_name)
         if cached is not None and not fresh:
@@ -418,8 +427,12 @@ class JellyfinService:
                 if tmdb_id:
                     tmdb_ids.append(tmdb_id)
 
+            if (self._server_url, self._api_key, self._user_id) != connection:
+                return None, "Media connection changed."
             if not fresh:
                 with self._shows_cache_lock:
+                    if (self._server_url, self._api_key, self._user_id) != connection:
+                        return None, "Media connection changed."
                     self._shows_cache[library_name] = {
                         'shows': show_data,
                         'tvdbIds': tvdb_ids,

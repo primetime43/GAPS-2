@@ -10,10 +10,13 @@ import threading
 import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
+from app.services.media_servers import scan_scope
+from app.services.log_handler import remember_configured_secrets
 
 logger = logging.getLogger(__name__)
 
 _KEY_ENV_VAR = 'GAPS2_CONFIG_KEY'
+_KEY_FILE_ENV_VAR = 'GAPS2_CONFIG_KEY_FILE'
 
 # Serializes the read-modify-write in put/remove so concurrent writers
 # (request thread + scheduled-scan thread + scan-completion thread) can't
@@ -90,12 +93,21 @@ def _resolve_key():
 
     Resolution order:
       1. GAPS2_CONFIG_KEY env var — explicit override for advanced deployments.
-      2. Existing keyfile at <data>/.config.key.
-      3. Generate a new random key and persist it.
+      2. External key file or mounted Docker secret.
+      3. Existing keyfile at <data>/.config.key.
+      4. Generate a new random key and persist it.
     """
     env_key = os.environ.get(_KEY_ENV_VAR)
     if env_key:
-        return env_key.encode(), True
+        return env_key.strip().encode(), True
+
+    external_path = os.environ.get(_KEY_FILE_ENV_VAR)
+    if external_path:
+        try:
+            with open(external_path, 'rb') as key_file:
+                return key_file.read(256).strip(), True
+        except OSError:
+            raise RuntimeError('Could not read GAPS2_CONFIG_KEY_FILE.') from None
 
     existing = _load_keyfile()
     if existing:
@@ -108,6 +120,7 @@ def _resolve_key():
 
 
 _active_key, _allow_legacy_migration = _resolve_key()
+_explicit_key = bool(os.environ.get(_KEY_ENV_VAR) or os.environ.get(_KEY_FILE_ENV_VAR))
 _fernet = Fernet(_active_key)
 _legacy_fernet = Fernet(_legacy_machine_key())
 
@@ -134,6 +147,8 @@ def _read_and_decrypt() -> dict:
         with open(_CONFIG_FILE, 'rb') as f:
             encrypted = f.read()
     except OSError as e:
+        if _explicit_key:
+            raise RuntimeError('Could not read the encrypted configuration.') from None
         logger.warning("Failed to read config file: %s", e)
         return {}
 
@@ -149,6 +164,8 @@ def _read_and_decrypt() -> dict:
         try:
             data = json.loads(_legacy_fernet.decrypt(encrypted))
         except (InvalidToken, json.JSONDecodeError):
+            if _explicit_key:
+                raise RuntimeError('The configured key cannot decrypt the existing configuration.') from None
             logger.warning(
                 "Could not decrypt %s with current or legacy key. "
                 "Delete the file and reconfigure from the UI if this is unexpected.",
@@ -204,6 +221,7 @@ def load() -> dict:
         with _cache_lock:
             if _cache is None:
                 _cache = fresh
+                remember_configured_secrets(fresh)
             cached = _cache
     return copy.deepcopy(cached)
 
@@ -219,6 +237,7 @@ def save(data: dict) -> None:
     _encrypt_and_write(data)
     with _cache_lock:
         _cache = copy.deepcopy(data)
+        remember_configured_secrets(data)
 
 
 # Large, non-secret blobs (scan results + history) live in their own plaintext
@@ -234,10 +253,20 @@ _SIDECAR_KEYS = {
     'last_scan', 'last_tv_scan', 'last_tv_scan_tvdb', 'last_tv_scan_tmdb',
     'scan_history', 'tv_completeness_results', 'audio_scan_profiles',
 }
+_SCOPED_SCAN_KEYS = {'last_scan', 'last_tv_scan', 'last_tv_scan_tvdb', 'last_tv_scan_tmdb',
+                     'scan_history', 'schedule_run_history', 'schedule_last_run',
+                     'ignored_movies', 'ignored_shows', 'ignored_tmdb_shows'}
+_SCOPED_SIDECAR = re.compile(r'(?:last_scan|last_tv_scan(?:_tvdb|_tmdb)?|scan_history|schedule_run_history)_[0-9a-f]{64}')
+
+
+def _scoped_key(key):
+    scope = scan_scope.get()
+    return f'{key}_{scope}' if scope and key in _SCOPED_SCAN_KEYS else key
 
 
 def _is_sidecar(key: str) -> bool:
-    return key in _SIDECAR_KEYS or re.fullmatch(r'audio_scan_result_[0-9a-f]{32}', key) is not None
+    return (key in _SIDECAR_KEYS or _SCOPED_SIDECAR.fullmatch(key) is not None
+            or re.fullmatch(r'audio_scan_result_[0-9a-f]{32}', key) is not None)
 
 
 def _sidecar_path(key: str) -> str:
@@ -297,6 +326,7 @@ def _sidecar_get(key: str, default):
 
 
 def get(key: str, default=None):
+    key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             return _sidecar_get(key, default)
@@ -304,6 +334,7 @@ def get(key: str, default=None):
 
 
 def put(key: str, value) -> None:
+    key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             _sidecar_write(key, value)
@@ -315,6 +346,7 @@ def put(key: str, value) -> None:
 
 
 def remove(key: str) -> None:
+    key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             try:

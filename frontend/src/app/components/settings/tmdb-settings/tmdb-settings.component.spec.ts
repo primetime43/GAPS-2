@@ -29,20 +29,20 @@ describe('TmdbSettingsComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should load TMDB status on init and populate the form if a key exists', fakeAsync(() => {
+  it('should load TMDB status on init without populating the saved credential', fakeAsync(() => {
     fixture.detectChanges();
 
     const req = httpMock.expectOne(`${environment.apiUrl}/tmdb/status`);
-    req.flush({ hasKey: true, apiKey: 'existing-key' });
+    req.flush({ hasKey: true });
     tick();
 
     expect(component.hasKey).toBeTrue();
-    expect(component.tmdbForm.get('movieDbApiKey')?.value).toBe('existing-key');
+    expect(component.tmdbForm.get('movieDbApiKey')?.value).toBe('');
   }));
 
   it('should show error when testing with empty key', fakeAsync(() => {
     fixture.detectChanges();
-    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false, apiKey: '' });
+    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false });
     tick();
 
     component.testTmdbKey();
@@ -53,7 +53,7 @@ describe('TmdbSettingsComponent', () => {
 
   it('should call test-key API and show success on valid key', fakeAsync(() => {
     fixture.detectChanges();
-    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false, apiKey: '' });
+    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false });
     tick();
 
     component.tmdbForm.patchValue({ movieDbApiKey: 'valid-key' });
@@ -72,7 +72,7 @@ describe('TmdbSettingsComponent', () => {
 
   it('should call save-key API and update hasKey on success', fakeAsync(() => {
     fixture.detectChanges();
-    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false, apiKey: '' });
+    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false });
     tick();
 
     component.tmdbForm.patchValue({ movieDbApiKey: 'new-key' });
@@ -91,7 +91,7 @@ describe('TmdbSettingsComponent', () => {
 
   it('should handle save-key API error', fakeAsync(() => {
     fixture.detectChanges();
-    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false, apiKey: '' });
+    httpMock.expectOne(`${environment.apiUrl}/tmdb/status`).flush({ hasKey: false });
     tick();
 
     component.tmdbForm.patchValue({ movieDbApiKey: 'bad-key' });

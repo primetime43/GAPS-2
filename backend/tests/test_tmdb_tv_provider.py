@@ -9,6 +9,9 @@ from app.services.tmdb_service import TmdbService
 
 
 class _MediaService:
+    def get_active_server(self):
+        return {'server': 'Test server', 'token': 'test-token'}
+
     def __init__(self):
         self.shows_cache = {}
 

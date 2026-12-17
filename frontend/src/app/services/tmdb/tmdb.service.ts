@@ -7,7 +7,6 @@ import { ApiMessage } from '../../models/api-response.model';
 
 export interface TmdbStatus {
   hasKey: boolean;
-  apiKey: string;
 }
 
 export interface TmdbGenre {
@@ -26,12 +25,16 @@ export class TmdbService {
     return this.http.get<TmdbStatus>(`${environment.apiUrl}/tmdb/status`);
   }
 
-  testApiKey(key: string): Observable<ApiMessage> {
+  testApiKey(key = ''): Observable<ApiMessage> {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/tmdb/test-key`, { api_key: key });
   }
 
   saveApiKey(key: string): Observable<ApiMessage> {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/tmdb/save-key`, { key });
+  }
+
+  clearApiKey(): Observable<void> {
+    return this.http.delete<void>(`${environment.apiUrl}/tmdb/save-key`);
   }
 
   getGenres(mediaType: 'movie' | 'tv' = 'movie'): Observable<TmdbGenre[]> {

@@ -15,6 +15,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'pagination.next': { en: 'Next page', fr: 'Page suivante' },
   'pagination.range': { en: 'Entries {{first}}–{{last}} of {{total}}', fr: 'Entrées {{first}} à {{last}} sur {{total}}' },
   'discovery.noExclusions': { en: 'No exclusions in these results.', fr: 'Aucune exclusion dans ces résultats.' },
+  'discovery.exclusionsOutsideResults': { en: 'Outside the current results', fr: 'Hors des résultats actuels' },
   'nav.primary': { en: 'Main navigation', fr: 'Navigation principale' },
   'nav.toggle': { en: 'Toggle navigation', fr: 'Afficher ou masquer la navigation' },
   'nav.dashboard': { en: 'Dashboard', fr: 'Tableau de bord' },

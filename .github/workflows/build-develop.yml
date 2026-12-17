@@ -12,7 +12,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
   build-docker:
+    needs: verify
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     permissions:
@@ -44,18 +48,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
-          push: true
+          load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_COMMIT=${{ github.sha }}
             APP_CHANNEL=develop
             APP_BUILD_SOURCE=github-actions
+
+      - uses: ./.github/actions/scan-and-push
+        with:
+          tags: ${{ steps.meta.outputs.tags }}
 
   cleanup:
     needs: build-docker

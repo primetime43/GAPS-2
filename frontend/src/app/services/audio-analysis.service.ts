@@ -67,7 +67,7 @@ export interface AudioProgress {
   libraryItemsProcessed: number;
   libraryItemsTotal: number | null;
   cancelling: boolean;
-  phase: 'library' | 'collections';
+  phase: 'queued' | 'library' | 'collections';
 }
 
 export interface AudioRun {

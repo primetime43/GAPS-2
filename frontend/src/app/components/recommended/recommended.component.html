@@ -19,7 +19,7 @@
 ></app-confirm-modal>
 
 <div class="container top-margin pb-5">
-  <app-missing-tabs [active]="mediaType" [disabled]="loading || loadingGaps" (mediaChange)="setMediaType($event)"></app-missing-tabs>
+  <app-missing-tabs [active]="mediaType" [disabled]="loading || loadingGaps"></app-missing-tabs>
   <!-- Loading -->
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
@@ -124,7 +124,11 @@
       <p *ngIf="selectedLibraries.length && !errorMessage">No {{ mediaType === 'tv' ? 'shows' : 'movies' }} loaded from these libraries. You can still scan to check for changes.</p>
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
-    <div *ngIf="!loadingItems && items.length > 0 && !scanMode && !selectedItem && !loadingGaps">
+    <button *ngIf="!loadingGaps && !showExclusions && !allGaps.length && ignoredIds.size" type="button"
+      class="btn btn-sm btn-outline-light mb-3" (click)="showExclusions = true; applyFilter()">
+      {{ 'tvCompleteness.exclusions' | translate }} ({{ ignoredIds.size }})
+    </button>
+    <div *ngIf="!loadingItems && items.length > 0 && !scanMode && !selectedItem && !loadingGaps && !showExclusions">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
         <h4 class="mb-0">{{ (mediaType === 'tv' ? 'recommended.yourTvShows' : 'recommended.yourMovies') | translate }} <span class="text-muted small">({{ items.length | number }})</span></h4>
         <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
@@ -232,10 +236,10 @@
     </p>
 
     <!-- Gaps results -->
-    <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length > 0">
+    <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && allGaps.length > 0))">
       <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
-         [view]="view" (viewChange)="setView($event)" [allCount]="mediaType === 'tv' ? tvResultCount : allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
+         [view]="view" (viewChange)="setView($event)" [allCount]="tvResultCount" [ownedCount]="ownedCount" [missingCount]="missingCount"
         [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="showExclusions = true; applyFilter()"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
@@ -466,7 +470,7 @@
                       </span>
                     </div>
                   </div>
-                  <div class="result-card-actions" *ngIf="!gap.owned">
+                  <div class="result-card-actions" *ngIf="!gap.owned || isIgnored(gap)">
                     <button type="button" class="btn btn-sm btn-outline-secondary result-card-ignore"
                       [attr.aria-label]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
                       [title]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
@@ -517,7 +521,7 @@
                       [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
                       {{ downloaderButtonLabel(gap.id) }}
                     </button>
-                    <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
+                    <button *ngIf="!gap.owned || isIgnored(gap)" type="button" class="btn btn-sm btn-outline-light"
                       (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                   </td>
                 </tr>
@@ -538,7 +542,7 @@
     </div>
 
     <!-- No gaps found -->
-    <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
+    <div *ngIf="!loadingGaps && !showExclusions && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>

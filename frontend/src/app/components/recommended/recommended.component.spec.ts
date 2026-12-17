@@ -46,7 +46,7 @@ function gap(p: Partial<Gap>): Gap {
 
 function activeServer(source: MediaServerSource, server: string, libraries: MediaLibrary[]): ActiveServer {
   const typeLabel = ({ plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' } as const)[source];
-  return { source, typeLabel, server, libraries, response: { server, token: '', libraries } };
+  return { source, typeLabel, server, libraries, response: { server, libraries } };
 }
 
 describe('RecommendedComponent', () => {

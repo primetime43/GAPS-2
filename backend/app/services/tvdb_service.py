@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import threading
+from contextvars import copy_context
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -656,8 +657,8 @@ class TvdbService:
             libraries=libraries,
         )
         thread = threading.Thread(
-            target=self._run_scan,
-            args=(list(owned_shows), set(owned_series_ids), show_existing, libraries, generation),
+            target=copy_context().run,
+            args=(self._run_scan, list(owned_shows), set(owned_series_ids), show_existing, libraries, generation),
             daemon=True,
         )
         thread.start()

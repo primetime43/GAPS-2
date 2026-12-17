@@ -180,7 +180,7 @@ export class IndexComponent implements OnInit {
     const [tmdb, media, radarr, sonarr, tvdb] = this.connections;
     this.check(tmdb, this.tmdbService.getStatus().pipe(switchMap(status => {
       if (!status.hasKey) return of(this.needsSetup('Add a TMDB API key to scan for missing movies.'));
-      return this.tmdbService.testApiKey(status.apiKey).pipe(map(() => this.connected()));
+      return this.tmdbService.testApiKey().pipe(map(() => this.connected()));
     })));
     this.check(media, this.activeServerService.getActive().pipe(switchMap(active => {
       if (!active) {

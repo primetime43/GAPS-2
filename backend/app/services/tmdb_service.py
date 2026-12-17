@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import threading
+from contextvars import copy_context
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
@@ -436,6 +437,10 @@ class TmdbService:
             config_store.put('tmdb_api_key', api_key)
         return valid, status_code
 
+    def clear_api_key(self) -> None:
+        config_store.remove('tmdb_api_key')
+        self._api_key = None
+
     def resolve_tmdb_id(
         self,
         api_key: str,
@@ -809,8 +814,8 @@ class TmdbService:
             libraries=libraries,
         )
         thread = threading.Thread(
-            target=self._run_scan,
-            args=(api_key, owned_movies, owned_tmdb_ids, show_existing, libraries, generation, prior),
+            target=copy_context().run,
+            args=(self._run_scan, api_key, owned_movies, owned_tmdb_ids, show_existing, libraries, generation, prior),
             daemon=True,
         )
         thread.start()
@@ -1185,8 +1190,8 @@ class TmdbService:
             total=len(owned_shows), total_owned=len(owned_tmdb_ids), libraries=libraries,
         )
         threading.Thread(
-            target=self._run_tv_scan,
-            args=(list(owned_shows), set(owned_tmdb_ids), show_existing, libraries, generation),
+            target=copy_context().run,
+            args=(self._run_tv_scan, list(owned_shows), set(owned_tmdb_ids), show_existing, libraries, generation),
             daemon=True,
         ).start()
 

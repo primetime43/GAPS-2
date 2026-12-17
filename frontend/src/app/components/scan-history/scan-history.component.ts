@@ -23,6 +23,8 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
   loading = false;
   error = '';
   entries: ScanHistoryEntry[] = [];
+  page = 1;
+  readonly pageSize = 10;
   mediaTypeFilter: MediaTypeFilter = 'all';
 
   // Per-row export state, keyed by entry.id.
@@ -64,6 +66,7 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     this.scanHistoryService.get(filter, 50).pipe(takeUntil(this.loadChanged$), takeUntil(this.destroy$)).subscribe({
       next: (resp) => {
         this.entries = resp.history || [];
+        this.page = 1;
         this.loading = false;
       },
       error: (err) => {

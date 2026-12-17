@@ -1,24 +1,22 @@
 # Stage 1: Build Angular frontend
-FROM node:20-alpine AS frontend-build
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm_config_allow_remote=root npm ci
 COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Python backend + serve Angular dist
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 WORKDIR /app
 
 # Create app user/group
 RUN addgroup --gid 1000 appgroup && \
     adduser --uid 1000 --ingroup appgroup --gecos "" --shell /bin/false appuser
 
-# Install gosu to drop privileges
+# Install gosu through Debian's signed package repository.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates gnupg wget && \
-    wget -O /usr/local/bin/gosu "https://github.com/tianon/gosu/releases/download/1.16/gosu-$(dpkg --print-architecture)" && \
-    chmod +x /usr/local/bin/gosu && \
+    apt-get install -y --no-install-recommends ca-certificates gosu && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -38,7 +36,7 @@ LABEL io.gaps.updater.protocol="1"
 
 
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt gunicorn
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
 
@@ -61,4 +59,4 @@ ENTRYPOINT ["/entrypoint.sh"]
 # would each have their own copy, breaking scan progress polling and causing
 # inconsistent auth state between requests. If the worker crashes, gunicorn's
 # master auto-respawns it; Docker's restart policy handles master-level failures.
-CMD ["gunicorn", "--bind", "0.0.0.0:4277", "--workers", "1", "--threads", "4", "run:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:4277", "--workers", "1", "--threads", "4", "wsgi:app"]

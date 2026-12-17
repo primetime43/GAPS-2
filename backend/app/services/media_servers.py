@@ -5,6 +5,31 @@ reference) resolve the Plex/Jellyfin/Emby service through here, so adding a new
 server type is a one-line change instead of editing every blueprint.
 """
 
+import hashlib
+from contextvars import ContextVar
+
+scan_scope = ContextVar('scan_scope', default=None)
+DISCONNECTED_SCAN_SCOPE = '0' * 64
+
+
+def server_scope(source, active, media=None):
+    url = (active.get('serverUrl') or active.get('server_url') or '').rstrip('/')
+    key = active.get('token') if source == 'plex' else getattr(media, '_api_key', None)
+    identity = f"{source}\n{active['server']}\n{url}"
+    if isinstance(key, str) and key:
+        identity += '\n' + key
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def active_scan_scope(app, source=None):
+    sources = ('plex', 'jellyfin', 'emby')
+    for name in ((source if source in sources else 'plex',) if source else sources):
+        service = getattr(app, f'{name}_service', None)
+        active = service.get_active_server() if service is not None else None
+        if isinstance(active, dict) and active.get('server'):
+            return server_scope(name, active, service)
+    return None
+
 
 def media_service_for(app, source: str):
     """Return the media-server service on `app` for the given source name.
@@ -32,6 +57,22 @@ def load_library_cache(service, names: list[str], media_type: str, refresh: bool
             if error:
                 return None, f'Could not load library "{name}": {error}'
     return getattr(service, cache_name), None
+
+
+def load_scan_library_cache(app, source, names, media_type):
+    """Refresh inventory for the account that owns the scan's saved state."""
+    bound_scope = scan_scope.get()
+    current_scope = active_scan_scope(app, source or 'plex')
+    if bound_scope is not None and current_scope != bound_scope:
+        return None, 'No active media connection for this scan.'
+
+    cache, error = load_library_cache(media_service_for(app, source), names, media_type, refresh=True)
+    if error:
+        return None, error
+    inventory = {name: cache.get(name, {}) for name in names}
+    if active_scan_scope(app, source or 'plex') != current_scope:
+        return None, 'Media connection changed while loading scan libraries.'
+    return inventory, None
 
 
 def collect_tv_inventory(cache: dict, names: list[str], provider: str,

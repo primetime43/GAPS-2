@@ -11,10 +11,11 @@ def _connection():
     source = request.args.get('source', 'plex')
     if source not in SOURCES:
         raise AudioAnalysisError('Unknown media server source.', 'source')
-    active = media_service_for(current_app, source).get_active_server()
+    media = media_service_for(current_app, source)
+    active = media.get_active_server()
     if not active or not active.get('server'):
         raise AudioAnalysisError('Connect a media server first.', 'connect')
-    return source, active, server_scope(source, active)
+    return source, active, server_scope(source, active, media)
 
 
 @audio_analysis_bp.errorhandler(AudioAnalysisError)
