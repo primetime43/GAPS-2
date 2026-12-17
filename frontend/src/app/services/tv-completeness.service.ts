@@ -33,6 +33,11 @@ export interface EpisodeExclusion {
   name: string;
   season: number | null;
   episode: number | null;
+  year?: number | null;
+  posterUrl?: string | null;
+  library?: string;
+  episodeName?: string | null;
+  airDate?: string | null;
 }
 
 export interface CompletenessStatus {

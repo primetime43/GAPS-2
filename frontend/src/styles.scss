@@ -1,5 +1,15 @@
 /* Global styles for GAPS 2 */
 
+:root {
+  --result-poster-width: 80px;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --result-poster-width: clamp(72px, 24vw, 96px);
+  }
+}
+
 .top-margin {
   margin-top: 16px;
   color: #fff;

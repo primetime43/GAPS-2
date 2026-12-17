@@ -220,6 +220,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   setResultView(view: ResultView): void {
     this.resultView = view;
+    this.tablePage = 1;
     try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 
@@ -244,37 +245,38 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // skip recomputing the window every change-detection cycle.
   private _visibleRef: GapGroup[] | null = null;
   private _visibleLimit = -1;
+  private _visibleOffset = -1;
   private _visibleGroups: GapGroup[] = [];
   private _hasMore = false;
 
   get visibleGroups(): GapGroup[] {
-    if (this.filteredGroups !== this._visibleRef || this.renderLimit !== this._visibleLimit) {
+    const table = this.resultView === 'table';
+    const offset = table ? (this.tablePage - 1) * this.tablePageSize : 0;
+    const limit = offset + (table ? this.tablePageSize : this.renderLimit);
+    if (this.filteredGroups !== this._visibleRef || offset !== this._visibleOffset || limit !== this._visibleLimit) {
       this._visibleRef = this.filteredGroups;
-      this._visibleLimit = this.renderLimit;
+      this._visibleOffset = offset;
+      this._visibleLimit = limit;
       const out: GapGroup[] = [];
-      let shown = 0;
-      let total = 0;
-      for (const group of this.filteredGroups) total += group.gaps.length;
+      let start = 0;
       for (const group of this.filteredGroups) {
-        if (shown >= this.renderLimit) break;
-        const room = this.renderLimit - shown;
-        if (group.gaps.length <= room) {
-          out.push(group);
-          shown += group.gaps.length;
-        } else {
-          // Partially render this group; trackByGroupName keeps the DOM node so
-          // growing the window just appends cards to it.
-          out.push({ ...group, gaps: group.gaps.slice(0, room) });
-          shown += room;
+        if (start >= limit) break;
+        const end = start + group.gaps.length;
+        if (end > offset) {
+          const from = Math.max(0, offset - start);
+          const to = Math.min(group.gaps.length, limit - start);
+          out.push(from === 0 && to === group.gaps.length ? group : { ...group, gaps: group.gaps.slice(from, to) });
         }
+        start = end;
       }
       this._visibleGroups = out;
-      this._hasMore = shown < total;
+      this._hasMore = limit < this.resultEntryCount;
     }
     return this._visibleGroups;
   }
 
   get hasMoreToRender(): boolean {
+    if (this.resultView === 'table') return false;
     this.visibleGroups;  // ensure the window (and _hasMore) is current
     return this._hasMore;
   }
@@ -311,11 +313,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // applyFilter (new scan / filter change).
   private readonly RENDER_CHUNK = 60;
   renderLimit = this.RENDER_CHUNK;
+  readonly tablePageSize = 50;
+  tablePage = 1;
+  resultEntryCount = 0;
   private renderObserver?: IntersectionObserver;
   // Ignored items (TMDB ids for movies, TheTVDB ids for shows — reloaded on toggle)
   ignoredIds: Set<number> = new Set();
   pendingIgnoreGap: Gap | null = null;
-  showIgnored = false;
+  showExclusions = false;
+  exclusionCount = 0;
   selectedItem: BrowseItem | null = null;
   scanMode = false;
   crossCheckLibraries: string[] = [];
@@ -534,10 +540,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       return;
     }
     const scanId = qp['scan'];
-    if (!scanId) return;
-    this.pendingSavedScanId = scanId;
     const type = qp['type'];
-    if (type === 'tv' || type === 'movie') this.mediaType = type;
+    if (scanId) {
+      this.pendingSavedScanId = scanId;
+      if (type === 'tv' || type === 'movie') this.mediaType = type;
+    } else if (type === 'tv' || type === 'movie') {
+      if (this.hasServer) this.setMediaType(type);
+      else this.mediaType = type;
+    }
   }
 
   private pendingLatestScan = false;
@@ -593,6 +603,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.itemsChanged$.next();
     this.mediaChanged$.next();
     this.mediaType = type;
+    this.showExclusions = false;
     this.showAdvanced = false;
     this.showFreshScanConfirm = false;
     this.downloaderLibraries = [];
@@ -1334,11 +1345,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   // -- Filters --
 
-  onFilterChange(): void {
-    this.applyFilter();
-    this.saveMissingFilters();
-  }
-
   /** Sort/genre dropdown change: re-filter and remember the choice. */
   setResultSort(sort: MissingSortKey): void {
     if (sort === 'missingCount' && this.sortBy !== sort) this.sortDirection = undefined;
@@ -1378,6 +1384,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   setView(view: 'all' | 'owned' | 'missing'): void {
+    this.showExclusions = false;
     this.view = view;
     this.applyFilter();
     this.saveMissingFilters();
@@ -1650,9 +1657,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
       || g.groupName.toLowerCase().includes(query);
     const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
-    let filtered = this.showIgnored ? scoped : scoped.filter(g => !this.ignoredIds.has(g.id));
+    const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id) && matchesLibrary(g) && matchesSearch(g));
+    this.exclusionCount = exclusions.length;
+    let filtered = scoped.filter(g => !this.ignoredIds.has(g.id));
     if (isTv) this.tvResultCount = filtered.filter(matchesSearch).length;
-    if (this.view === 'owned') {
+    if (this.showExclusions) {
+      filtered = exclusions;
+    } else if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
       filtered = filtered.filter(g => !g.owned);
@@ -1673,7 +1684,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     );
     this.missingCount = missing.length;
 
-    if (this.genreFilter != null) {
+    if (!this.showExclusions && this.genreFilter != null) {
       filtered = filtered.filter(matchesGenre);
     }
     const titleSort = this.sortBy === 'missingCount' ? 'default' : this.sortBy;
@@ -1697,11 +1708,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         }))
         .filter(group => group.gaps.length > 0);
     }
-    this.ratingHiddenCount = this.filteredGroups.reduce((count, group) =>
-      count + group.gaps.filter(g => !this.passesRatingFilter(g)).length, 0);
-    this.filteredGroups = this.filteredGroups
-      .map(group => ({ ...group, gaps: group.gaps.filter(g => this.passesRatingFilter(g)) }))
-      .filter(group => group.gaps.length > 0);
+    this.ratingHiddenCount = 0;
+    if (!this.showExclusions) {
+      this.ratingHiddenCount = this.filteredGroups.reduce((count, group) =>
+        count + group.gaps.filter(g => !this.passesRatingFilter(g)).length, 0);
+      this.filteredGroups = this.filteredGroups
+        .map(group => ({ ...group, gaps: group.gaps.filter(g => this.passesRatingFilter(g)) }))
+        .filter(group => group.gaps.length > 0);
+    }
     // Index full groups by name for per-group actions (windowed rendering may
     // hand a partial group to the template), and reset the render window.
     this.groupByName = new Map(this.filteredGroups.map(g => [g.name, g]));
@@ -1723,6 +1737,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
     this.renderLimit = this.RENDER_CHUNK;
+    this.tablePage = 1;
+    this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();
   }

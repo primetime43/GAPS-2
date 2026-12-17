@@ -17,6 +17,7 @@ describe('HeaderComponent', () => {
         RouterTestingModule.withRoutes([
           { path: '', component: HeaderComponent },
           { path: 'settings/plex', component: HeaderComponent },
+          { path: 'tv-completeness', component: HeaderComponent },
         ]),
         TranslatePipe,
       ],
@@ -102,5 +103,11 @@ describe('HeaderComponent', () => {
     const active = Array.from(menu.querySelectorAll('a.active'));
     expect(active.map(link => link.getAttribute('href'))).toEqual(['/settings']);
     expect(active[0]?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('marks Missing active when viewing TV episodes', async () => {
+    await TestBed.inject(Router).navigateByUrl('/tv-completeness');
+    fixture.detectChanges();
+    expect(menu.querySelector('a.active')?.getAttribute('href')).toBe('/recommended');
   });
 });

@@ -46,6 +46,8 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() loading = false;
   @Input() loadingMessage = '';
   @Input() view: 'all' | 'owned' | 'missing' = 'all';
+  @Input() exclusionCount: number | null = null;
+  @Input() showingExclusions = false;
   @Input() allCount = 0;
   @Input() ownedCount = 0;
   @Input() missingCount = 0;
@@ -63,6 +65,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() ratingSource: RatingSource = 'tmdb';
   @Input() allowTmdbSource = true;
   @Input() ratingsAvailable = true;
+  @Input() hasExtraFilters = false;
   @Input() ratingHelp = 'discovery.minimumHelp';
   @Input() linkProvider: Link;
   @Input() linkOptions: ReadonlyArray<{ value: string; label: string }> = [
@@ -75,6 +78,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Output() mediaTypeChange = new EventEmitter<'movie' | 'tv'>();
   @Output() libraryToggle = new EventEmitter<string>();
   @Output() viewChange = new EventEmitter<'all' | 'owned' | 'missing'>();
+  @Output() exclusionsSelected = new EventEmitter<void>();
   @Output() searchChange = new EventEmitter<string>();
   @Output() sortByChange = new EventEmitter<Sort>();
   @Output() sortDirectionChange = new EventEmitter<SortDirection>();

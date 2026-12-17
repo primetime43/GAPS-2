@@ -78,8 +78,7 @@
   min-width: 0;
 }
 
-.audio-result-summary,
-.audio-pagination {
+.audio-result-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -359,7 +358,7 @@
 }
 
 .audio-table .audio-poster {
-  flex-basis: 80px;
+  flex-basis: var(--result-poster-width);
 }
 
 .audio-table .audio-poster img {
@@ -474,10 +473,6 @@
 
   .audio-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .audio-table .audio-poster {
-    flex-basis: clamp(72px, 24vw, 96px);
   }
 
   .audio-table,

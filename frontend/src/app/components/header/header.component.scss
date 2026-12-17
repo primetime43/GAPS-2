@@ -56,8 +56,13 @@
 
 @media (min-width: 768px) {
   .header {
-    gap: 0;
-    padding: 1rem;
+    gap: .75rem;
+    padding: .35rem .75rem;
+  }
+
+  .nav-logo img {
+    width: 3.25rem;
+    height: 3.25rem;
   }
 
   .nav-links {
@@ -66,18 +71,20 @@
   }
 
   .nav-links .nav-item {
-    flex: 0 1 6rem;
+    flex: 0 1 5.75rem;
     min-width: 0;
   }
 
   .nav-links .nav-link {
-    justify-content: flex-start;
-    gap: 0;
+    gap: .2rem;
     height: 100%;
-    padding: .5rem;
-    font-size: 1rem;
-    line-height: 1.5;
+    padding: .25rem .4rem;
     overflow-wrap: anywhere;
+  }
+
+  .nav-links .nav-link img {
+    width: 1.25rem;
+    height: 1.25rem;
   }
 }
 

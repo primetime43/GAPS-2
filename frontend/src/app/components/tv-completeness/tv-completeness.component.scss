@@ -78,9 +78,8 @@
 }
 
 .show-cell {
-  --poster-width: 80px;
   display: grid;
-  grid-template-columns: var(--poster-width) minmax(0, 1fr);
+  grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
   align-items: center;
   gap: .75rem;
   overflow-wrap: anywhere;
@@ -201,10 +200,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.exclusion-row + .exclusion-row {
-  border-top: 1px solid #444;
-}
-
 @media (max-width: 767.98px) {
   .show-table > thead {
     display: none;
@@ -224,10 +219,6 @@
   .show-table .count-col {
     width: auto;
     padding-top: 0;
-  }
-
-  .show-cell {
-    --poster-width: clamp(72px, 24vw, 96px);
   }
 
   .show-toggle {

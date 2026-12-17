@@ -63,6 +63,32 @@ def visible_results(result, exclusions):
     return {**result, 'shows': shows, 'incompleteCount': len({show['tmdbId'] for show in shows})}
 
 
+def _exclusion_details(result, exclusions):
+    if not exclusions:
+        return []
+    shows = {}
+    for show in (result or {}).get('shows', []):
+        shows.setdefault(show['tmdbId'], []).append(show)
+    details = []
+    for exclusion in exclusions:
+        entry = dict(exclusion)
+        show_rows = shows.get(entry['tmdbId'], [])
+        if show_rows:
+            entry.update(
+                year=show_rows[0].get('year'),
+                posterUrl=next((show['posterUrl'] for show in show_rows if show.get('posterUrl')), None),
+                library=', '.join(dict.fromkeys(show['library'] for show in show_rows if show.get('library'))),
+            )
+            if entry['episode'] is not None:
+                episode = next((episode for show in show_rows for season in show['seasons']
+                                if season['number'] == entry['season'] for episode in season['episodes']
+                                if episode['number'] == entry['episode']), None)
+                if episode:
+                    entry.update(episodeName=episode.get('name'), airDate=episode.get('airDate'))
+        details.append(entry)
+    return details
+
+
 class TvCompletenessService:
     def __init__(self, tmdb):
         self._tmdb = tmdb
@@ -106,7 +132,7 @@ class TvCompletenessService:
                 'error': self._errors.get(scope),
                 'progress': self._progress.get(scope),
                 'result': visible_results(result, exclusions),
-                'exclusions': list(exclusions.values()),
+                'exclusions': _exclusion_details(result, exclusions.values()),
             }
 
     def set_exclusion(self, scope, tmdb_id, season, episode, exclude):

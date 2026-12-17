@@ -1,4 +1,6 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
+import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
+import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { RouterTestingModule } from '@angular/router/testing';
@@ -106,7 +108,8 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent,
+        HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
         { provide: ActiveServerService, useValue: activeServerService },
@@ -322,7 +325,6 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.scanMode = true;
-    component.showIgnored = true;
     component.ignoredIds = new Set([2]);
     component.resultLibrary = 'Movies';
     component.sortDirection = 'asc';
@@ -684,7 +686,6 @@ describe('RecommendedComponent', () => {
       gap({ id: 3, name: 'Matrix', groupName: 'Matrix Collection', owned: false }),
     ];
     component.view = 'missing';
-    component.showIgnored = false;
     component.ignoredIds = new Set();
 
     component.applyFilter();
@@ -917,19 +918,51 @@ describe('RecommendedComponent', () => {
     expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
   });
 
-  it('applyFilter should hide ignored items when showIgnored is false', () => {
+  it('shows only excluded titles in Exclusions and hides them from All', () => {
     component.allGaps = [
       gap({ id: 1, name: 'Movie A', groupName: 'Coll', owned: false }),
       gap({ id: 2, name: 'Movie B', groupName: 'Coll', owned: false }),
     ];
     component.ignoredIds = new Set([1]);
     component.view = 'all';
-    component.showIgnored = false;
 
     component.applyFilter();
     expect(component.filteredGroups.length).toBe(1);
     expect(component.filteredGroups[0].gaps.length).toBe(1);
     expect(component.filteredGroups[0].gaps[0].id).toBe(2);
+    component.showExclusions = true;
+    component.applyFilter();
+    expect(component.filteredGroups[0].gaps.map(item => item.id)).toEqual([1]);
+  });
+
+  it('paginates table rows across group boundaries and resets on search', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = Array.from({ length: 105 }, (_, index) =>
+      gap({ id: index + 1, name: 'Title ' + (index + 1), groupName: index < 70 ? 'First' : 'Second' }));
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const picker = page.querySelector<HTMLSelectElement>('app-result-pagination select')!;
+    const ids = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.id));
+    expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 1));
+    picker.value = '2';
+    picker.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 51));
+    page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="Last page"]')!.click();
+    fixture.detectChanges();
+    expect(ids()).toEqual([101, 102, 103, 104, 105]);
+    page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="First page"]')!.click();
+    expect(component.tablePage).toBe(1);
+    component.tablePage = 2;
+    component.searchFilter = 'Title 104';
+    component.applyFilter();
+    expect(component.tablePage).toBe(1);
+    expect(ids()).toEqual([104]);
   });
 
   it('applyFilter should hide future releases when showFuture is false', () => {
@@ -947,7 +980,6 @@ describe('RecommendedComponent', () => {
     ];
     component.ignoredIds = new Set();
     component.view = 'all';
-    component.showIgnored = true;
     component.showFuture = false;
 
     component.applyFilter();
@@ -1073,7 +1105,6 @@ describe('RecommendedComponent', () => {
       gap({ id: 2, name: 'The Matrix', groupName: 'Matrix Collection', owned: false }),
     ];
     component.view = 'all';
-    component.showIgnored = true;
     component.ignoredIds = new Set();
 
     component.searchFilter = 'alien';

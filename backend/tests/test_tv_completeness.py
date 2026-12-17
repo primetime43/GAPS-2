@@ -83,6 +83,10 @@ class TvCompletenessTests(unittest.TestCase):
         self.scan()
         status = self.service.set_exclusion(self.scope, 42, 1, 2, True)
         tv = status['result']['shows'][1]
+        [exclusion] = status['exclusions']
+        self.assertEqual(exclusion['posterUrl'], 'https://image.tmdb.org/t/p/w500/poster.jpg')
+        self.assertEqual(exclusion['library'], 'Archive, TV')
+        self.assertEqual(exclusion['airDate'], '2020-01-01')
         self.assertEqual(tv['affectedSeasonCount'], 1)
         self.assertEqual([(ep['number'], ep['owned']) for ep in tv['seasons'][0]['episodes']], [(1, True)])
         self.assertTrue(status['result']['shows'][0]['seasons'][0]['episodes'][1]['owned'])

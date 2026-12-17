@@ -11,8 +11,8 @@
     <ul #menu id="primary-navigation" class="navbar-nav nav-links" [class.is-open]="menuOpen">
       @for (link of links; track link.path) {
         <li class="nav-item">
-          <a class="nav-link" [routerLink]="link.path" routerLinkActive="active"
-            [routerLinkActiveOptions]="{ exact: link.path === '/' }" ariaCurrentWhenActive="page"
+          <a class="nav-link" [routerLink]="link.path" [class.active]="isActive(link.path)"
+            [attr.aria-current]="isActive(link.path) ? 'page' : null"
             (click)="menuOpen = false">
             <img alt="" [src]="'assets/images/' + link.icon + '.svg'" width="32" height="32">
             <span>{{ link.label | translate }}</span>

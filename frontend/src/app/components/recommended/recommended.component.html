@@ -19,6 +19,7 @@
 ></app-confirm-modal>
 
 <div class="container top-margin pb-5">
+  <app-missing-tabs [active]="mediaType" [disabled]="loading || loadingGaps" (mediaChange)="setMediaType($event)"></app-missing-tabs>
   <!-- Loading -->
   <div *ngIf="loading" class="text-center mt-4">
     <div class="spinner"></div>
@@ -36,8 +37,7 @@
 
   <!-- Main content -->
   <div *ngIf="!loading && hasServer">
-    <app-discovery-header section="intro" idPrefix="rec" [showMediaToggle]="true"
-      [mediaType]="mediaType" (mediaTypeChange)="setMediaType($event)" [mediaDisabled]="loadingGaps"
+    <app-discovery-header section="intro" idPrefix="rec" [mediaType]="mediaType"
       [title]="mediaType === 'tv' ? 'recommended.findMissingTvShows' : 'recommended.findMissingMovies'"
       [description]="mediaType === 'tv'
         ? (tvProvider === 'tmdb' ? 'recommended.findRelatedTvShowsDescription' : 'recommended.findMissingTvShowsDescription')
@@ -45,7 +45,6 @@
       [libraries]="libraries" [selectedLibraries]="selectedLibraries" [serverName]="activeServerName"
       [showLibraries]="mediaType === 'movie' || tvdbEnabled" [librariesDisabled]="loadingGaps"
       libraryLabel="discovery.librariesToCheck" (libraryToggle)="toggleLibrarySelection($event)">
-      <a media-switch routerLink="/tv-completeness" class="btn btn-outline-secondary">{{ 'recommended.tvEpisodes' | translate }}</a>
       <div header-notice *ngIf="mediaType === 'tv' && !tvdbEnabled" class="alert alert-warning">
         {{ 'recommended.providerNotConfigured' | translate:{ provider: (tvProvider === 'tmdb' ? 'TMDB' : 'TheTVDB') } }}
         <a [routerLink]="[tvProvider === 'tmdb' ? '/settings/tmdb' : '/settings/tvdb']" class="alert-link">{{ 'recommended.configureProvider' | translate }}</a>
@@ -237,18 +236,20 @@
       <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
          [view]="view" (viewChange)="setView($event)" [allCount]="mediaType === 'tv' ? tvResultCount : allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
+        [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="showExclusions = true; applyFilter()"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
         [(search)]="searchFilter" (searchChange)="applyFilter()"
         [searchPlaceholder]="mediaType === 'tv' ? 'recommended.filterTvResults' : 'recommended.filterMovieResults'"
          [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [(sortDirection)]="sortDirection" (sortDirectionChange)="onResultFilterChange()"
-        [showRatingLimits]="mediaType === 'movie'" [ratingsAvailable]="mediaType === 'movie'"
+        [showRatingLimits]="mediaType === 'movie' && !showExclusions" [ratingsAvailable]="mediaType === 'movie' && !showExclusions"
+        [hasExtraFilters]="mediaType === 'movie' && !showExclusions && availableGenres.length > 0"
         [(ratingSource)]="ratingSource" (ratingSourceChange)="onRatingSourceChange()"
         [imdbState]="mediaType === 'movie' ? imdbRatings : null" (retryImdb)="loadImdbRatings(true)"
         [(minRating)]="minRating" (minRatingChange)="onRatingFilterChange()"
         [(minVoteCount)]="minVoteCount" (minVoteCountChange)="onRatingFilterChange()"
-        [ratingHelp]="mediaType === 'movie' ? 'Set either minimum to 0 to ignore it. Owned and unreleased titles stay visible. Unknown values do not fail a minimum.' : ''"
+        [ratingHelp]="mediaType === 'movie' && !showExclusions ? 'Set either minimum to 0 to ignore it. Owned and unreleased titles stay visible. Unknown values do not fail a minimum.' : ''"
         [showLinkProvider]="mediaType === 'movie'" [(linkProvider)]="externalLinkProvider" (linkProviderChange)="onLinkProviderChange()">
           <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && allGaps.length && !imdbRatingsLoaded"
                   class="btn btn-sm btn-outline-warning"
@@ -274,15 +275,7 @@
             (click)="setResultView('table')">{{ 'recommended.table' | translate }}</button>
         </div>
         <div toolbar-filters>
-          <hr class="dropdown-divider">
-          <div *ngIf="ignoredIds.size > 0">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="recShowIgnored"
-        [(ngModel)]="showIgnored" (ngModelChange)="onFilterChange()">
-              <label class="form-check-label" for="recShowIgnored">Ignored ({{ ignoredIds.size }})</label>
-            </div>
-          </div>
-          <div *ngIf="mediaType === 'movie' && availableGenres.length">
+          <div *ngIf="mediaType === 'movie' && !showExclusions && availableGenres.length">
             <label class="form-label small mb-1 mt-2 d-block">{{ 'actors.genre' | translate }}</label>
             <select class="form-select form-select-sm dark-select"
         [(ngModel)]="genreFilter" (ngModelChange)="onResultFilterChange()">
@@ -333,13 +326,13 @@
       </div>
 
       <!-- Search filter -->
-      <div *ngIf="ratingFilterActive" class="rating-filter-summary mb-3" role="status">
+      <div *ngIf="ratingFilterActive && !showExclusions" class="rating-filter-summary mb-3" role="status">
         <span>{{ 'recommended.ratingLimits' | translate:{ source: (ratingSource === 'imdb' ? 'IMDb' : 'TMDB'), rating: minRating, votes: (minVoteCount | number) } }}</span>
         <span>{{ ratingHiddenCount | number }} {{ ratingHiddenCount === 1 ? 'title hidden' : 'titles hidden' }} by these limits</span>
         <button type="button" class="btn btn-sm btn-outline-light" (click)="clearRatingFilter()">{{ 'recommended.showAll' | translate }}</button>
       </div>
       <!-- Active genre filter — visible so it isn't silently hiding results -->
-      <div *ngIf="activeGenreName" class="mb-3">
+      <div *ngIf="activeGenreName && !showExclusions" class="mb-3">
         <span class="active-filter-badge">
           Genre: {{ activeGenreName }}
           <button type="button" class="filter-clear-btn" [title]="'recommended.clearGenre' | translate"
@@ -347,8 +340,17 @@
         </span>
       </div>
 
+      <ng-template #resultPager>
+        @if (resultView === 'table') {
+          <app-result-pagination [total]="resultEntryCount" [pageSize]="tablePageSize" [page]="tablePage"
+            (pageChange)="tablePage = $event; resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
+        }
+      </ng-template>
+      <div #resultStart class="mb-2"><ng-container [ngTemplateOutlet]="resultPager"></ng-container></div>
       <!-- Groups -->
-      <p *ngIf="!filteredGroups.length" class="text-muted">{{ 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov' | translate }}</p>
+      <p *ngIf="!filteredGroups.length" class="text-muted">
+        {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
+      </p>
       <div [class.collection-stack-grid]="resultView === 'cards'">
         <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByGroupName" class="collection-group"
           [class.collection-table-group]="resultView === 'table'"
@@ -371,7 +373,7 @@
               {{ 'recommended.ignoreAll' | translate }}
             </button>
             <button
-              *ngIf="showIgnored && !collectionHasUnignoredGaps(group)"
+              *ngIf="showExclusions && !collectionHasUnignoredGaps(group)"
               type="button"
               class="btn btn-sm btn-outline-secondary collection-ignore-btn"
               [title]="'recommended.unignoreAllHelp' | translate"
@@ -529,6 +531,9 @@
            with a manual fallback button. -->
       <div *ngIf="hasMoreToRender" #renderSentinel class="text-center my-3">
         <button class="btn btn-outline-light btn-sm" (click)="loadMore()">{{ 'common.showMore' | translate }}</button>
+      </div>
+      <div *ngIf="resultView === 'table' && resultEntryCount > tablePageSize" class="mt-3">
+        <ng-container [ngTemplateOutlet]="resultPager"></ng-container>
       </div>
     </div>
 

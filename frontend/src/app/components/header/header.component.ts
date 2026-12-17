@@ -1,4 +1,5 @@
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component, ElementRef, ViewChild, inject } from '@angular/core';
+import { Router } from '@angular/router';
 
 @Component({
   selector: 'app-header',
@@ -10,6 +11,7 @@ import { Component, ElementRef, ViewChild } from '@angular/core';
   },
 })
 export class HeaderComponent {
+  private readonly router = inject(Router);
   @ViewChild('menuToggle') private menuToggle!: ElementRef<HTMLButtonElement>;
   @ViewChild('menu') private menu!: ElementRef<HTMLUListElement>;
 
@@ -24,6 +26,13 @@ export class HeaderComponent {
     { path: '/about', icon: 'info-circle', label: 'nav.about' },
   ];
   menuOpen = false;
+
+  isActive(path: string): boolean {
+    const options = { paths: path === '/settings' ? 'subset' : 'exact', queryParams: 'ignored',
+      fragment: 'ignored', matrixParams: 'ignored' } as const;
+    return this.router.isActive(path, options)
+      || (path === '/recommended' && this.router.isActive('/tv-completeness', options));
+  }
 
   closeOnOutsideClick(target: Node): void {
     if (this.menuOpen && !this.menuToggle.nativeElement.contains(target) && !this.menu.nativeElement.contains(target)) {

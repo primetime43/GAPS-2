@@ -416,15 +416,8 @@
           }
         </div>
         <ng-template #pager>
-          @if (pageCount > 1) {
-            <nav class="audio-pagination" [attr.aria-label]="'audio.pages' | translate">
-              <span class="text-muted small">{{ 'audio.pageRange' | translate:{ first: firstEntry, last: lastEntry, total: results.groups.length } }}</span>
-              <button type="button" class="btn btn-sm btn-outline-light" [disabled]="page === 1"
-                      (click)="goToPage(page - 1, resultsTop)">{{ 'audio.previousPage' | translate }}</button>
-              <button type="button" class="btn btn-sm btn-outline-light" [disabled]="page === pageCount"
-                      (click)="goToPage(page + 1, resultsTop)">{{ 'audio.nextPage' | translate }}</button>
-            </nav>
-          }
+          <app-result-pagination [total]="results.groups.length" [pageSize]="pageSize" [page]="page"
+                                 (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
         </ng-template>
         <div class="audio-result-summary">
           <p class="audio-counter mb-0" aria-live="polite">

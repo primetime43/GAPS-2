@@ -16,12 +16,13 @@ import { ExportFormat, ExportRow, ExportService } from '../../services/export.se
 import { SortDirection } from '../../services/gap-view.service';
 import { AudioFilters, AudioGroup, AudioSort, audioItemIdentity, audioResults, DEFAULT_AUDIO_FILTERS, itemKey, sortAudioGroups } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
+import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, AudioSettingHelpComponent],
+  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })

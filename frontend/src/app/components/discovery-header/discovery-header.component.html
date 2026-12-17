@@ -41,12 +41,18 @@
     <h5 class="regular-text mb-0">{{ title | translate }}</h5>
     <div *ngIf="!loading" class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
       <button *ngFor="let option of views" type="button" class="btn"
-              [class.btn-primary]="view === option" [class.btn-outline-secondary]="view !== option"
-              [attr.aria-pressed]="view === option"
+              [class.btn-primary]="!showingExclusions && view === option" [class.btn-outline-secondary]="showingExclusions || view !== option"
+              [attr.aria-pressed]="!showingExclusions && view === option"
               (click)="viewChange.emit(option)">
         {{ (option === 'all' ? 'discovery.view.all' : option === 'owned' ? 'discovery.view.owned' : 'discovery.view.missing') | translate }}
         ({{ option === 'all' ? allCount : option === 'owned' ? ownedCount : missingCount }})
       </button>
+      @if (exclusionCount !== null) {
+        <button type="button" class="btn" [class.btn-primary]="showingExclusions" [class.btn-outline-secondary]="!showingExclusions"
+                [attr.aria-pressed]="showingExclusions" (click)="exclusionsSelected.emit()">
+          {{ 'tvCompleteness.exclusions' | translate }} ({{ exclusionCount }})
+        </button>
+      }
     </div>
     <ng-content select="[toolbar-actions]"></ng-content>
   </div>
@@ -77,7 +83,7 @@
         </button>
       }
     </div>
-    <div class="dropdown">
+    <div *ngIf="ratingsAvailable || showRatingLimits || hasExtraFilters" class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
         {{ 'discovery.ratingsFilters' | translate }}
@@ -112,6 +118,7 @@
                  min="0" step="1" [ngModel]="minVoteCount" (ngModelChange)="changeMinVotes($event)">
         </ng-container>
         <p *ngIf="ratingHelp" class="text-muted small mt-2 mb-0">{{ ratingHelp }}</p>
+        <hr *ngIf="hasExtraFilters && (ratingsAvailable || showRatingLimits)" class="dropdown-divider">
         <ng-content select="[toolbar-filters]"></ng-content>
       </div>
     </div>

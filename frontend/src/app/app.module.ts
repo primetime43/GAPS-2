@@ -15,6 +15,8 @@ import { RouteReuseStrategy } from '@angular/router';
 import { ReusableRouteStrategy } from './reusable-route.strategy';
 import { HeaderComponent } from './components/header/header.component';
 import { RecommendedComponent } from './components/recommended/recommended.component';
+import { MissingTabsComponent } from './components/missing-tabs/missing-tabs.component';
+import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
 import { AboutComponent } from './components/about/about.component';
@@ -64,7 +66,8 @@ import { TranslatePipe } from './pipes/translate.pipe';
         CompactNumberPipe,
         UpdateSettingsComponent
     ],
-    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
+    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
+        ResultPaginationComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [

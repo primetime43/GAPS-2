@@ -268,9 +268,8 @@
 }
 
 .collection-table-toggle {
-  --group-poster-width: 3.5rem;
   display: grid;
-  grid-template-columns: var(--group-poster-width) auto minmax(0, 1fr) auto;
+  grid-template-columns: var(--result-poster-width) auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: .65rem;
   width: 100%;
@@ -338,8 +337,7 @@
 
 @media (max-width: 575.98px) {
   .collection-table-toggle {
-    --group-poster-width: 2.5rem;
-    grid-template-columns: var(--group-poster-width) auto minmax(0, 1fr);
+    grid-template-columns: var(--result-poster-width) auto minmax(0, 1fr);
     row-gap: .15rem;
 
     .collection-table-poster,
@@ -707,8 +705,8 @@
 
 .table-poster {
   display: block;
-  width: 80px;
-  height: 120px;
+  width: var(--result-poster-width);
+  aspect-ratio: 2 / 3;
   border-radius: 4px;
   object-fit: contain;
   background: #1a1a1a;
@@ -763,7 +761,7 @@
 
   .result-table > tbody > tr {
     display: grid;
-    grid-template-columns: 96px minmax(0, 1fr);
+    grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr auto;
     gap: .35rem .85rem;
     min-height: 168px;
@@ -810,8 +808,4 @@
     margin-left: 0;
   }
 
-  .table-poster {
-    width: 96px;
-    height: 144px;
-  }
 }
