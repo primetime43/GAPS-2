@@ -701,6 +701,8 @@ describe('RecommendedComponent', () => {
 
     const page: HTMLElement = fixture.nativeElement;
     expect(page.querySelector('.result-library')).not.toBeNull();
+    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
+    fixture.detectChanges();
     expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
     expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
     expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
@@ -709,6 +711,8 @@ describe('RecommendedComponent', () => {
 
     component.resultLibrary = 'Archive';
     component.applyFilter();
+    fixture.detectChanges();
+    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
     fixture.detectChanges();
     expect(page.querySelector('.result-table')?.textContent).toContain('Undated show');
     expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([1, 0, 1]);
@@ -749,6 +753,11 @@ describe('RecommendedComponent', () => {
     expect(component.mediaType).toBe('movie');
     expect(component.allGaps.length).toBe(1);
     expect(component.resultView).toBe('table');
+    const toggle = fixture.nativeElement.querySelector('.collection-table-toggle');
+    expect(toggle.querySelector('.collection-table-poster img')?.getAttribute('src')).toBe('/aliens.jpg');
+    expect(fixture.nativeElement.querySelector('.result-table')).toBeNull();
+    toggle.click();
+    fixture.detectChanges();
     const table = fixture.nativeElement.querySelector('.result-table');
     expect(table).not.toBeNull();
     expect(table.querySelector('.result-row-poster .table-poster')).not.toBeNull();
@@ -757,6 +766,54 @@ describe('RecommendedComponent', () => {
     expect(table.querySelector('.result-row-status').textContent).toContain('Manquants');
     expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Ignorer tout');
     TestBed.inject(I18nService).use('en');
+  });
+
+  it('opens table groups independently and keeps bulk actions available when collapsed', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.resultView = 'table';
+    component.allGaps = [
+      gap({ id: 1, name: 'First movie', groupName: 'First collection' }),
+      gap({ id: 2, name: 'Second movie', groupName: 'Second collection' }),
+      gap({ id: 3, name: 'Movie with artwork', groupName: 'First collection', posterUrl: '/first-collection.jpg' }),
+    ];
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const [first, second] = Array.from(page.querySelectorAll<HTMLButtonElement>('.collection-table-toggle'));
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(page.querySelectorAll('.result-table').length).toBe(0);
+    expect(first.textContent).toContain('2 titles');
+    const firstPoster = first.querySelector<HTMLImageElement>('.collection-table-poster img')!;
+    expect(firstPoster.getAttribute('src')).toBe('/first-collection.jpg');
+    firstPoster.dispatchEvent(new Event('error'));
+    expect(firstPoster.hidden).toBeTrue();
+    expect(first.querySelector('.collection-table-poster')?.textContent).toContain('No image');
+    expect(second.querySelector('.collection-table-poster img')).toBeNull();
+    const ignoreAll = spyOn(component, 'ignoreCollection');
+    page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+    expect(ignoreAll).toHaveBeenCalled();
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+
+    first.click();
+    second.click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.result-table tbody tr').length).toBe(3);
+    expect(second.getAttribute('aria-expanded')).toBe('true');
+
+    first.click();
+    fixture.detectChanges();
+    expect(page.querySelector('#' + first.getAttribute('aria-controls'))?.querySelector('table')).toBeNull();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
+
+    component.resultView = 'cards';
+    fixture.detectChanges();
+    expect(page.querySelector('.result-stack-toggle[aria-expanded="true"]')).toBeNull();
+    component.resultView = 'table';
+    fixture.detectChanges();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
   });
 
   it('previews the full group and keeps clicked stacks open independently', () => {

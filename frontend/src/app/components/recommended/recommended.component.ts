@@ -109,9 +109,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     movie: this.loadResultView('movie'),
     tv: this.loadResultView('tv'),
   };
-  private readonly openCardStacks: Record<MediaType, Set<string>> = {
-    movie: new Set(),
-    tv: new Set(),
+  private readonly openGroups: Record<ResultView, Record<MediaType, Set<string>>> = {
+    cards: { movie: new Set(), tv: new Set() },
+    table: { movie: new Set(), tv: new Set() },
   };
   tvResultCount = 0;
   posterPrefetch = false;
@@ -1474,16 +1474,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.groupByName.get(group.name) ?? group;
   }
 
+  groupPosterUrl(group: GapGroup): string | null {
+    return group.gaps.find(gap => gap.posterUrl)?.posterUrl ?? null;
+  }
+
   missingTitlesInGroup(group: GapGroup): number {
     return this.missingCountsByGroup.get(group.name) ?? 0;
   }
 
-  isCardStackOpen(group: GapGroup): boolean {
-    return this.openCardStacks[this.mediaType].has(group.name);
+  isGroupOpen(group: GapGroup): boolean {
+    return this.openGroups[this.resultView][this.mediaType].has(group.name);
   }
 
-  toggleCardStack(group: GapGroup): void {
-    const open = this.openCardStacks[this.mediaType];
+  toggleGroup(group: GapGroup): void {
+    const open = this.openGroups[this.resultView][this.mediaType];
     if (!open.delete(group.name)) open.add(group.name);
   }
 

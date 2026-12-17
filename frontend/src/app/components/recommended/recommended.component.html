@@ -351,10 +351,16 @@
       <p *ngIf="!filteredGroups.length" class="text-muted">{{ 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov' | translate }}</p>
       <div [class.collection-stack-grid]="resultView === 'cards'">
         <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByGroupName" class="collection-group"
-          [class.mb-4]="resultView === 'table'"
+          [class.collection-table-group]="resultView === 'table'"
           [class.collection-stack-tile]="resultView === 'cards'"
-          [class.collection-stack-expanded]="resultView === 'cards' && isCardStackOpen(group)">
-          @let compactStack = resultView === 'cards' && !isCardStackOpen(group);
+          [class.collection-stack-expanded]="resultView === 'cards' && isGroupOpen(group)">
+          @let groupOpen = isGroupOpen(group);
+          @let compactStack = resultView === 'cards' && !groupOpen;
+          @let fullGroup = fullGroupOf(group);
+          @let countLabel = sortBy === 'missingCount'
+            ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
+            : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
+          @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: group.name };
           <ng-template #collectionActions>
             <button
               *ngIf="collectionHasUnignoredGaps(group)"
@@ -374,23 +380,34 @@
             </button>
           </ng-template>
           @if (!compactStack) {
-            <div class="collection-heading mb-2">
-              <h6 class="collection-name mb-0">{{ group.name }}</h6>
+            <div class="collection-heading" [class.mb-2]="resultView === 'cards'">
+              <h6 class="collection-name mb-0" [class.collection-table-heading]="resultView === 'table'">
+                @if (resultView === 'table') {
+                  <button type="button" class="collection-table-toggle" [attr.aria-expanded]="groupOpen"
+                    [attr.aria-controls]="'result-table-' + groupIndex" [attr.aria-label]="groupAction"
+                    [attr.aria-describedby]="'result-table-count-' + groupIndex" (click)="toggleGroup(group)">
+                    <span class="collection-table-poster" aria-hidden="true">
+                      {{ 'common.noImage.lower' | translate }}
+                      <img *ngIf="groupPosterUrl(fullGroup) as posterUrl" #posterImage [src]="posterUrl" alt=""
+                        loading="lazy" decoding="async" (load)="posterImage.hidden = false" (error)="posterImage.hidden = true">
+                    </span>
+                    <span class="result-stack-chevron" aria-hidden="true"></span>
+                    <span class="collection-table-title">{{ group.name }}</span>
+                    <span class="collection-table-count" [id]="'result-table-count-' + groupIndex">{{ countLabel }}</span>
+                  </button>
+                } @else {
+                  {{ group.name }}
+                }
+              </h6>
               <ng-container *ngTemplateOutlet="collectionActions"></ng-container>
             </div>
           }
           <ng-container *ngIf="resultView === 'cards'">
-            @let fullGroup = fullGroupOf(group);
             @let preview = fullGroup.gaps.slice(0, 3);
-            @let stackOpen = !compactStack;
-              @let countLabel = sortBy === 'missingCount'
-                ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
-                : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
-            <button type="button" class="result-stack-toggle" [attr.aria-expanded]="stackOpen"
-              [class.stack-open]="stackOpen" [attr.aria-controls]="'result-stack-' + groupIndex"
+            <button type="button" class="result-stack-toggle" [attr.aria-expanded]="groupOpen"
+              [class.stack-open]="groupOpen" [attr.aria-controls]="'result-stack-' + groupIndex"
               [attr.aria-describedby]="'result-stack-count-' + groupIndex"
-              [attr.aria-label]="(stackOpen ? 'recommended.collapseCardStack' : 'recommended.expandCardStack') | translate:{ group: group.name }"
-              (click)="toggleCardStack(group)">
+              [attr.aria-label]="groupAction" (click)="toggleGroup(group)">
               <span *ngIf="compactStack" class="result-stack-preview" aria-hidden="true" [style.--cover-count]="preview.length">
                 @for (cover of preview; track cover.id; let position = $index) {
                   <span class="result-stack-cover" [style.--cover-index]="position">
@@ -400,7 +417,7 @@
                   </span>
                 }
               </span>
-              <span *ngIf="stackOpen" class="result-stack-count" [id]="'result-stack-count-' + groupIndex">{{ countLabel }}</span>
+              <span *ngIf="groupOpen" class="result-stack-count" [id]="'result-stack-count-' + groupIndex">{{ countLabel }}</span>
               <span class="result-stack-chevron" aria-hidden="true"></span>
             </button>
             @if (compactStack) {
@@ -411,7 +428,7 @@
               </div>
             }
             <div [id]="'result-stack-' + groupIndex">
-              <div *ngIf="stackOpen" class="rec-grid result-card-grid">
+              <div *ngIf="groupOpen" class="rec-grid result-card-grid">
                 <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
                   <a class="result-card-poster" [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer"
                     [attr.aria-label]="gap.name">
@@ -467,8 +484,8 @@
               </div>
             </div>
           </ng-container>
-           <div *ngIf="resultView === 'table'" class="result-table-wrap">
-            <table class="table table-dark align-middle mb-0 result-table">
+          <div *ngIf="resultView === 'table'" [id]="'result-table-' + groupIndex" [class.result-table-wrap]="groupOpen">
+            <table *ngIf="groupOpen" class="table table-dark align-middle mb-0 result-table">
                <caption class="visually-hidden">{{ (mediaType === 'tv' ? 'recommended.tvTableCaption' : 'recommended.movieTableCaption') | translate:{ group: group.name } }}</caption>
               <colgroup>
                 <col>
