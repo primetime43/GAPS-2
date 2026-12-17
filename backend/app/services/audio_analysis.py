@@ -12,8 +12,7 @@ import pycountry
 
 from app.services import config_store
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
-from app.services.media_servers import media_service_for
-from app.services.tv_completeness import server_scope
+from app.services.media_servers import legacy_server_scope, media_service_for, server_scope
 
 logger = logging.getLogger(__name__)
 PROFILES_KEY = 'audio_scan_profiles'
@@ -182,8 +181,52 @@ class AudioAnalysisService:
         public['nextRunAt'] = self.app.schedule_service.next_audio_run(profile['id']) if profile['schedule'] else None
         return public
 
+    @staticmethod
+    def _recoverable(profiles, source, active, scope):
+        legacy_scope = legacy_server_scope(source, active)
+        if legacy_scope == scope:
+            return
+        for profile in profiles.values():
+            if profile['source'] != source or profile['scope'] != legacy_scope or profile.get('recovered'):
+                continue
+            try:
+                settings = normalize_profile(profile, active)
+            except AudioAnalysisError:
+                continue
+            yield profile, settings
+
+    def recoverable_count(self, source, active, scope):
+        return sum(1 for _ in self._recoverable(self._profiles(), source, active, scope))
+
+    def recover(self, source, active, scope):
+        with self._lock:
+            profiles = self._profiles()
+            candidates = list(self._recoverable(profiles, source, active, scope))
+            names = {profile['name'].casefold() for profile in profiles.values() if profile['scope'] == scope}
+            copies = []
+            for old, settings in candidates:
+                name = settings['name']
+                index = 2
+                while name.casefold() in names:
+                    suffix = f' ({index})'
+                    name = settings['name'][:80 - len(suffix)] + suffix
+                    index += 1
+                names.add(name.casefold())
+                profile = {**settings, 'name': name, 'id': uuid4().hex,
+                           'scope': scope, 'source': source, 'exclusions': {}}
+                old['recovered'] = True
+                profiles[profile['id']] = profile
+                copies.append((old['id'], profile))
+            if copies:
+                config_store.put(PROFILES_KEY, profiles)
+            for old_id, profile in copies:
+                self.app.schedule_service.set_audio_schedule({'id': old_id, 'schedule': None})
+                if profile['schedule']:
+                    self.app.schedule_service.set_audio_schedule(profile)
+            return [self._public(profile) for _, profile in copies]
+
     def scheduled_profiles(self):
-        return [profile for profile in self._profiles().values() if profile['schedule']]
+        return [profile for profile in self._profiles().values() if profile['schedule'] and not profile.get('recovered')]
 
     @staticmethod
     def _profile(profiles, scope, profile_id):
@@ -335,7 +378,7 @@ class AudioAnalysisService:
 
     def run_scheduled(self, profile_id):
         profile = self._profiles().get(profile_id)
-        if not profile or not profile['schedule']:
+        if not profile or not profile['schedule'] or profile.get('recovered'):
             return
         source = profile['source']
         media = media_service_for(self.app, source)

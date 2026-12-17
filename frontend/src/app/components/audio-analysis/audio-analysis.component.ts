@@ -46,6 +46,7 @@ export class AudioAnalysisComponent {
 
   server: ActiveServer | null = null;
   profiles: AudioProfile[] = [];
+  recoverableCount = 0;
   languages: AudioLanguage[] = [];
   id = '';
   draft = this.newSettings();
@@ -91,6 +92,7 @@ export class AudioAnalysisComponent {
       this.api.profiles(server.source).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: data => {
           this.profiles = data.profiles;
+          this.recoverableCount = data.recoverableCount ?? 0;
           this.languages = data.languages;
           this.initialized = true;
           const storedId = this.readStorage<string>(this.serverKey());
@@ -98,6 +100,24 @@ export class AudioAnalysisComponent {
         },
         error: error => this.report(error),
       });
+    });
+  }
+
+  recoverProfiles() {
+    if (!this.server || this.busy || !this.recoverableCount) return;
+    this.busy = true;
+    this.error = '';
+    this.api.recoverProfiles(this.server.source).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ profiles }) => {
+        this.busy = false;
+        this.recoverableCount = 0;
+        this.profiles = [...this.profiles, ...profiles].sort((left, right) => left.name.localeCompare(right.name));
+        if (!this.id && profiles.length) this.select(profiles[0].id);
+      },
+      error: () => {
+        this.busy = false;
+        this.error = 'audio.recoveryFailed';
+      },
     });
   }
 

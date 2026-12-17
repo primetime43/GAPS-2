@@ -8,6 +8,14 @@
   } @else if (!server) {
     <p class="alert alert-info">{{ 'audio.connectServer' | translate }} <a routerLink="/settings">{{ 'audio.openSettings' | translate }}</a></p>
   } @else if (initialized) {
+    @if (recoverableCount) {
+      <div class="alert alert-info">
+        <p>{{ 'audio.recoveryDescription' | translate }}</p>
+        <button type="button" class="btn btn-outline-primary btn-sm" [disabled]="busy" (click)="recoverProfiles()">
+          {{ 'audio.recoverProfiles' | translate }} ({{ recoverableCount }})
+        </button>
+      </div>
+    }
     <section class="audio-panel mb-3" aria-labelledby="audio-configuration">
       <div class="audio-profile-bar">
         <div class="profile-picker">

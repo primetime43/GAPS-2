@@ -32,6 +32,12 @@ export interface AudioProfile extends AudioSettings {
   lastRun?: AudioRun | null;
 }
 
+export interface AudioProfilesResponse {
+  profiles: AudioProfile[];
+  languages: AudioLanguage[];
+  recoverableCount?: number;
+}
+
 export interface AudioVersion {
   height?: number | null;
   languages: string[];
@@ -111,9 +117,13 @@ export class AudioAnalysisService {
   constructor(private http: HttpClient) {}
 
   profiles(source: MediaServerSource) {
-    return this.http.get<{ profiles: AudioProfile[]; languages: AudioLanguage[] }>(this.url, {
+    return this.http.get<AudioProfilesResponse>(this.url, {
       params: new HttpParams().set('source', source),
     });
+  }
+
+  recoverProfiles(source: MediaServerSource) {
+    return this.http.post<{ profiles: AudioProfile[] }>(`${this.url}/recover`, {}, { params: { source } });
   }
 
   searchLanguages(source: MediaServerSource, query: string) {

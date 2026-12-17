@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from flask import Flask
 
 from app.blueprints.audio_analysis import audio_analysis_bp
-from app.services.audio_analysis import AudioAnalysisService, classify, classify_versions, language_code
+from app.services.audio_analysis import PROFILES_KEY, AudioAnalysisService, classify, classify_versions, language_code, result_key
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, ItemAudioInventory, plex_items
 from app.services.schedule_service import ScheduleService
 
@@ -243,6 +243,28 @@ class AudioProfileTests(TestCase):
         self.app.plex_service.get_active_server.return_value = ACTIVE | {'token': 'second-account'}
         self.assertEqual(self.client.get(self.path).json['profiles'], [])
         self.assertEqual(self.client.get(f"{self.path}/{profile['id']}").json['errorKey'], 'audio.error.notFound')
+
+    def test_recovery_copies_legacy_rules_and_schedule_without_history(self):
+        schedule = {'preset': 'weekly', 'day': 'thu', 'hour': 5, 'minute': 30, 'zone': 'UTC'}
+        old = self.create({'schedule': schedule})
+        old_profile = self.store[PROFILES_KEY][old['id']]
+        old_profile['exclusions'] = {'item/1': 'Private title'}
+        self.store[result_key(old['id'])] = {'rows': [{'title': 'Private title'}]}
+        self.app.plex_service.get_active_server.return_value = ACTIVE | {'token': 'fixture-account'}
+        profiles = self.client.get(self.path).json
+        self.assertEqual(profiles['profiles'], [])
+        self.assertEqual(profiles['recoverableCount'], 1)
+        recovered = self.client.post(f'{self.path}/recover').json['profiles'][0]
+        self.assertNotEqual(recovered['id'], old['id'])
+        self.assertEqual(recovered['schedule'], schedule)
+        self.assertEqual(recovered['required'], old['required'])
+        self.assertEqual(recovered['exclusions'], {})
+        self.assertIsNone(self.client.get(f"{self.path}/{recovered['id']}").json['result'])
+        self.assertEqual(self.client.get(f"{self.path}/{old['id']}").json['errorKey'], 'audio.error.notFound')
+        self.assertEqual(self.client.post(f'{self.path}/recover').json['profiles'], [])
+        self.assertEqual([job.id for job in self.app.schedule_service._scheduler.get_jobs()],
+                         [f"audio_scan_{recovered['id']}"])
+        self.assertIn(result_key(old['id']), self.store)
 
     @patch('app.services.audio_analysis.plex_items')
     def test_only_one_audio_scan_runs_and_a_queued_scan_can_be_cancelled(self, inventory):

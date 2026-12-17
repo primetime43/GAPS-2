@@ -1,8 +1,7 @@
 from flask import Blueprint, current_app, jsonify, request
 
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
-from app.services.media_servers import media_service_for
-from app.services.tv_completeness import server_scope
+from app.services.media_servers import media_service_for, server_scope
 
 audio_analysis_bp = Blueprint('audio_analysis', __name__)
 
@@ -31,7 +30,15 @@ def profiles():
         return jsonify(service.save(source, active, request.get_json(silent=True))), 201
     saved = service.list_profiles(scope)
     codes = {code for profile in saved for code in [profile['preferred'], *profile['required']] if code}
-    return jsonify(profiles=saved, languages=language_options(codes))
+    return jsonify(profiles=saved, languages=language_options(codes),
+                   recoverableCount=service.recoverable_count(source, active, scope))
+
+
+@audio_analysis_bp.route('/recover', methods=['POST'])
+def recover_profiles():
+    source, active, scope = _connection()
+    recovered = current_app.audio_analysis_service.recover(source, active, scope)
+    return jsonify(profiles=recovered)
 
 
 @audio_analysis_bp.route('/languages', methods=['GET'])

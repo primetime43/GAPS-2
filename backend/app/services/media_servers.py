@@ -12,13 +12,22 @@ scan_scope = ContextVar('scan_scope', default=None)
 DISCONNECTED_SCAN_SCOPE = '0' * 64
 
 
-def server_scope(source, active, media=None):
+def _server_identity(source, active):
     url = (active.get('serverUrl') or active.get('server_url') or '').rstrip('/')
+    return f"{source}\n{active['server']}\n{url}"
+
+
+def server_scope(source, active, media=None):
     key = active.get('token') if source == 'plex' else getattr(media, '_api_key', None)
-    identity = f"{source}\n{active['server']}\n{url}"
+    identity = _server_identity(source, active)
     if isinstance(key, str) and key:
         identity += '\n' + key
     return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def legacy_server_scope(source, active):
+    """Identity used before audio profiles were tied to account credentials."""
+    return hashlib.sha256(_server_identity(source, active).encode()).hexdigest()
 
 
 def active_scan_scope(app, source=None):
