@@ -46,14 +46,18 @@ GAPS 2 connects to your Plex, Jellyfin, or Emby server, looks at what you own, a
 Pull from [Docker Hub](https://hub.docker.com/r/primetime43/gaps-2):
 
 ```bash
-docker run -d -p 4277:4277 -v gaps2-data:/app/data primetime43/gaps-2:latest
+docker run -d -p 127.0.0.1:4277:4277 -v gaps2-data:/app/data primetime43/gaps-2:latest
 ```
 
 The same image is also published to the [GitHub Container Registry](https://github.com/primetime43/GAPS-2/pkgs/container/gaps-2) if you prefer to pull from there:
 
 ```bash
-docker run -d -p 4277:4277 -v gaps2-data:/app/data ghcr.io/primetime43/gaps-2:latest
+docker run -d -p 127.0.0.1:4277:4277 -v gaps2-data:/app/data ghcr.io/primetime43/gaps-2:latest
 ```
+
+Docker publishes GAPS on `127.0.0.1` by default. For remote access, put it behind an authenticating HTTPS reverse proxy. Keep the port bound to loopback and have the proxy send `Host: 127.0.0.1:4277` upstream. Serve the UI and API from the same origin.
+
+You can also set `GAPS_HTTP_PASSWORD` to enable HTTP Basic authentication for the `gaps` user. Set it before changing `GAPS_BIND_ADDRESS` in Compose to a non-loopback address. Use HTTPS for remote connections and keep the backend port private to the HTTPS proxy. For a custom `docker run` deployment, pass both environment variables explicitly when changing the published address.
 
 Or use Docker Compose:
 

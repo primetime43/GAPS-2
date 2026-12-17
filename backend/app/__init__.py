@@ -1,6 +1,7 @@
 import os
 from flask import Flask, g, request, send_from_directory
-from flask_cors import CORS
+
+from app.web_access import configure_web_access
 
 
 def create_app(config_name=None):
@@ -11,7 +12,7 @@ def create_app(config_name=None):
     else:
         app.config.from_object('app.config.DevelopmentConfig')
 
-    CORS(app)
+    configure_web_access(app)
 
     from app.services.log_handler import configure_logging
     configure_logging(production=config_name == 'production')

@@ -1,0 +1,44 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from flask import Flask
+
+from app.web_access import configure_web_access
+
+
+def make_client(**env):
+    app = Flask(__name__)
+    app.add_url_rule('/', view_func=lambda: 'GAPS')
+    app.add_url_rule('/api/settings', 'settings', view_func=lambda: 'settings', methods=['GET', 'POST'])
+    with patch.dict(os.environ, {'GAPS_BIND_ADDRESS': '', 'GAPS_HTTP_PASSWORD': '', **env}):
+        if not env.get('GAPS_BIND_ADDRESS'):
+            os.environ.pop('GAPS_BIND_ADDRESS')
+        configure_web_access(app)
+    return app.test_client()
+
+
+class WebAccessTests(unittest.TestCase):
+    def test_local_ui_and_same_origin_api_work(self):
+        client = make_client()
+        self.assertEqual(client.get('/').status_code, 200)
+        response = client.post('/api/settings', headers={'Sec-Fetch-Site': 'same-origin'})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('Access-Control-Allow-Origin', response.headers)
+
+    def test_cross_origin_api_and_untrusted_hosts_are_rejected(self):
+        client = make_client()
+        self.assertEqual(client.post('/api/settings', headers={'Sec-Fetch-Site': 'cross-site'}).status_code, 403)
+        self.assertEqual(client.post('/api/settings', headers={'Origin': 'https://other.invalid'}).status_code, 403)
+        self.assertEqual(client.get('/api/settings', base_url='http://other.invalid').status_code, 400)
+
+    def test_remote_bind_requires_password_and_protects_ui_and_api(self):
+        with self.assertRaisesRegex(RuntimeError, 'GAPS_HTTP_PASSWORD'):
+            make_client(GAPS_BIND_ADDRESS='0.0.0.0')
+        client = make_client(GAPS_BIND_ADDRESS='0.0.0.0', GAPS_HTTP_PASSWORD='fixture-password')
+        for path in ('/', '/api/settings'):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 401)
+            self.assertIn('Basic', response.headers['WWW-Authenticate'])
+            self.assertEqual(client.get(path, auth=('gaps', 'wrong')).status_code, 401)
+            self.assertEqual(client.get(path, auth=('gaps', 'fixture-password')).status_code, 200)
