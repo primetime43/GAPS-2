@@ -187,11 +187,6 @@ def image_proxy():
                 headers={'Cache-Control': cache_control},
             )
 
-        resp_headers = {'Cache-Control': cache_control}
-        content_length = resp.headers.get('Content-Length')
-        if content_length:
-            resp_headers['Content-Length'] = content_length
-
         def stream():
             try:
                 for chunk in resp.iter_content(chunk_size=65536):
@@ -203,7 +198,9 @@ def image_proxy():
         return Response(
             stream_with_context(stream()),
             content_type=content_type,
-            headers=resp_headers,
+            # requests decodes the upstream stream, so let Flask frame the body
+            # instead of forwarding the upstream Content-Length.
+            headers={'Cache-Control': cache_control},
         )
 
     except Exception as e:

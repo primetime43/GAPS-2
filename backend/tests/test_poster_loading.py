@@ -59,6 +59,18 @@ class PosterLoadingTests(unittest.TestCase):
         rejected.close.assert_called_once()
         original.close.assert_called_once()
 
+    def test_streamed_posters_do_not_forward_the_upstream_content_length(self):
+        upstream = self.upstream(content=b'decoded image')
+        upstream.headers.update({'Content-Length': '8', 'Content-Encoding': 'gzip'})
+        self.session.get.return_value = upstream
+
+        response = self.client.get(self.url)
+
+        self.assertNotIn('Content-Length', response.headers)
+        self.assertNotIn('Content-Encoding', response.headers)
+        self.assertEqual(response.data, b'decoded image')
+        upstream.close.assert_called_once()
+
     def test_stale_connection_version_does_not_fetch_or_cache_another_servers_art(self):
         self.active['token'] = 'new-token'
         response = self.client.get(self.url)

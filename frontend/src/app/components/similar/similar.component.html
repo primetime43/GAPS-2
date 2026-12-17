@@ -47,8 +47,9 @@
           type="button"
           class="seed-card"
           (click)="selectMovie(movie)">
-          <img *ngIf="movie.posterUrl" [src]="movie.posterUrl" [alt]="movie.name" loading="lazy">
-          <span *ngIf="!movie.posterUrl" class="seed-placeholder">{{ 'common.noImage' | translate }}</span>
+          <img *ngIf="movie.posterUrl" [src]="movie.posterUrl" alt="" class="rec-poster" loading="lazy"
+            (error)="movie.posterUrl = ''">
+          <span *ngIf="!movie.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</span>
           <span class="seed-info">
             <span class="seed-title">{{ movie.name }}</span>
             <span class="seed-year">{{ movie.year }}</span>
@@ -93,7 +94,8 @@
           <div class="owned-badge" *ngIf="movie.owned">{{ 'discovery.view.owned' | translate }}</div>
           <div class="missing-badge" *ngIf="!movie.owned">{{ 'discovery.view.missing' | translate }}</div>
           <a [href]="movie.externalUrl" target="_blank" rel="noopener noreferrer">
-            <img *ngIf="movie.posterUrl" [src]="movie.posterUrl" [alt]="movie.name" class="rec-poster" loading="lazy">
+            <img *ngIf="movie.posterUrl" [src]="movie.posterUrl" [alt]="movie.name" class="rec-poster" loading="lazy"
+              (error)="movie.posterUrl = null">
             <div *ngIf="!movie.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</div>
           </a>
           <div class="rec-info">

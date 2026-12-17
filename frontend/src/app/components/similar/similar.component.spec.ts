@@ -117,6 +117,24 @@ describe('SimilarComponent', () => {
     expect(component.loadingMovies).toBeFalse();
   });
 
+  it('uses a placeholder when a seed or recommendation poster fails to load', () => {
+    libraryService.getMovies.and.returnValue(of({ movies: [{ ...seed, posterUrl: '/broken-seed.jpg' }] }));
+    recommendationService.getSimilarMovies.and.returnValue(of([
+      { tmdbId: 2, name: 'Similar Movie', year: 2000, posterUrl: '/broken-recommendation.jpg' },
+    ] as any));
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    page.querySelector('.seed-card .rec-poster')!.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(page.querySelector('.seed-card .rec-poster-placeholder')).not.toBeNull();
+
+    page.querySelector<HTMLButtonElement>('.seed-card')!.click();
+    fixture.detectChanges();
+    page.querySelector('.rec-card .rec-poster')!.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(page.querySelector('.rec-card .rec-poster-placeholder')).not.toBeNull();
+  });
+
   it('applies shared rating and sort controls without losing TMDB relevance', async () => {
     recommendationService.getSimilarMovies.and.returnValue(of([
       { tmdbId: 2, name: 'Older', year: 2000, voteAverage: 5, voteCount: 200 },
