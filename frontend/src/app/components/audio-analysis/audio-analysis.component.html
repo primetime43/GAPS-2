@@ -248,7 +248,7 @@
           <div class="audio-toolbar-actions">
             <button type="button" class="btn btn-sm btn-outline-light" [attr.aria-expanded]="showExclusions"
                     aria-controls="audio-exclusions" (click)="showExclusions = !showExclusions">
-              {{ 'audio.exclusions' | translate }} ({{ exclusionEntries.length }})
+              {{ 'common.ignored' | translate }} ({{ exclusionEntries.length }})
             </button>
             <div class="dropdown">
               <button type="button" class="btn btn-sm btn-outline-info dropdown-toggle" data-bs-toggle="dropdown"
@@ -288,15 +288,15 @@
           <p class="alert alert-warning">{{ 'audio.collectionWarning' | translate }}</p>
         }
         @if (showExclusions) {
-          <section id="audio-exclusions" class="audio-panel mb-3" [attr.aria-label]="'audio.exclusions' | translate">
+          <section id="audio-exclusions" class="audio-panel mb-3" [attr.aria-label]="'common.ignored' | translate">
             @for (entry of exclusionEntries; track entry[0]) {
               <div class="audio-section-heading">
                 <span>{{ exclusionLabel(entry) }}</span>
                 <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy"
-                        (click)="setExclusion(entry[0], false)" [attr.aria-label]="'audio.restoreItem' | translate:{ name: exclusionLabel(entry) }">{{ 'audio.restore' | translate }}</button>
+                        (click)="setExclusion(entry[0], false)" [attr.aria-label]="'audio.unignoreItem' | translate:{ name: exclusionLabel(entry) }">{{ 'audio.unignore' | translate }}</button>
               </div>
             } @empty {
-              <p class="mb-0">{{ 'audio.noExclusions' | translate }}</p>
+              <p class="mb-0">{{ 'audio.noIgnoredItems' | translate }}</p>
             }
           </section>
         }
@@ -469,7 +469,7 @@
 
         <ng-template #itemAction let-item>
           <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy" (click)="setExclusion(itemKey(item), true)"
-                  [attr.aria-label]="'audio.excludeItem' | translate:{ name: item.title || ('audio.untitled' | translate) }">{{ 'audio.exclude' | translate }}</button>
+                  [attr.aria-label]="'audio.ignoreItem' | translate:{ name: item.title || ('audio.untitled' | translate) }">{{ 'audio.ignore' | translate }}</button>
         </ng-template>
 
         <ng-template #itemCard let-item let-episode="episode">
@@ -593,8 +593,8 @@
 
         <ng-template #groupAction let-group let-collection="collection">
           <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy" (click)="setExclusion(group.exclusion, true)"
-                  [attr.aria-label]="(collection ? 'audio.excludeCollectionNamed' : 'audio.excludeShowNamed') | translate:{ name: groupTitle(group) }">
-            {{ (collection ? 'audio.excludeCollection' : 'audio.excludeShow') | translate }}
+                  [attr.aria-label]="(collection ? 'audio.ignoreCollectionNamed' : 'audio.ignoreShowNamed') | translate:{ name: groupTitle(group) }">
+            {{ (collection ? 'audio.ignoreCollection' : 'audio.ignoreShow') | translate }}
           </button>
         </ng-template>
 
@@ -622,7 +622,7 @@
                       </button>
                       @if (group.exclusion.startsWith('show/')) {
                         <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy"
-                                (click)="setExclusion(season.key, true)">{{ 'audio.excludeSeason' | translate }}</button>
+                                (click)="setExclusion(season.key, true)">{{ 'audio.ignoreSeason' | translate }}</button>
                       }
                     </div>
                     <div [id]="'audio-season-' + index + '-' + seasonIndex" [hidden]="!openSeasons.has(group.key + season.key)">
