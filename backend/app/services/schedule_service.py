@@ -99,6 +99,25 @@ class ScheduleService:
             block = cfg.get(key, {})
             if block.get('enabled') and block.get('preset') in SCHEDULE_FREQUENCIES:
                 self._add_job(job_id, block, callback)
+        if hasattr(app, 'audio_analysis_service'):
+            for profile in app.audio_analysis_service.scheduled_profiles():
+                self.set_audio_schedule(profile)
+
+    def set_audio_schedule(self, profile):
+        job_id = f"audio_scan_{profile['id']}"
+        schedule = profile['schedule']
+        if schedule is None:
+            if self._scheduler.get_job(job_id):
+                self._scheduler.remove_job(job_id)
+            return
+        trigger = _build_trigger(schedule['preset'], schedule['hour'], schedule['minute'],
+                                 schedule['day'], schedule['zone'])
+        self._scheduler.add_job(self._app.audio_analysis_service.run_scheduled, trigger, id=job_id,
+                                args=[profile['id']], replace_existing=True, coalesce=True, max_instances=1)
+
+    def next_audio_run(self, profile_id):
+        job = self._scheduler.get_job(f'audio_scan_{profile_id}')
+        return job.next_run_time.astimezone(timezone.utc).isoformat() if job and job.next_run_time else None
 
     def _scan_jobs(self):
         return {

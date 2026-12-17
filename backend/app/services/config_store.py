@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import platform
+import re
 import threading
 import uuid
 
@@ -231,8 +232,12 @@ def save(data: dict) -> None:
 # transparently on first access (see _sidecar_get).
 _SIDECAR_KEYS = {
     'last_scan', 'last_tv_scan', 'last_tv_scan_tvdb', 'last_tv_scan_tmdb',
-    'scan_history', 'tv_completeness_results',
+    'scan_history', 'tv_completeness_results', 'audio_scan_profiles',
 }
+
+
+def _is_sidecar(key: str) -> bool:
+    return key in _SIDECAR_KEYS or re.fullmatch(r'audio_scan_result_[0-9a-f]{32}', key) is not None
 
 
 def _sidecar_path(key: str) -> str:
@@ -292,14 +297,14 @@ def _sidecar_get(key: str, default):
 
 
 def get(key: str, default=None):
-    if key in _SIDECAR_KEYS:
+    if _is_sidecar(key):
         with _SIDECAR_LOCK:
             return _sidecar_get(key, default)
     return load().get(key, default)
 
 
 def put(key: str, value) -> None:
-    if key in _SIDECAR_KEYS:
+    if _is_sidecar(key):
         with _SIDECAR_LOCK:
             _sidecar_write(key, value)
         return
@@ -310,7 +315,7 @@ def put(key: str, value) -> None:
 
 
 def remove(key: str) -> None:
-    if key in _SIDECAR_KEYS:
+    if _is_sidecar(key):
         with _SIDECAR_LOCK:
             try:
                 os.remove(_sidecar_path(key))

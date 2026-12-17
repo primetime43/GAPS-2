@@ -29,6 +29,8 @@ const routes: Routes = [
   { path: '', component: IndexComponent },
   { path: 'recommended', component: RecommendedComponent, data: { reuse: true } },
   { path: 'tv-completeness', component: TvCompletenessComponent },
+  { path: 'audio-languages', loadComponent: () => import('./components/audio-analysis/audio-analysis.component')
+    .then(module => module.AudioAnalysisComponent) },
   { path: 'similar', component: SimilarComponent },
   { path: 'actors', component: ActorsComponent, data: { reuse: true } },
   { path: 'about', component: AboutComponent },

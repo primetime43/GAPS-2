@@ -33,6 +33,7 @@ def create_app(config_name=None):
     from app.services.radarr_service import RadarrService
     from app.services.sonarr_service import SonarrService
     from app.services.tv_completeness import TvCompletenessService
+    from app.services.audio_analysis import AudioAnalysisService
 
     app.plex_service = PlexService()
     app.jellyfin_service = JellyfinService()
@@ -44,6 +45,7 @@ def create_app(config_name=None):
     app.radarr_service = RadarrService()
     app.sonarr_service = SonarrService()
     app.tv_completeness_service = TvCompletenessService(app.tmdb_service)
+    app.audio_analysis_service = AudioAnalysisService(app)
     app.schedule_service = ScheduleService()
     app.schedule_service.init_app(app)
 
@@ -67,6 +69,7 @@ def create_app(config_name=None):
     from app.blueprints.actors import actors_bp
     from app.blueprints.updates import updates_bp
     from app.blueprints.tv_completeness import tv_completeness_bp
+    from app.blueprints.audio_analysis import audio_analysis_bp
 
     app.register_blueprint(plex_bp, url_prefix='/api/plex')
     app.register_blueprint(jellyfin_bp, url_prefix='/api/jellyfin')
@@ -87,6 +90,7 @@ def create_app(config_name=None):
     app.register_blueprint(actors_bp, url_prefix='/api/actors')
     app.register_blueprint(updates_bp, url_prefix='/api/updates')
     app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
+    app.register_blueprint(audio_analysis_bp, url_prefix='/api/audio-analysis')
 
     # In production, serve Angular dist
     backend_dir = os.path.dirname(os.path.dirname(__file__))

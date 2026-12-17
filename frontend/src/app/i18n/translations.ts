@@ -1,13 +1,17 @@
+import { AUDIO_TRANSLATIONS } from './audio-translations';
+
 export type InterfaceLanguage = 'en' | 'fr';
 
 type Translation = Record<InterfaceLanguage, string>;
 
 export const TRANSLATIONS: Record<string, Translation> = {
+  ...AUDIO_TRANSLATIONS,
   'nav.primary': { en: 'Main navigation', fr: 'Navigation principale' },
   'nav.toggle': { en: 'Toggle navigation', fr: 'Afficher ou masquer la navigation' },
   'nav.dashboard': { en: 'Dashboard', fr: 'Tableau de bord' },
   'nav.missing': { en: 'Missing', fr: 'Manquants' },
   'nav.actors': { en: 'Actors', fr: 'Acteurs' },
+  'nav.audio': { en: 'Audio', fr: 'Audio' },
   'nav.similar': { en: 'Similar', fr: 'Similaires' },
   'nav.settings': { en: 'Settings', fr: 'Paramètres' },
   'nav.logs': { en: 'Logs', fr: 'Journaux' },

@@ -1,0 +1,266 @@
+from copy import deepcopy
+from threading import Event
+from time import monotonic, sleep
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from flask import Flask
+
+from app.blueprints.audio_analysis import audio_analysis_bp
+from app.services.audio_analysis import AudioAnalysisService, classify, classify_versions, language_code
+from app.services.audio_inventory import ItemAudioInventory, plex_items
+from app.services.schedule_service import ScheduleService
+
+
+ACTIVE = {'server': 'Test', 'serverUrl': 'http://example.test', 'libraries': [
+    {'title': 'Movies', 'type': 'movie', 'id': 'films'}, {'title': 'TV', 'type': 'show', 'id': 'series'},
+]}
+CONFIG = {'name': 'French films', 'kind': 'movie', 'libraries': ['Movies'],
+          'preferred': 'fre', 'required': ['eng'], 'minimum': 1, 'multilingual': True}
+
+
+class AudioRulesTests(TestCase):
+    def test_languages_on_separate_versions_do_not_satisfy_one_version(self):
+        criteria = CONFIG | {'preferred': 'fr', 'required': ['en']}
+        versions = [{'streams': ['eng'], 'height': 1080}, {'streams': ['fra'], 'height': 720}]
+        result = classify_versions(versions, criteria)
+        self.assertEqual(result['languages'], ['en', 'fr'])
+        self.assertEqual(result['status'], 'issues')
+        self.assertEqual([version['missing'] for version in result['versions']], [['fr'], ['en']])
+        self.assertEqual(classify_versions(versions + [{'streams': ['eng', 'fra']}], criteria)['status'], 'compliant')
+        self.assertEqual(classify_versions(versions + [{'streams': ['und']}], criteria)['status'], 'undetermined')
+
+    def test_normalizes_aliases_and_counts_distinct_languages(self):
+        for french in ('fre', 'fra', 'fr-CA', 'French', 'fr_CA'):
+            self.assertEqual(language_code(french), 'fr')
+        self.assertEqual(classify(['fre', 'fra', 'fr-CA'], CONFIG | {'preferred': 'fr', 'required': []}), {
+            'languages': ['fr'], 'unknown': None, 'status': 'issues', 'missing': [],
+            'missingPreferred': False, 'belowMinimum': True,
+        })
+        result = classify(['eng', 'fr'], CONFIG | {'preferred': 'fr', 'required': ['en']})
+        self.assertEqual(result['status'], 'compliant')
+
+    def test_does_not_treat_missing_or_unspecified_metadata_as_confirmed_failure(self):
+        criteria = CONFIG | {'preferred': 'fr', 'required': ['en']}
+        for streams, unknown in (([], 'unavailable'), (['und'], 'unspecified'), (['en', None], 'unspecified')):
+            with self.subTest(streams=streams):
+                result = classify(streams, criteria)
+                self.assertEqual(result['status'], 'undetermined')
+                self.assertEqual(result['unknown'], unknown)
+                self.assertEqual(result['missing'], [])
+                self.assertFalse(result['missingPreferred'])
+        self.assertEqual(classify(['fr', 'en', 'und'], criteria)['status'], 'compliant')
+        missing = classify(['en', 'de'], criteria)
+        self.assertTrue(missing['missingPreferred'])
+        self.assertEqual(missing['missing'], ['fr'])
+
+
+class AudioInventoryTests(TestCase):
+    def test_plex_reads_track_metadata_and_collections_from_owned_items(self):
+        movie = SimpleNamespace(
+            ratingKey=12, title='Movie', year=2020, thumb='/movie', collections=[SimpleNamespace(tag='Saga')],
+            isPartialObject=lambda: False, media=[SimpleNamespace(height=1080, parts=[
+                SimpleNamespace(audioStreams=lambda: [SimpleNamespace(languageCode='fre', language='French')]),
+            ]), SimpleNamespace(height=720, parts=[
+                SimpleNamespace(audioStreams=lambda: [SimpleNamespace(languageCode='eng', language='English')]),
+            ])],
+        )
+        section = Mock()
+        section.search.return_value = [movie]
+        plex = Mock()
+        plex.get_active_server.return_value = ACTIVE
+        plex._get_server.return_value = SimpleNamespace(
+            _token='not-in-urls', _baseurl='http://example.test', library=SimpleNamespace(section=lambda _: section),
+        )
+        [row] = list(plex_items(plex, 'Movies', 'movie'))
+        section.search.assert_called_once_with(libtype='movie')
+        self.assertEqual(row['versions'], [{'height': 1080, 'streams': ['fre']}, {'height': 720, 'streams': ['eng']}])
+        self.assertEqual(row['collections'], [{'id': 'saga', 'name': 'Saga'}])
+        self.assertNotIn('not-in-urls', row['posterUrl'])
+
+    def test_emby_and_jellyfin_use_audio_streams_and_ignore_virtual_items(self):
+        for source in ('emby', 'jellyfin'):
+            with self.subTest(source=source):
+                provider = Mock(_user_id='user', _api_key='not-in-urls')
+                provider._base.return_value = 'http://example.test'
+                provider.fetch_libraries.return_value = (ACTIVE['libraries'], None)
+                episode = {'Id': 'ep', 'Name': 'Premiere', 'SeriesId': 'show', 'SeriesName': 'Show',
+                           'IndexNumber': 1, 'ParentIndexNumber': 2, 'MediaStreams': [
+                               {'Type': 'Audio', 'Language': 'eng'},
+                           ], 'MediaSources': [{'MediaStreams': [
+                               {'Type': 'Video', 'Height': 720},
+                               {'Type': 'Audio', 'Language': 'fra'}, {'Type': 'Subtitle', 'Language': 'en'},
+                           ]}, {'Id': 'another-source', 'MediaStreams': []}]}
+                provider._fetch_all_items.side_effect = [
+                    ([episode, {'Id': 'not-owned', 'LocationType': 'Virtual'}], None),
+                    ([{'Id': 'show', 'ProductionYear': 2012, 'ImageTags': {'Primary': 'tag'}}], None),
+                ]
+                [row] = list(ItemAudioInventory(source, provider, False).library_items('TV', 'tv'))
+                self.assertEqual(row['versions'], [{'height': 720, 'streams': ['fra']}, {'height': None, 'streams': []}])
+                self.assertEqual((row['seriesId'], row['season'], row['episode'], row['year']), ('show', 2, 1, 2012))
+                self.assertIn(f'source={source}', row['posterUrl'])
+                query = provider._fetch_all_items.call_args_list[0].args[1]
+                self.assertEqual(query['ExcludeLocationTypes'], 'Virtual')
+
+    def test_collection_memberships_are_loaded_from_owned_movies(self):
+        service = Mock(_user_id=None)
+        service._base.return_value = 'http://example.test'
+        service.fetch_libraries.return_value = (ACTIVE['libraries'], None)
+        service._fetch_all_items.side_effect = [
+            ([{'Id': 'set', 'Name': 'Saga'}], None),
+            ([{'Id': 'movie-1'}, {'Id': 'other'}], None),
+        ]
+        inventory = ItemAudioInventory('emby', service, True)
+        inventory.load_collections({'movie-1'})
+        self.assertEqual(dict(inventory.collections), {'movie-1': [{'id': 'set', 'name': 'Saga'}]})
+        self.assertEqual(service._fetch_all_items.call_args.args[1]['ParentId'], 'set')
+
+
+class AudioProfileTests(TestCase):
+    def setUp(self):
+        self.store = {}
+        get = patch('app.services.audio_analysis.config_store.get',
+                    side_effect=lambda key, default=None: deepcopy(self.store.get(key, default)))
+        put = patch('app.services.audio_analysis.config_store.put',
+                    side_effect=lambda key, value: self.store.update({key: deepcopy(value)}))
+        remove = patch('app.services.audio_analysis.config_store.remove',
+                       side_effect=lambda key: self.store.pop(key, None))
+        self.addCleanup(get.stop)
+        self.addCleanup(put.stop)
+        self.addCleanup(remove.stop)
+        get.start()
+        put.start()
+        remove.start()
+        self.app = Flask(__name__)
+        self.app.register_blueprint(audio_analysis_bp, url_prefix='/api/audio-analysis')
+        self.app.plex_service = Mock()
+        self.app.plex_service.get_active_server.return_value = ACTIVE
+        self.app.schedule_service = ScheduleService()
+        self.addCleanup(self.app.schedule_service._scheduler.shutdown, wait=False)
+        self.service = self.app.audio_analysis_service = AudioAnalysisService(self.app)
+        self.app.schedule_service.init_app(self.app)
+        self.client = self.app.test_client()
+        self.path = '/api/audio-analysis'
+
+    def create(self, changes=None):
+        response = self.client.post(self.path, json=CONFIG | (changes or {}))
+        self.assertEqual(response.status_code, 201, response.json)
+        return response.json
+
+    @patch('app.services.audio_analysis.plex_items')
+    def test_profile_snapshots_are_independent_and_survive_failure_and_edits(self, inventory):
+        first = self.create()
+        second = self.create({'name': 'Other'})
+        first_url = f"{self.path}/{first['id']}"
+        inventory.return_value = iter([{
+            'id': '1', 'title': 'Title', 'seriesId': None, 'collections': [], 'versions': [{'streams': ['fr', 'en']}],
+        }])
+        self.service.start('plex', ACTIVE, first['id'], scheduled=True)
+        self.assertIsNone(self.client.get(f"{self.path}/{second['id']}").json['result'])
+        original = self.client.get(first_url).json['result']
+        self.assertEqual(original['settings']['preferred'], 'fr')
+        self.assertEqual(original['rows'][0]['status'], 'compliant')
+        self.assertEqual(self.client.put(first_url, json=CONFIG | {'preferred': 'de'}).status_code, 200)
+        inventory.side_effect = OSError()
+        self.service.start('plex', ACTIVE, first['id'], scheduled=True)
+        failed = self.client.get(first_url).json
+        self.assertTrue(failed['error'])
+        self.assertEqual(failed['result'], original)
+        self.assertEqual(failed['profile']['preferred'], 'de')
+        self.assertEqual(failed['lastRun']['status'], 'failed')
+        self.assertEqual(failed['lastRun']['trigger'], 'scheduled')
+        self.assertIsNone(failed['progress'])
+        self.assertEqual(self.client.put(f'{first_url}/exclusions', json={
+            'key': 'item/1', 'excluded': True,
+        }).json, {'item/1': 'Title'})
+        self.assertEqual(self.client.put(f'{first_url}/exclusions', json={
+            'key': 'item/1', 'excluded': False,
+        }).json, {})
+
+    def test_independent_schedules_restore_and_are_removed_with_profiles(self):
+        schedule = {'preset': 'weekly', 'day': 'thu', 'hour': 5, 'minute': 30, 'zone': 'UTC'}
+        one = self.create({'schedule': schedule})
+        two = self.create({'name': 'Daily', 'schedule': schedule | {'preset': 'daily'}})
+        scheduler = self.app.schedule_service
+        self.assertEqual(len(scheduler._scheduler.get_jobs()), 2)
+        self.assertIsNotNone(one['nextRunAt'])
+        self.assertEqual(self.client.delete(f"{self.path}/{one['id']}").status_code, 204)
+        self.assertEqual([job.id for job in scheduler._scheduler.get_jobs()], [f"audio_scan_{two['id']}"])
+        restored = ScheduleService()
+        self.addCleanup(restored._scheduler.shutdown, wait=False)
+        restored.init_app(self.app)
+        self.assertEqual([job.id for job in restored._scheduler.get_jobs()], [f"audio_scan_{two['id']}"])
+
+    def test_rejects_malformed_settings_and_prevents_another_server_reading_profiles(self):
+        for changes in ({'kind': []}, {'preferred': {}}, {'required': [{}]}, {'libraries': ['TV']}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.client.post(self.path, json=CONFIG | changes).status_code, 400)
+        profile = self.create()
+        self.app.plex_service.get_active_server.return_value = ACTIVE | {'server': 'Different server'}
+        self.assertEqual(self.client.get(self.path).json['profiles'], [])
+        response = self.client.get(f"{self.path}/{profile['id']}")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json['errorKey'], 'audio.error.notFound')
+
+    def test_language_picker_can_find_and_restore_a_language_outside_the_standard_list(self):
+        standard = self.client.get(self.path).json['languages']
+        self.assertIn({'code': 'fr', 'name': 'French'}, standard)
+        self.assertFalse(any(language['code'] == 'yue' for language in standard))
+        matches = self.client.get(f'{self.path}/languages', query_string={'query': 'Yue'}).json
+        self.assertTrue(any(language['code'] == 'yue' and language['name'] != 'yue' for language in matches))
+        self.create({'preferred': 'yue'})
+        saved = self.client.get(self.path).json['languages']
+        self.assertTrue(any(language['code'] == 'yue' for language in saved))
+
+    @patch('app.services.audio_analysis.plex_items')
+    def test_saved_results_include_labels_for_rare_reported_languages(self, inventory):
+        profile = self.create({'preferred': 'en'})
+        inventory.return_value = iter([{
+            'id': '1', 'title': 'Movie', 'seriesId': None, 'collections': [], 'versions': [{'streams': ['war']}],
+        }])
+        self.service.start('plex', ACTIVE, profile['id'], scheduled=True)
+        status = self.client.get(f"{self.path}/{profile['id']}").json
+        self.assertEqual(status['result']['rows'][0]['languages'], ['war'])
+        self.assertEqual(status['result']['rows'][0]['status'], 'issues')
+        self.assertIn({'code': 'war', 'name': 'Waray (Philippines)'}, status['languageLabels'])
+        self.assertNotIn('languageLabels', self.client.get(f"{self.path}/{profile['id']}?summary=true").json)
+
+    @patch('app.services.audio_analysis.plex_items')
+    def test_cancellation_reports_item_progress_and_keeps_the_last_success(self, inventory):
+        profile = self.create()
+        url = f"{self.path}/{profile['id']}"
+        row = {'id': '1', 'title': 'Movie', 'seriesId': None, 'collections': [], 'versions': [{'streams': ['fr', 'en']}]}
+        inventory.return_value = iter([deepcopy(row)])
+        self.service.start('plex', ACTIVE, profile['id'], scheduled=True)
+        original = self.client.get(url).json['result']
+        reached, proceed = Event(), Event()
+
+        def blocked(*args, report_total):
+            report_total(2)
+            yield deepcopy(row)
+            reached.set()
+            if proceed.wait(timeout=3):
+                yield deepcopy(row) | {'id': '2'}
+
+        inventory.side_effect = blocked
+        self.assertEqual(self.client.post(f'{url}/scan').status_code, 202)
+        try:
+            self.assertTrue(reached.wait(timeout=2))
+            progress = self.client.get(url).json['progress']
+            self.assertEqual(progress['itemsProcessed'], 1)
+            self.assertEqual(progress['libraryItemsTotal'], 2)
+            self.assertEqual(self.client.delete(f'{url}/scan').status_code, 202)
+            self.assertTrue(self.client.get(url).json['progress']['cancelling'])
+        finally:
+            proceed.set()
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            status = self.client.get(url).json
+            if not status['progress']:
+                break
+            sleep(.01)
+        self.assertEqual(status['result'], original)
+        self.assertIsNone(status['error'])
+        self.assertEqual(status['lastRun']['status'], 'cancelled')
+

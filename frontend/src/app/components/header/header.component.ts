@@ -16,6 +16,7 @@ export class HeaderComponent {
   readonly links = [
     { path: '/', icon: 'speedometer2', label: 'nav.dashboard' },
     { path: '/recommended', icon: 'collection-fill', label: 'discovery.view.missing' },
+    { path: '/audio-languages', icon: 'soundwave', label: 'nav.audio' },
     { path: '/actors', icon: 'person-fill', label: 'nav.actors' },
     { path: '/similar', icon: 'heart-fill', label: 'nav.similar' },
     { path: '/settings', icon: 'gear', label: 'nav.settings' },
