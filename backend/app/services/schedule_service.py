@@ -7,7 +7,7 @@ from tzlocal import get_localzone
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from app.services import config_store, scan_history
-from app.services.media_servers import media_service_for, load_library_cache
+from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache
 from app.services.tv_completeness import CompletenessError
 
 logger = logging.getLogger(__name__)
@@ -306,17 +306,9 @@ class ScheduleService:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv', provider=provider)
                 return
 
-            owned_shows: list[dict] = []
-            owned_ids: set = set()
-            seen_keys: set = set()
-            for name in library_names:
-                data = cache.get(name, {})
-                for show in data.get('shows', []):
-                    key = show.get('tmdbId' if provider == 'tmdb' else 'tvdbId') or f"{show.get('name')}|{show.get('year')}"
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        owned_shows.append(show)
-                owned_ids.update(data.get('tmdbIds' if provider == 'tmdb' else 'tvdbIds', []))
+            owned_shows, owned_ids = collect_tv_inventory(
+                cache, library_names, provider, include_unidentified=True,
+            )
 
             if owned_shows and not owned_ids:
                 logger.warning("Scheduled TV scan skipped: libraries %s have no shows with %s IDs", library_names, provider.upper())

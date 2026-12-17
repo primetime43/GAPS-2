@@ -72,6 +72,15 @@ class ScanHistoryPosterTests(unittest.TestCase):
         self.movie._session.get.assert_not_called()
         self.tv._request.assert_not_called()
 
+    def test_reopened_tv_history_retains_library_attribution_and_the_saved_premiere(self):
+        gap = self.seed('tv', libraries=['TV', 'Archive'], releaseDate='2000-01-01', posterUrl=None)
+        self.tv._series_cache[1] = {'name': 'Saved title'}
+        scan_history.record('tv', ['TV', 'Archive'], 5, 1, gaps=[gap])
+        entry = self.history[0]
+        response = self.client.get(f"/scan-history/{entry['id']}/gaps")
+        self.assertEqual(response.json['gaps'][0]['libraries'], ['TV', 'Archive'])
+        self.assertEqual(response.json['gaps'][0]['releaseDate'], '2000-01-01')
+
     def test_legacy_cache_misses_recover_and_persist_without_changing_scan(self):
         for media_type in ('movie', 'tv'):
             with self.subTest(media_type=media_type):

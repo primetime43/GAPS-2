@@ -48,7 +48,11 @@ interface UnifiedProgress {
   groupsLabel: string;  // "collections found" | "franchises found"
 }
 
-const RESULT_VIEW_KEY = 'gaps-missing-movies-result-view';
+const RESULT_VIEW_KEYS: Record<MediaType, string> = {
+  movie: 'gaps-missing-movies-result-view',
+  tv: 'gaps-missing-tv-result-view',
+};
+type ResultView = 'cards' | 'table';
 
 // Per-integration behavior for the generic "send to *arr" plumbing.
 interface DownloaderDef {
@@ -82,8 +86,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   selectedLibraries: string[] = [];
   items: BrowseItem[] = [];
   itemFilter = '';
-  // Primary owned/missing selector plus the TV-only "show future" toggle.
-  // Movie scans discard unreleased gaps before results reach the UI.
+  // The saved future-release filter remains relevant to movie results.
   view: 'all' | 'owned' | 'missing' = 'all';
   showFuture = true;
   // Reversible movie result filters; zero means no minimum.
@@ -101,7 +104,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   currentPage = 1;
   searchFilter = '';
   resultLibrary = '';
-  resultView: 'cards' | 'table' = this.loadResultView();
+  private readonly resultViews: Record<MediaType, ResultView> = {
+    movie: this.loadResultView('movie'),
+    tv: this.loadResultView('tv'),
+  };
+  tvResultCount = 0;
   posterPrefetch = false;
   private posterPrefetchTimer?: ReturnType<typeof setTimeout>;
   private posterPrefetchGeneration = 0;
@@ -175,12 +182,25 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get resultLibraries(): string[] {
-    return [...new Set(this.allGaps.flatMap(gap => gap.libraries || []))].sort();
+    const names = new Set(this.allGaps.flatMap(gap => gap.libraries || []));
+    // Keep zero-result libraries selectable when the scan has library attribution.
+    if (this.mediaType === 'tv' && this.scanMode && names.size) {
+      for (const library of this.savedScanInfo?.libraries ?? this.selectedLibraries) names.add(library);
+    }
+    return [...names].sort();
   }
 
-  setResultView(view: 'cards' | 'table'): void {
+  get resultView(): ResultView {
+    return this.resultViews[this.mediaType];
+  }
+
+  set resultView(view: ResultView) {
+    this.resultViews[this.mediaType] = view;
+  }
+
+  setResultView(view: ResultView): void {
     this.resultView = view;
-    try { localStorage.setItem(RESULT_VIEW_KEY, view); } catch { /* storage can be disabled */ }
+    try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 
   onPosterError(event: Event, gap: Gap): void {
@@ -1213,6 +1233,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         tmdbId: g.tmdbId,
         tvdbId: g.tvdbId,
         imdbId: g.imdbId,
+        libraries: Array.isArray(g.libraries) ? g.libraries : [],
       }));
     }
     return raw.map(g => ({
@@ -1566,22 +1587,27 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   applyFilter(): void {
     this.syncImdbResults();
     if (this.resultLibrary && !this.resultLibraries.includes(this.resultLibrary)) this.resultLibrary = '';
-    let filtered = this.allGaps;
-    if (this.mediaType === 'movie' && this.resultLibrary) {
-      filtered = filtered.filter(g => (g.libraries || []).includes(this.resultLibrary));
-    }
+    const isTv = this.mediaType === 'tv';
+    const today = new Date().toISOString().slice(0, 10);
+    const matchesLibrary = (g: Gap) => !this.resultLibrary || (g.libraries || []).includes(this.resultLibrary);
+    const matchesDate = (g: Gap) => {
+      if (g.owned) return true;
+      if (!isTv) return this.showFuture || !this.isFutureRelease(g);
+      const firstAired = g.releaseDate?.slice(0, 10) || '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(firstAired)) return firstAired <= today;
+      const year = String(g.year).slice(0, 4);
+      return !/^\d{4}$/.test(year) || year <= today.slice(0, 4);
+    };
+    const query = this.searchFilter.trim().toLowerCase();
+    const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
+      || g.groupName.toLowerCase().includes(query);
+    const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
+    let filtered = this.showIgnored ? scoped : scoped.filter(g => !this.ignoredIds.has(g.id));
+    if (isTv) this.tvResultCount = filtered.filter(matchesSearch).length;
     if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
       filtered = filtered.filter(g => !g.owned);
-    }
-
-    if (!this.showIgnored) {
-      filtered = filtered.filter(g => !this.ignoredIds.has(g.id));
-    }
-
-    if (!this.showFuture) {
-      filtered = filtered.filter(g => g.owned || !this.isFutureRelease(g));
     }
 
     // Counts respect the genre filter so the headline / view-toggle badges match
@@ -1589,19 +1615,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // while "Missing (N)" still reports the unfiltered total.
     const matchesGenre = (g: Gap) =>
       this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
-    const matchesLibrary = (g: Gap) =>
-      this.mediaType !== 'movie' || !this.resultLibrary || (g.libraries || []).includes(this.resultLibrary);
-    const query = this.searchFilter.trim().toLowerCase();
-    const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
-      || g.groupName.toLowerCase().includes(query);
-
-    this.ownedCount = this.allGaps.filter(g => g.owned && matchesGenre(g) && matchesLibrary(g) && matchesSearch(g)).length;
-    this.missingCount = this.allGaps.filter(g =>
+    this.ownedCount = scoped.filter(g => g.owned && matchesGenre(g) && matchesSearch(g)).length;
+    this.missingCount = scoped.filter(g =>
       !g.owned
       && !this.ignoredIds.has(g.id)
-      && (this.showFuture || !this.isFutureRelease(g))
       && matchesGenre(g)
-      && matchesLibrary(g)
       && matchesSearch(g)
       && this.passesRatingFilter(g)
     ).length;
@@ -1625,10 +1643,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.filteredGroups = this.collectionGroups
         .map(group => ({
           name: group.name,
-          gaps: group.gaps.filter(g =>
-            g.name.toLowerCase().includes(query) ||
-            g.groupName.toLowerCase().includes(query)
-          )
+          gaps: group.gaps.filter(matchesSearch)
         }))
         .filter(group => group.gaps.length > 0);
     }
@@ -1652,8 +1667,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (!this.imdbRatings.error) this.loadImdbRatings();
   }
 
-  private loadResultView(): 'cards' | 'table' {
-    try { return localStorage.getItem(RESULT_VIEW_KEY) === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
+  private loadResultView(type: MediaType): ResultView {
+    try { return localStorage.getItem(RESULT_VIEW_KEYS[type]) === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
   }
 
   // -- Radarr (movies) / Sonarr (TV) --

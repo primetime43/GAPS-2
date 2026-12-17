@@ -155,6 +155,20 @@ class TvdbCustomListsTests(unittest.TestCase):
         self.assertEqual(gaps, [])
         self.service._request.assert_not_called()
 
+    def test_full_scan_attributes_a_shared_franchise_to_every_seed_library(self):
+        official = dict(self.custom, isOfficial=True)
+        self.service._series_cache[72241]['lists'] = [official]
+        self.service._series_cache[2]['lists'] = [official]
+
+        gaps = self.service.find_franchise_gaps([
+            {'tvdbId': 72241, 'libraries': ['Anime', 'TV']},
+            {'tvdbId': 2, 'libraries': ['Archive', 'TV']},
+        ], {72241, 2})
+
+        self.assertEqual([(g['tvdbId'], g['libraries']) for g in gaps], [
+            (3, ['Anime', 'Archive', 'TV']),
+        ])
+
 
 class TvdbCustomListRouteTests(unittest.TestCase):
     def setUp(self):

@@ -24,11 +24,11 @@ export interface Gap {
   id: number;            // Primary id for the active metadata provider
   name: string;
   year: string | number;
-  releaseDate?: string;  // movies only; used for "hide future releases"
+  releaseDate?: string;  // movie release date or TV premiere date
   posterUrl: string | null;
   overview: string;
   groupName: string;     // collection name (movies) or franchise name (TV)
-  libraries?: string[];  // scanned movie libraries that discovered this collection
+  libraries?: string[];  // scanned libraries that surfaced this result
   owned: boolean;
   externalUrl: string;   // TMDB or TheTVDB page for the title
   radarrEligible: boolean; // movies → Radarr

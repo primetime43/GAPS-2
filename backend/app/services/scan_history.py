@@ -6,6 +6,7 @@ export the gaps that were found.
 """
 
 import logging
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -50,7 +51,8 @@ def actionable_missing(media_type: str, gaps: list[dict], provider: str | None =
     identical counts (issue #47 follow-up):
 
     - the ignore list (`ignored_movies`/`ignored_shows`) is always applied;
-    - future releases are dropped when `hideFutureReleasesByDefault` is set.
+    - confirmed future premieres are excluded for TV;
+    - future movies are dropped when `hideFutureReleasesByDefault` is set.
 
     Rating/vote thresholds are view filters; retain those titles in history.
     Scheduled notification thresholds are applied separately by the caller.
@@ -63,11 +65,23 @@ def actionable_missing(media_type: str, gaps: list[dict], provider: str | None =
     result = [g for g in gaps if g.get(id_key) not in ignored]
 
     prefs = config_store.get('preferences', {}) or {}
-    if prefs.get('hideFutureReleasesByDefault'):
+    if not is_movie or prefs.get('hideFutureReleasesByDefault'):
         now = datetime.now(timezone.utc)
         today = now.strftime('%Y-%m-%d')
-        result = [g for g in result if not _is_future_release(g, today, now.year)]
+        if is_movie:
+            result = [g for g in result if not _is_future_release(g, today, now.year)]
+        else:
+            result = [g for g in result if not _is_unaired_show(g, today, now.year)]
     return result
+
+
+def _is_unaired_show(gap: dict, today: str, year: int) -> bool:
+    """Treat an unknown premiere as eligible until metadata proves otherwise."""
+    first_aired = str(gap.get('releaseDate') or '')[:10]
+    if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', first_aired):
+        return first_aired > today
+    release_year = str(gap.get('year') or '')[:4]
+    return bool(re.fullmatch(r'[0-9]{4}', release_year)) and int(release_year) > year
 
 
 def _strip_gap(media_type: str, gap: dict, provider: str | None = None) -> dict:
@@ -87,6 +101,7 @@ def _strip_gap(media_type: str, gap: dict, provider: str | None = None) -> dict:
             'slug': gap.get('slug'),
             'franchiseName': gap.get('franchiseName', ''),
             'recommendationSource': gap.get('recommendationSource'),
+            'libraries': list(gap.get('libraries') or []),
             'owned': bool(gap.get('owned', False)),
         }
     return {

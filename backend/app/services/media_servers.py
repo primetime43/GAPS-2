@@ -34,6 +34,29 @@ def load_library_cache(service, names: list[str], media_type: str, refresh: bool
     return getattr(service, cache_name), None
 
 
+def collect_tv_inventory(cache: dict, names: list[str], provider: str,
+                         *, include_unidentified: bool = False) -> tuple[list[dict], set[int]]:
+    """Merge TV scan seeds while retaining every library that supplied each seed."""
+    id_field = 'tmdbId' if provider == 'tmdb' else 'tvdbId'
+    shows = {}
+    owned_ids = set()
+    for name in dict.fromkeys(names):
+        library = cache.get(name, {})
+        owned_ids.update(library.get(f'{id_field}s', []))
+        for show in library.get('shows', []):
+            series_id = show.get(id_field)
+            if isinstance(series_id, int):
+                key = series_id
+            elif include_unidentified:
+                key = (show.get('name'), show.get('year'))
+            else:
+                continue
+            seed = shows.setdefault(key, {**show, 'libraries': []})
+            if name not in seed['libraries']:
+                seed['libraries'].append(name)
+    return list(shows.values()), owned_ids
+
+
 def load_item_episodes(service, library_name, url, timeout):
     """Load Emby/Jellyfin episode numbers without accessing any media paths."""
     libraries, error = service.fetch_libraries()

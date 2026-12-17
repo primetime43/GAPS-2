@@ -405,7 +405,9 @@ class TvdbService:
         series_ids = [s['tvdbId'] for s in owned_shows if isinstance(s.get('tvdbId'), int)]
         id_to_name = {s['tvdbId']: s.get('name', '') for s in owned_shows
                       if isinstance(s.get('tvdbId'), int)}
-        seen_lists: set[int] = set()
+        libraries_by_show = {s['tvdbId']: s.get('libraries', []) for s in owned_shows
+                             if isinstance(s.get('tvdbId'), int)}
+        libraries_by_list: dict[int, set[str]] = {}
         relevant_lists: list[dict] = []  # list-base dicts, deduped
 
         def set_phase(phase: str, total: int) -> None:
@@ -431,10 +433,10 @@ class TvdbService:
                     if not lst.get('isOfficial'):
                         continue
                     list_id = lst.get('id')
-                    if list_id in seen_lists:
-                        continue
-                    seen_lists.add(list_id)
-                    relevant_lists.append(lst)
+                    if list_id not in libraries_by_list:
+                        libraries_by_list[list_id] = set()
+                        relevant_lists.append(lst)
+                    libraries_by_list[list_id].update(libraries_by_show[futures[fut]])
                 self._scan.update(generation, franchises_found=len(relevant_lists))
 
         if superseded():
@@ -478,7 +480,10 @@ class TvdbService:
         # Build gaps from the now-warm cache (no further network calls).
         gaps: list[dict] = []
         for lst, _members in members_by_list:
-            gaps.extend(self._collect_list_gaps(lst, owned_series_ids, show_existing))
+            libraries = sorted(libraries_by_list[lst['id']])
+            for gap in self._collect_list_gaps(lst, owned_series_ids, show_existing):
+                gap['libraries'] = libraries
+                gaps.append(gap)
 
         self._save_cache()
         gaps.sort(key=lambda g: (g['franchiseName'], str(g['year'])))
@@ -596,8 +601,9 @@ class TvdbService:
                 if not meta:
                     out.append(g)
                     continue
-                first_aired = meta.get('firstAired') or ''
+                first_aired = meta.get('firstAired') or g.get('releaseDate', '')
                 out.append({
+                    **g,
                     'tvdbId': sid,
                     'name': meta.get('name') or g.get('name', 'Unknown'),
                     'year': meta.get('year') or g.get('year') or 'N/A',

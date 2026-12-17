@@ -236,7 +236,7 @@
     <div *ngIf="!loadingGaps && (scanMode || selectedItem) && allGaps.length > 0">
       <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
-        [view]="view" (viewChange)="setView($event)" [allCount]="allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
+         [view]="view" (viewChange)="setView($event)" [allCount]="mediaType === 'tv' ? tvResultCount : allGaps.length" [ownedCount]="ownedCount" [missingCount]="missingCount"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
         [(search)]="searchFilter" (searchChange)="applyFilter()"
@@ -264,7 +264,8 @@
             <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
           </ul>
         </div>
-        <div toolbar-actions *ngIf="mediaType === 'movie'" class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'recommended.movieDisplay' | translate">
+         <div toolbar-actions class="btn-group btn-group-sm segmented-control" role="group"
+           [attr.aria-label]="(mediaType === 'tv' ? 'recommended.tvDisplay' : 'recommended.movieDisplay') | translate">
           <button type="button" class="btn" [class.btn-primary]="resultView === 'cards'"
             [class.btn-outline-secondary]="resultView !== 'cards'" [attr.aria-pressed]="resultView === 'cards'"
             (click)="setResultView('cards')">{{ 'recommended.cards' | translate }}</button>
@@ -274,14 +275,6 @@
         </div>
         <div toolbar-filters>
           <hr class="dropdown-divider">
-          <div *ngIf="mediaType === 'tv'">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="recShowFuture"
-        [(ngModel)]="showFuture" (ngModelChange)="onFilterChange()">
-              <label class="form-check-label" for="recShowFuture"
-                     [title]="'recommended.futureHelp' | translate">{{ 'actors.futureReleases' | translate }}</label>
-            </div>
-          </div>
           <div *ngIf="ignoredIds.size > 0">
             <div class="form-check">
               <input class="form-check-input" type="checkbox" id="recShowIgnored"
@@ -301,8 +294,8 @@
 
       </app-discovery-header>
 
-      <div *ngIf="mediaType === 'movie' && scanMode && resultLibraries.length > 1" class="mb-3">
-        <select class="form-select form-select-sm dark-select result-library"
+      <div *ngIf="(scanMode || mediaType === 'tv') && resultLibraries.length > 1" class="mb-3">
+        <select class="form-select form-select-sm dark-select result-library" data-bs-theme="dark"
           [attr.aria-label]="'recommended.filterByLibrary' | translate" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
           <option value="">{{ 'recommended.allScannedLibraries' | translate }}</option>
           <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
@@ -374,7 +367,7 @@
             {{ 'recommended.unignoreAll' | translate }}
           </button>
         </div>
-        <div *ngIf="resultView === 'cards' || mediaType === 'tv'" class="rec-grid">
+         <div *ngIf="resultView === 'cards'" class="rec-grid">
           <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
             <div class="owned-badge" *ngIf="gap.owned">{{ 'discovery.view.owned' | translate }}</div>
             <div class="ignored-badge" *ngIf="isIgnored(gap)">{{ 'common.ignored' | translate }}</div>
@@ -425,9 +418,9 @@
             </div>
           </div>
         </div>
-        <div *ngIf="resultView === 'table' && mediaType === 'movie'" class="result-table-wrap">
+         <div *ngIf="resultView === 'table'" class="result-table-wrap">
           <table class="table table-dark align-middle mb-0 result-table">
-            <caption class="visually-hidden">Movies in {{ group.name }}</caption>
+             <caption class="visually-hidden">{{ (mediaType === 'tv' ? 'recommended.tvTableCaption' : 'recommended.movieTableCaption') | translate:{ group: group.name } }}</caption>
             <colgroup>
               <col>
               <col>
@@ -435,7 +428,7 @@
               <col class="result-table-status">
               <col class="result-table-actions">
             </colgroup>
-            <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ 'common.movie' | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
+             <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
             <tbody>
               <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
                 <td class="result-row-poster">

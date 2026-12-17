@@ -49,6 +49,7 @@ function activeServer(source: MediaServerSource, server: string, libraries: Medi
 
 describe('RecommendedComponent', () => {
   const resultViewKey = 'gaps-missing-movies-result-view';
+  const tvResultViewKey = 'gaps-missing-tv-result-view';
   let component: RecommendedComponent;
   let fixture: ComponentFixture<RecommendedComponent>;
 
@@ -65,6 +66,7 @@ describe('RecommendedComponent', () => {
 
   beforeEach(async () => {
     localStorage.removeItem(resultViewKey);
+    localStorage.removeItem(tvResultViewKey);
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
@@ -120,7 +122,10 @@ describe('RecommendedComponent', () => {
     component = fixture.componentInstance;
   });
 
-  afterEach(() => localStorage.removeItem(resultViewKey));
+  afterEach(() => {
+    localStorage.removeItem(resultViewKey);
+    localStorage.removeItem(tvResultViewKey);
+  });
 
   it('should create', () => {
     expect(component).toBeTruthy();
@@ -323,7 +328,7 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('#recShowFuture')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#recShowFuture')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('TMDB');
     expect(fixture.nativeElement.querySelector('.rating-chip.tmdb')).toBeNull();
   });
@@ -632,6 +637,50 @@ describe('RecommendedComponent', () => {
     component.onPosterError({ target: image } as unknown as Event, item);
     expect(item.posterUrl).toBeNull();
   }));
+
+  it('remembers TV table mode separately and filters TV franchise rows and counts by library', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.mediaType = 'tv';
+    component.tvdbEnabled = true;
+    component.setResultView('table');
+    component.selectedLibraries = ['TV', 'Archive', 'Empty'];
+    component.allGaps = [
+      gap({ id: 1, name: 'Aired show', year: 2020, groupName: 'Franchise', libraries: ['TV'] }),
+      gap({ id: 2, name: 'Unaired show', releaseDate: '2099-10-01', groupName: 'Franchise', libraries: ['TV'] }),
+      gap({ id: 3, name: 'Undated show', year: 'N/A', groupName: 'Other franchise', libraries: ['Archive'] }),
+      gap({ id: 4, name: 'Owned show', owned: true, year: 2020, groupName: 'Franchise', libraries: ['TV'] }),
+    ];
+    component.showFuture = true;
+    component.resultLibrary = 'TV';
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('.result-library')).not.toBeNull();
+    expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
+    expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
+    expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
+    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([2, 1, 1]);
+
+    component.resultLibrary = 'Archive';
+    component.applyFilter();
+    fixture.detectChanges();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Undated show');
+    expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([1, 0, 1]);
+
+    component.resultLibrary = 'Empty';
+    component.applyFilter();
+    expect(component.missingCount).toBe(0);
+    expect(component.filteredGroups).toEqual([]);
+
+    const restored = TestBed.createComponent(RecommendedComponent).componentInstance;
+    expect(restored.resultView).toBe('cards');
+    restored.mediaType = 'tv';
+    expect(restored.resultView).toBe('table');
+  });
 
   it('renders the responsive movie table with localized collection actions', () => {
     fixture.detectChanges();

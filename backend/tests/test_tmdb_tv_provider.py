@@ -5,6 +5,7 @@ from flask import Flask
 
 from app.blueprints.tvdb import tvdb_bp
 from app.blueprints.sonarr import sonarr_bp
+from app.services.tmdb_service import TmdbService
 
 
 class _MediaService:
@@ -50,13 +51,14 @@ class TmdbTvProviderRouteTests(unittest.TestCase):
 
     def test_scan_uses_tmdb_ids_without_a_tvdb_key(self):
         response = self.client.post('/api/tvdb/scan', json={
-            'libraryNames': ['TV'], 'source': 'plex', 'showExisting': True,
+            'libraryNames': ['TV', 'Archive'], 'source': 'plex', 'showExisting': True,
         })
 
         self.assertEqual(response.status_code, 200)
         self.app.tmdb_service.start_tv_scan.assert_called_once_with(
-            owned_shows=[{'name': 'Owned', 'year': 2020, 'tmdbId': 10, 'tvdbId': None}],
-            owned_tmdb_ids={10}, show_existing=True, library_names=['TV'],
+            owned_shows=[{'name': 'Owned', 'year': 2020, 'tmdbId': 10, 'tvdbId': None,
+                          'libraries': ['TV', 'Archive']}],
+            owned_tmdb_ids={10}, show_existing=True, library_names=['TV', 'Archive'],
         )
         self.app.tvdb_service.start_scan.assert_not_called()
 
@@ -76,8 +78,25 @@ class TmdbTvProviderRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.json['gaps'][0]['tmdbId'], 20)
         self.assertEqual(response.json['gaps'][0]['recommendationSource'], 'Owned')
+        self.assertEqual(response.json['gaps'][0]['libraries'], ['TV'])
         self.assertEqual(response.json['gaps'][0]['franchiseName'], '')
         self.app.tmdb_service.get_tv_external_ids_batch.assert_not_called()
+
+    def test_recommendation_scan_attributes_each_group_to_its_seed_libraries(self):
+        service = TmdbService.__new__(TmdbService)
+        service._api_key = 'test-key'
+        service._tv_scan = Mock()
+        service.find_similar_shows = Mock(side_effect=lambda *_args, **_kwargs: ([{'tmdbId': 20}], None))
+
+        gaps = service.find_tv_recommendation_gaps([
+            {'tmdbId': 10, 'name': 'First seed', 'libraries': ['TV', 'Archive']},
+            {'tmdbId': 11, 'name': 'Second seed', 'libraries': ['Anime']},
+        ], {10, 11})
+
+        self.assertEqual([(g['recommendationSource'], g['libraries']) for g in gaps], [
+            ('First seed', ['TV', 'Archive']),
+            ('Second seed', ['Anime']),
+        ])
 
     def test_sonarr_resolves_tmdb_id_only_when_a_show_is_added(self):
         self.app.tmdb_service.get_tv_external_ids.return_value = {'tvdbId': 200}

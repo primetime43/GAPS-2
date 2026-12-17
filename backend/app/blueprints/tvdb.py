@@ -1,7 +1,7 @@
 import logging
 from flask import Blueprint, jsonify, request, current_app
 from app.services import config_store
-from app.services.media_servers import media_service_for, load_library_cache
+from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache
 from app.blueprints import ignored_helpers
 
 logger = logging.getLogger(__name__)
@@ -118,14 +118,14 @@ def get_gaps_for_show():
         owned_ids = set()
         owned_title_year = set()
         source_name = None
+        source_libraries = []
         for name in names:
             library = cache.get(name, {})
             owned_ids.update(library.get('tmdbIds', []))
-            if source_name is None:
-                source_name = next((
-                    show.get('name') for show in library.get('shows', [])
-                    if show.get('tmdbId') == provider_id
-                ), None)
+            seed = next((show for show in library.get('shows', []) if show.get('tmdbId') == provider_id), None)
+            if seed:
+                source_name = source_name or seed.get('name')
+                source_libraries.append(name)
             owned_title_year.update(
                 f"{(show.get('name') or '').strip().lower()}|{show.get('year') or ''}"
                 for show in library.get('shows', [])
@@ -138,6 +138,7 @@ def get_gaps_for_show():
         for gap in gaps or []:
             gap['recommendationSource'] = source_name
             gap['franchiseName'] = ''
+            gap['libraries'] = source_libraries
         return jsonify(gaps=gaps or [], hasOfficialList=True, customLists=[])
 
     choices, error = current_app.tvdb_service.get_lists_for_show(series_id)
@@ -159,6 +160,9 @@ def get_gaps_for_show():
     gaps, error = current_app.tvdb_service.find_gaps_for_show(series_id, owned_ids, show_existing, **kwargs)
     if error:
         return jsonify(error=error), 500
+    source_libraries = [name for name in names if series_id in cache.get(name, {}).get('tvdbIds', [])]
+    for gap in gaps:
+        gap['libraries'] = source_libraries
     return jsonify(gaps=gaps, **choices)
 
 
@@ -195,17 +199,7 @@ def scan_tv_gaps():
     cache, error = load_library_cache(service, names, 'tv', refresh=True)
     if error:
         return jsonify(error=error), 502
-    owned_shows: list[dict] = []
-    owned_ids: set[int] = set()
-    seen: set[int] = set()
-    for name in names:
-        data_for_lib = cache.get(name, {})
-        for show in data_for_lib.get('shows', []):
-            sid = show.get('tmdbId' if provider == 'tmdb' else 'tvdbId')
-            if isinstance(sid, int) and sid not in seen:
-                seen.add(sid)
-                owned_shows.append(show)
-        owned_ids.update(data_for_lib.get('tmdbIds' if provider == 'tmdb' else 'tvdbIds', []))
+    owned_shows, owned_ids = collect_tv_inventory(cache, names, provider)
 
     if not owned_ids and any(cache.get(name, {}).get('shows') for name in names):
         return jsonify(

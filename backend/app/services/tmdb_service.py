@@ -1147,6 +1147,7 @@ class TmdbService:
                         continue
                     entry['recommendationSource'] = source_name
                     entry['franchiseName'] = ''
+                    entry['libraries'] = source.get('libraries', [])
                     gaps.append(entry)
                 self._tv_scan.update(
                     generation,

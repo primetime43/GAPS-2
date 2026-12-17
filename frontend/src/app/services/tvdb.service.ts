@@ -24,6 +24,7 @@ export interface TvdbGap {
   name: string;
   year: string | number;
   releaseDate?: string;
+  libraries?: string[];
   posterUrl: string | null;
   overview: string;
   slug: string | null;
