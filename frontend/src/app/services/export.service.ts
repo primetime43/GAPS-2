@@ -2,14 +2,7 @@ import { Injectable } from '@angular/core';
 import { Gap } from '../models/recommendation.model';
 
 export type ExportFormat = 'csv' | 'xlsx';
-
-interface ExportRow {
-  'Group': string;
-  'Title': string;
-  'Year': string;
-  'ID': number;
-  'Owned': string;
-}
+export type ExportRow = Record<string, string | number>;
 
 @Injectable({
   providedIn: 'root'
@@ -17,12 +10,6 @@ interface ExportRow {
 export class ExportService {
 
   async exportGaps(gaps: Gap[], format: ExportFormat): Promise<void> {
-    // Load the heavy xlsx library only when an export actually runs (keeps it
-    // out of the main bundle). The await also yields the event loop, so the
-    // click handler returns before the synchronous sheet build/write below and
-    // the UI stays responsive.
-    const XLSX = await import('xlsx');
-
     const rows: ExportRow[] = gaps.map(g => ({
       'Group': g.groupName,
       'Title': g.name,
@@ -30,18 +17,20 @@ export class ExportService {
       'ID': g.id,
       'Owned': g.owned ? 'Yes' : 'No',
     }));
+    return this.exportRows(rows, format, 'gaps-export', 'Gaps');
+  }
 
-    const ws = XLSX.utils.json_to_sheet(rows);
+  async exportRows(rows: ExportRow[], format: ExportFormat, filenamePrefix: string, sheetName: string): Promise<void> {
+    // Load the spreadsheet library only when an export runs.
+    const XLSX = await import('xlsx');
+    const safeRows = format === 'csv' ? rows.map(row => Object.fromEntries(Object.entries(row).map(([column, value]) => [
+      column, typeof value === 'string' && /^[\s\uFEFF]*[=+\-@]/.test(value) ? `'${value}` : value,
+    ]))) : rows;
+    const ws = XLSX.utils.json_to_sheet(safeRows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Gaps');
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
 
     const timestamp = new Date().toISOString().slice(0, 10);
-    const filename = `gaps-export-${timestamp}.${format}`;
-
-    if (format === 'csv') {
-      XLSX.writeFile(wb, filename, { bookType: 'csv' });
-    } else {
-      XLSX.writeFile(wb, filename, { bookType: 'xlsx' });
-    }
+    XLSX.writeFile(wb, `${filenamePrefix}-${timestamp}.${format}`, { bookType: format });
   }
 }

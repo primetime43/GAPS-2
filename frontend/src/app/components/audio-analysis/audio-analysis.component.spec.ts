@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
 import { AudioAnalysisService, AudioItem, AudioProfile } from '../../services/audio-analysis.service';
+import { ExportService } from '../../services/export.service';
 import { I18nService } from '../../services/i18n.service';
 import { PreferencesService } from '../../services/preferences.service';
 import { AudioAnalysisComponent } from './audio-analysis.component';
@@ -87,6 +88,7 @@ describe('Audio Languages collection results', () => {
     const issue: AudioItem = { id: '1', title: 'Missing English', library: 'Movies', year: 2020, posterUrl: null,
       seriesId: null, seriesTitle: null, season: null, episode: null, collections: [{ id: 'collection', name: 'Example Collection' }],
       languages: ['ja'], missing: ['en'], unknown: null, status: 'issues', missingPreferred: true, belowMinimum: false };
+    const exportRows = jasmine.createSpy('exportRows').and.resolveTo();
     TestBed.configureTestingModule({
       imports: [AudioAnalysisComponent],
       providers: [
@@ -99,12 +101,15 @@ describe('Audio Languages collection results', () => {
           ] } }),
         } },
         { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        { provide: ExportService, useValue: { exportRows } },
       ],
     });
     const profileStorage = 'gaps2.audio-profile.["plex","Test filter"]';
     const filtersStorage = 'gaps2.audio-filters.test';
+    const layoutStorage = 'gaps2.audio-layout.test';
     localStorage.removeItem(profileStorage);
     localStorage.removeItem(filtersStorage);
+    localStorage.removeItem(layoutStorage);
     const fixture = TestBed.createComponent(AudioAnalysisComponent);
     try {
       fixture.detectChanges();
@@ -126,10 +131,23 @@ describe('Audio Languages collection results', () => {
       expect(rowCount()).toBe(1);
       expect(page.querySelector('.audio-group-details')?.textContent).toContain('Missing English');
       expect(page.querySelector('.audio-group-details')?.textContent).not.toContain('English available');
+      expect(page.querySelector('.audio-result-list > table')).not.toBeNull();
+      fixture.componentInstance.setDisplay('cards');
+      fixture.detectChanges();
+      expect(page.querySelector('.audio-result-list .audio-card')).not.toBeNull();
+      expect(rowCount()).toBe(1);
+      page.querySelector<HTMLButtonElement>('.audio-group-details button[aria-pressed]')!.click();
+      fixture.detectChanges();
+      expect(rowCount()).toBe(2);
+      void fixture.componentInstance.exportResults('csv');
+      expect(exportRows).toHaveBeenCalledOnceWith([jasmine.objectContaining({ Title: 'Missing English', Status: 'Issues' })],
+        'csv', 'gaps-audio', 'Audio');
+      expect(JSON.parse(localStorage.getItem(layoutStorage)!).display).toBe('cards');
     } finally {
       fixture.destroy();
       localStorage.removeItem(profileStorage);
       localStorage.removeItem(filtersStorage);
+      localStorage.removeItem(layoutStorage);
     }
   });
 });

@@ -4,7 +4,8 @@
 
 .audio-panel,
 .audio-group,
-.audio-result-list > .audio-item {
+.audio-card,
+.audio-table-wrap {
   background: #292929;
   border: 1px solid #495057;
   border-radius: .5rem;
@@ -134,17 +135,109 @@
   gap: .625rem;
 }
 
-.audio-group-heading,
-.audio-item {
-  display: flex;
+.audio-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
   gap: .75rem;
-  align-items: center;
+}
+
+.audio-episode-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+
+.audio-card,
+.audio-group-card .audio-group-heading {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  min-width: 0;
+  height: 100%;
+}
+
+.audio-card {
+  overflow: hidden;
+}
+
+.audio-card-info,
+.audio-card-action {
   padding: .625rem;
 }
 
-.audio-group-heading > .btn,
-.audio-item > .btn {
-  margin-inline-start: auto;
+.audio-card-info {
+  display: grid;
+  align-content: flex-start;
+  gap: .25rem;
+}
+
+.audio-card-action {
+  margin-top: auto;
+  padding-top: 0;
+}
+
+.audio-card > .audio-poster,
+.audio-group-card .audio-group-toggle > .audio-poster {
+  flex: none;
+  width: 100%;
+  border-radius: 0;
+}
+
+.audio-group-card:not(.audio-group-expanded) .audio-group-toggle {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.audio-group-card:not(.audio-group-expanded) .audio-group-toggle > .audio-item-info {
+  padding: 0 .625rem;
+}
+
+.audio-group-expanded {
+  grid-column: 1 / -1;
+}
+
+.audio-group-expanded .audio-group-heading {
+  flex-direction: row;
+  align-items: center;
+  height: auto;
+  padding: .625rem;
+}
+
+.audio-group-expanded .audio-card-action {
+  margin: 0;
+  padding: 0;
+}
+
+.audio-cover-stack {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: #202020;
+}
+
+.audio-cover-stack .audio-poster {
+  position: absolute;
+  inset-block-start: 11%;
+  inset-inline-start: 13%;
+  width: 68%;
+  border: 1px solid #495057;
+  z-index: 3;
+}
+
+.audio-cover-stack .audio-poster:only-child {
+  width: 100%;
+  inset: 0;
+  border: 0;
+}
+
+.audio-cover-stack .audio-poster:nth-child(2) {
+  z-index: 2;
+  transform: translate(12%, 3%) rotate(6deg);
+}
+
+.audio-cover-stack .audio-poster:nth-child(3) {
+  z-index: 1;
+  transform: translate(-10%, 4%) rotate(-7deg);
 }
 
 .audio-group-toggle {
@@ -166,6 +259,7 @@
 }
 
 .audio-poster {
+  display: block;
   flex: 0 0 clamp(3.125rem, 9vw, 4.5rem);
   aspect-ratio: 2 / 3;
   min-width: 0;
@@ -178,6 +272,63 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.audio-table {
+  table-layout: fixed;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.audio-table th:first-child {
+  width: 34%;
+}
+
+.audio-table th:nth-child(2) {
+  width: 12%;
+}
+
+.audio-table th:nth-child(5) {
+  width: 11rem;
+}
+
+.audio-table td {
+  vertical-align: middle;
+}
+
+.audio-table tr:last-child > td {
+  border-bottom: 0;
+}
+
+.audio-table-wrap {
+  overflow: hidden;
+}
+
+.audio-table-title {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+}
+
+.audio-table .audio-poster {
+  flex-basis: 3rem;
+}
+
+.audio-table .audio-action-cell {
+  text-align: end;
+}
+
+.audio-table .audio-group-table-details > td {
+  padding: 0;
+}
+
+.audio-table .audio-group-table-details .audio-group-details {
+  border-top: 0;
+  background: #242424;
+}
+
+.audio-child-table {
+  border: 1px solid #495057;
 }
 
 .audio-item-info {
@@ -202,17 +353,7 @@
   padding: .625rem;
 }
 
-.audio-collection .audio-group-heading {
-  padding-inline-start: .875rem;
-}
-
-.audio-collection .audio-group-details {
-  background: #242424;
-  border-radius: 0 0 .5rem .5rem;
-}
-
-.audio-season + .audio-season,
-.audio-item + .audio-item {
+.audio-season + .audio-season {
   border-top: 1px solid #444;
 }
 
@@ -230,13 +371,49 @@
     max-width: none;
   }
 
-  .audio-toolbar-actions {
+  .audio-results-toolbar .audio-toolbar-actions {
     width: 100%;
   }
 
-  .audio-group-heading > .btn,
-  .audio-item > .btn {
-    align-self: flex-end;
+  .audio-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .audio-episode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .audio-table,
+  .audio-table tbody {
+    display: block;
+  }
+
+  .audio-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .audio-table tr:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    padding: .5rem;
+    border-bottom: 1px solid #495057;
+  }
+
+  .audio-table td {
+    display: block;
+    border: 0;
+    padding: .2rem .25rem;
+  }
+
+  .audio-table tr:last-child {
+    border-bottom: 0;
   }
 }
 

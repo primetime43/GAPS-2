@@ -38,11 +38,30 @@ export interface AudioGroup {
   seasons: { key: string; number: number | null; rows: AudioItem[] }[];
 }
 
+export type AudioSort = 'title' | 'library' | 'year' | 'issues';
+
+export function audioItemIdentity(item: AudioItem): string {
+  return JSON.stringify([item.library, item.id]);
+}
+
+export function sortAudioGroups(groups: AudioGroup[], sort: AudioSort, direction: 'asc' | 'desc'): void {
+  const multiplier = direction === 'asc' ? 1 : -1;
+  groups.sort((a, b) => {
+    const title = a.title.localeCompare(b.title) || a.library.localeCompare(b.library);
+    if (sort === 'title') return title * multiplier;
+    if (sort === 'library') return a.library.localeCompare(b.library) * multiplier || title;
+    if (sort === 'issues') return (a.issues - b.issues) * multiplier || title;
+    if (a.year === null || b.year === null) return Number(a.year === null) - Number(b.year === null) || title;
+    return (a.year - b.year) * multiplier || title;
+  });
+}
+
 export function itemKey(item: AudioItem): string {
   return `item/${item.id}`;
 }
 
-export function audioResults(result: AudioResult, filters: AudioFilters, exclusions: Record<string, string>) {
+export function audioResults(result: AudioResult, filters: AudioFilters, exclusions: Record<string, string>,
+                             sort: AudioSort = 'title', direction: 'asc' | 'desc' = 'asc') {
   const groups = new Map<string, AudioGroup>();
   const items = new Map<string, AudioItem[]>();
   const query = filters.query.trim().toLocaleLowerCase();
@@ -108,7 +127,7 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     group.languages = [...new Set(all.flatMap(item => item.languages))].sort();
     const seasons = new Map<number | null, AudioGroup['seasons'][number]>();
     for (const item of group.rows) {
-      visible.set(JSON.stringify([item.library, item.id]), item);
+      visible.set(audioItemIdentity(item), item);
       if (result.settings.kind !== 'tv') continue;
       if (!seasons.has(item.season)) seasons.set(item.season, {
         key: seasonKey(group.exclusion, item), number: item.season, rows: [],
@@ -122,8 +141,9 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     displayedGroups.push(group);
   }
   const displayed = [...visible.values()];
+  sortAudioGroups(displayedGroups, sort, direction);
   return {
-    groups: displayedGroups.sort((a, b) => a.title.localeCompare(b.title) || a.library.localeCompare(b.library)),
+    groups: displayedGroups,
     count: displayed.length,
     issues: displayed.filter(item => item.status === 'issues').length,
     undetermined: displayed.filter(item => item.status === 'undetermined').length,

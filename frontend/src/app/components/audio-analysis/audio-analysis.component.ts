@@ -12,8 +12,12 @@ import {
 } from '../../services/audio-analysis.service';
 import { I18nService } from '../../services/i18n.service';
 import { PreferencesService } from '../../services/preferences.service';
-import { AudioFilters, AudioGroup, audioResults, DEFAULT_AUDIO_FILTERS, itemKey } from './audio-results';
+import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
+import { SortDirection } from '../../services/gap-view.service';
+import { AudioFilters, AudioGroup, AudioSort, audioItemIdentity, audioResults, DEFAULT_AUDIO_FILTERS, itemKey, sortAudioGroups } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
+
+type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
@@ -25,6 +29,7 @@ export class AudioAnalysisComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly i18n = inject(I18nService);
   private readonly preferences = inject(PreferencesService);
+  private readonly exports = inject(ExportService);
   private readonly languageDisplays = {
     en: new Intl.DisplayNames('en', { type: 'language', fallback: 'none' }),
     fr: new Intl.DisplayNames('fr', { type: 'language', fallback: 'none' }),
@@ -48,6 +53,9 @@ export class AudioAnalysisComponent {
   result: AudioResult | null = null;
   results = this.emptyResults();
   resultLanguages: AudioLanguage[] = [];
+  display: AudioDisplay = 'table';
+  sort: AudioSort = 'title';
+  sortDirection: SortDirection = 'asc';
   progress: AudioProgress | null = null;
   lastRun: AudioRun | null = null;
   page = 1;
@@ -163,6 +171,10 @@ export class AudioAnalysisComponent {
     this.draft = this.newSettings(this.selectedProfile);
     this.filters = id ? { ...DEFAULT_AUDIO_FILTERS, ...this.readStorage<AudioFilters>(this.filterKey()) }
       : { ...DEFAULT_AUDIO_FILTERS };
+    const layout = id ? this.readStorage<{ display: AudioDisplay; sort: AudioSort; direction: SortDirection }>(this.layoutKey()) : null;
+    this.display = layout?.display === 'cards' ? 'cards' : 'table';
+    this.sort = layout?.sort === 'library' || layout?.sort === 'year' || layout?.sort === 'issues' ? layout.sort : 'title';
+    this.sortDirection = layout?.direction === 'desc' ? 'desc' : 'asc';
     if (this.filters.unknown && this.filters.view === 'issues') this.filters.view = 'undetermined';
     this.rebuild();
     this.loading = !!id;
@@ -331,6 +343,71 @@ export class AudioAnalysisComponent {
     this.changeFilters();
   }
 
+  setDisplay(display: AudioDisplay): void {
+    this.display = display;
+    this.saveLayout();
+  }
+
+  setSort(sort: AudioSort): void {
+    this.sort = sort;
+    this.sortDirection = sort === 'issues' ? 'desc' : 'asc';
+    this.applySort();
+  }
+
+  toggleSortDirection(): void {
+    this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
+    this.applySort();
+  }
+
+  private applySort(): void {
+    sortAudioGroups(this.results.groups, this.sort, this.sortDirection);
+    this.page = 1;
+    this.completeCollections.clear();
+    this.saveLayout();
+  }
+
+  private saveLayout(): void {
+    if (this.id) this.writeStorage(this.layoutKey(), { display: this.display, sort: this.sort, direction: this.sortDirection });
+  }
+
+  async exportResults(format: ExportFormat): Promise<void> {
+    const scanned = this.result;
+    if (!scanned || !this.results.count) return;
+    const items = new Map<string, AudioItem>();
+    for (const group of this.results.groups) {
+      for (const item of group.rows) items.set(audioItemIdentity(item), item);
+    }
+    const rows = [...items.values()].map(item => this.exportRow(item, scanned.settings.kind));
+    try {
+      await this.exports.exportRows(rows, format, 'gaps-audio', this.i18n.translate('nav.audio'));
+    } catch {
+      this.error = 'audio.exportFailed';
+    }
+  }
+
+  private exportRow(item: AudioItem, kind: AudioMedia): ExportRow {
+    const t = (key: string) => this.i18n.translate(key);
+    const rows: ExportRow = { [t('audio.titleColumn')]: item.title, [t('common.year')]: item.year ?? '',
+      [t('common.library')]: item.library };
+    if (kind === 'tv') {
+      rows[t('common.tvShow')] = item.seriesTitle ?? '';
+      rows[t('audio.seasonColumn')] = item.season ?? '';
+      rows[t('audio.episodeColumn')] = item.episode ?? '';
+    } else {
+      rows[t('audio.collection')] = item.collections.map(collection => collection.name).filter(Boolean).join(', ');
+    }
+    rows[t('audio.audioColumn')] = item.versions?.length
+      ? item.versions.map((version, index) => {
+        const label = this.i18n.translate('audio.version', { number: index + 1 });
+        const resolution = version.height ? ` (${version.height}p)` : '';
+        return `${label}${resolution}: ${this.languageNames(version.languages) || t('audio.noKnownLanguage')} (${t('audio.' + version.status)})`;
+      }).join(' | ')
+      : this.languageNames(item.languages) || t('audio.noKnownLanguage');
+    rows[t('common.status')] = t('audio.' + item.status);
+    rows[t('audio.detailsColumn')] = this.detail(item);
+    return rows;
+  }
+
   goToPage(page: number, anchor: HTMLElement): void {
     this.page = Math.min(Math.max(page, 1), this.pageCount);
     this.completeCollections.clear();
@@ -358,6 +435,10 @@ export class AudioAnalysisComponent {
 
   itemKey(item: AudioItem): string {
     return itemKey(item);
+  }
+
+  audioKey(item: AudioItem): string {
+    return audioItemIdentity(item);
   }
 
   languageNames(codes: string[]): string {
@@ -471,7 +552,7 @@ export class AudioAnalysisComponent {
   }
 
   private rebuild(): void {
-    this.results = this.result ? audioResults(this.result, this.filters, this.exclusions) : this.emptyResults();
+    this.results = this.result ? audioResults(this.result, this.filters, this.exclusions, this.sort, this.sortDirection) : this.emptyResults();
     this.page = Math.min(this.page, this.pageCount);
   }
 
@@ -520,6 +601,10 @@ export class AudioAnalysisComponent {
 
   private filterKey(): string {
     return 'gaps2.audio-filters.' + this.id;
+  }
+
+  private layoutKey(): string {
+    return 'gaps2.audio-layout.' + this.id;
   }
 
   private readStorage<T>(key: string): T | null {
