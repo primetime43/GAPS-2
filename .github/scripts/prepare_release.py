@@ -15,10 +15,10 @@ services:
   gaps2:
     image: ghcr.io/primetime43/gaps-2:{image_version}
     ports:
-      - "${{GAPS_BIND_ADDRESS:-127.0.0.1}}:${{GAPS_PORT:-4277}}:4277"
+      - "${{GAPS_BIND_ADDRESS:-0.0.0.0}}:${{GAPS_PORT:-4277}}:4277"
     environment:
       FLASK_ENV: production
-      GAPS_BIND_ADDRESS: ${{GAPS_BIND_ADDRESS:-127.0.0.1}}
+      GAPS_BIND_ADDRESS: ${{GAPS_BIND_ADDRESS:-0.0.0.0}}
       GAPS_HTTP_PASSWORD: ${{GAPS_HTTP_PASSWORD:-}}
       PUID: ${{PUID:-1000}}
       PGID: ${{PGID:-1000}}

@@ -8,6 +8,14 @@ permissions:
   contents: read
 
 jobs:
+  docker-upgrade:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f docker/Dockerfile -t gaps-upgrade-candidate .
+      - run: bash backend/tests/integration/check_docker_updates.sh gaps-upgrade-candidate
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
