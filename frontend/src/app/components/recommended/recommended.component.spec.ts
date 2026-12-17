@@ -717,6 +717,55 @@ describe('RecommendedComponent', () => {
     TestBed.inject(I18nService).use('en');
   });
 
+  it('previews the full group and keeps clicked stacks open independently', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.allGaps = [
+      gap({ id: 1, name: 'Only missing title', groupName: 'Single result' }),
+      gap({ id: 2, name: 'First title', groupName: 'Multiple results' }),
+      gap({ id: 3, name: 'Second title', groupName: 'Multiple results' }),
+    ];
+    component.applyFilter();
+    component.renderLimit = 2;
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const stacks = page.querySelectorAll<HTMLButtonElement>('.result-stack-toggle');
+    expect(page.querySelectorAll('.collection-stack-grid > .collection-stack-tile').length).toBe(2);
+    expect(page.querySelector('.collection-stack-expanded')).toBeNull();
+    expect(page.querySelector('.result-card-grid')).toBeNull();
+    expect(stacks[1].querySelectorAll('.result-stack-cover').length).toBe(2);
+    const tile = stacks[1].closest('.collection-stack-tile')!;
+    expect(tile.querySelector('.result-stack-title')?.textContent).toBe('Multiple results');
+    expect(tile.querySelector('.result-stack-footer')?.textContent).toContain('2 titles');
+    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    const ignoreCollection = spyOn(component, 'ignoreCollection');
+    tile.querySelector<HTMLButtonElement>('.result-stack-footer .collection-ignore-btn')!.click();
+    expect(ignoreCollection).toHaveBeenCalled();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('false');
+
+    stacks[1].click();
+    fixture.detectChanges();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('true');
+    expect(stacks[1].closest('.collection-stack-tile')?.classList.contains('collection-stack-expanded')).toBeTrue();
+    expect(tile.querySelector('.collection-heading .collection-ignore-btn')).not.toBeNull();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
+    expect(page.querySelector('.result-card-ignore')?.getAttribute('aria-label')).toBe('Ignore');
+
+    component.loadMore();
+    stacks[0].click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(3);
+    expect(stacks[0].getAttribute('aria-expanded')).toBe('true');
+
+    stacks[1].click();
+    fixture.detectChanges();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('false');
+    expect(stacks[1].closest('.collection-stack-tile')?.classList.contains('collection-stack-expanded')).toBeFalse();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
+  });
+
   it('applyFilter should hide ignored items when showIgnored is false', () => {
     component.allGaps = [
       gap({ id: 1, name: 'Movie A', groupName: 'Coll', owned: false }),

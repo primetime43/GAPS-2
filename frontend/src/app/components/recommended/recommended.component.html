@@ -349,112 +349,160 @@
 
       <!-- Groups -->
       <p *ngIf="!filteredGroups.length" class="text-muted">{{ 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov' | translate }}</p>
-      <div *ngFor="let group of visibleGroups; trackBy: trackByGroupName" class="collection-group mb-4">
-        <div class="collection-heading mb-2">
-          <h6 class="collection-name mb-0">{{ group.name }}</h6>
-          <button
-            *ngIf="collectionHasUnignoredGaps(group)"
-            class="btn btn-sm btn-outline-warning ms-2 collection-ignore-btn"
-            [title]="'recommended.ignoreAllHelp' | translate"
-            (click)="ignoreCollection(group, $event)">
-            {{ 'recommended.ignoreAll' | translate }}
-          </button>
-          <button
-            *ngIf="showIgnored && !collectionHasUnignoredGaps(group)"
-            class="btn btn-sm btn-outline-secondary ms-2 collection-ignore-btn"
-            [title]="'recommended.unignoreAllHelp' | translate"
-            (click)="unignoreCollection(group, $event)">
-            {{ 'recommended.unignoreAll' | translate }}
-          </button>
-        </div>
-         <div *ngIf="resultView === 'cards'" class="rec-grid">
-          <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
-            <div class="owned-badge" *ngIf="gap.owned">{{ 'discovery.view.owned' | translate }}</div>
-            <div class="ignored-badge" *ngIf="isIgnored(gap)">{{ 'common.ignored' | translate }}</div>
+      <div [class.collection-stack-grid]="resultView === 'cards'">
+        <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByGroupName" class="collection-group"
+          [class.mb-4]="resultView === 'table'"
+          [class.collection-stack-tile]="resultView === 'cards'"
+          [class.collection-stack-expanded]="resultView === 'cards' && isCardStackOpen(group)">
+          @let compactStack = resultView === 'cards' && !isCardStackOpen(group);
+          <ng-template #collectionActions>
             <button
-              *ngIf="!gap.owned"
-              class="ignore-btn"
-              [title]="isIgnored(gap) ? 'Unignore' : 'Ignore'"
-              (click)="toggleIgnore(gap, $event)">
-              {{ isIgnored(gap) ? '✓' : '✕' }}
+              *ngIf="collectionHasUnignoredGaps(group)"
+              type="button"
+              class="btn btn-sm btn-outline-warning collection-ignore-btn"
+              [title]="'recommended.ignoreAllHelp' | translate"
+              (click)="ignoreCollection(group, $event)">
+              {{ 'recommended.ignoreAll' | translate }}
             </button>
-            <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer">
-              <img
-                *ngIf="gap.posterUrl"
-                [src]="gap.posterUrl"
-                [alt]="gap.name"
-                class="rec-poster"
-                loading="lazy"
-                decoding="async"
-                (load)="onPosterLoad($event)"
-                (error)="onPosterError($event, gap)"
-              >
-              <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</div>
-            </a>
-            <div class="rec-info">
-              <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="rec-title-link">
-                {{ gap.name }}
-              </a>
-              <div class="rec-year">{{ gap.year }}</div>
-              <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
-                <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
-                  <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb"> {{ gap.imdbRating | number:'1.1-1' }}
-                  <span class="rating-votes">({{ gap.imdbVotes | compactNumber }})</span>
-                </span>
-                <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="(gap.tmdbVotes | number) + ' votes on TMDB'">
-                  <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB"> {{ gap.tmdbRating | number:'1.1-1' }}
-                  <span class="rating-votes">({{ gap.tmdbVotes | compactNumber }})</span>
-                </span>
-              </div>
-              <button
-                *ngIf="canSendToDownloader(gap)"
-                class="btn btn-sm radarr-btn"
-                [ngClass]="downloaderButtonClass(gap.id)"
-                [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
-                [title]="downloaderErrorOf(gap.id) || downloaderAddHint"
-                (click)="sendToDownloader(gap, $event)">
-                {{ downloaderButtonLabel(gap.id) }}
-              </button>
+            <button
+              *ngIf="showIgnored && !collectionHasUnignoredGaps(group)"
+              type="button"
+              class="btn btn-sm btn-outline-secondary collection-ignore-btn"
+              [title]="'recommended.unignoreAllHelp' | translate"
+              (click)="unignoreCollection(group, $event)">
+              {{ 'recommended.unignoreAll' | translate }}
+            </button>
+          </ng-template>
+          @if (!compactStack) {
+            <div class="collection-heading mb-2">
+              <h6 class="collection-name mb-0">{{ group.name }}</h6>
+              <ng-container *ngTemplateOutlet="collectionActions"></ng-container>
             </div>
-          </div>
-        </div>
-         <div *ngIf="resultView === 'table'" class="result-table-wrap">
-          <table class="table table-dark align-middle mb-0 result-table">
-             <caption class="visually-hidden">{{ (mediaType === 'tv' ? 'recommended.tvTableCaption' : 'recommended.movieTableCaption') | translate:{ group: group.name } }}</caption>
-            <colgroup>
-              <col>
-              <col>
-              <col class="result-table-year">
-              <col class="result-table-status">
-              <col class="result-table-actions">
-            </colgroup>
-             <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
-            <tbody>
-              <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
-                <td class="result-row-poster">
-                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-poster-link">
-                    <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="table-poster" loading="lazy"
-                      decoding="async" (load)="onPosterLoad($event)" (error)="onPosterError($event, gap)">
-                    <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span>
+          }
+          <ng-container *ngIf="resultView === 'cards'">
+            @let fullGroup = fullGroupOf(group);
+            @let preview = fullGroup.gaps.slice(0, 3);
+            @let stackOpen = !compactStack;
+            @let countLabel = (fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) };
+            <button type="button" class="result-stack-toggle" [attr.aria-expanded]="stackOpen"
+              [class.stack-open]="stackOpen" [attr.aria-controls]="'result-stack-' + groupIndex"
+              [attr.aria-describedby]="'result-stack-count-' + groupIndex"
+              [attr.aria-label]="(stackOpen ? 'recommended.collapseCardStack' : 'recommended.expandCardStack') | translate:{ group: group.name }"
+              (click)="toggleCardStack(group)">
+              <span *ngIf="compactStack" class="result-stack-preview" aria-hidden="true" [style.--cover-count]="preview.length">
+                @for (cover of preview; track cover.id; let position = $index) {
+                  <span class="result-stack-cover" [style.--cover-index]="position">
+                    <span class="result-stack-cover-title">{{ cover.name }}</span>
+                    <img *ngIf="cover.posterUrl" #coverImage [src]="cover.posterUrl" alt="" loading="lazy"
+                      decoding="async" (error)="coverImage.hidden = true">
+                  </span>
+                }
+              </span>
+              <span *ngIf="stackOpen" class="result-stack-count" [id]="'result-stack-count-' + groupIndex">{{ countLabel }}</span>
+              <span class="result-stack-chevron" aria-hidden="true"></span>
+            </button>
+            @if (compactStack) {
+              <h6 class="collection-name result-stack-title" [title]="group.name">{{ group.name }}</h6>
+              <div class="result-stack-footer">
+                <span class="result-stack-count" [id]="'result-stack-count-' + groupIndex">{{ countLabel }}</span>
+                <ng-container *ngTemplateOutlet="collectionActions"></ng-container>
+              </div>
+            }
+            <div [id]="'result-stack-' + groupIndex">
+              <div *ngIf="stackOpen" class="rec-grid result-card-grid">
+                <div *ngFor="let gap of group.gaps; trackBy: trackByGapId" class="rec-card" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
+                  <a class="result-card-poster" [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer"
+                    [attr.aria-label]="gap.name">
+                    <img
+                      *ngIf="gap.posterUrl"
+                      [src]="gap.posterUrl"
+                      alt=""
+                      class="rec-poster"
+                      loading="lazy"
+                      decoding="async"
+                      (load)="onPosterLoad($event)"
+                      (error)="onPosterError($event, gap)"
+                    >
+                    <div *ngIf="!gap.posterUrl" class="rec-poster-placeholder">{{ 'common.noImage' | translate }}</div>
                   </a>
-                </td>
-                <th scope="row" class="result-row-title">
-                  <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
-                </th>
-                <td class="result-row-year">{{ gap.year }}</td>
-                <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
-                <td class="result-row-actions">
-                  <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
-                    [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
-                    [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
-                    {{ downloaderButtonLabel(gap.id) }}
-                  </button>
-                  <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
-                    (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                  <div class="rec-info">
+                    <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="rec-title-link" [title]="gap.name">
+                      {{ gap.name }}
+                    </a>
+                    <div class="result-card-meta">
+                      <span class="rec-year">{{ gap.year }}</span>
+                      <span *ngIf="gap.owned" class="result-card-status">{{ 'discovery.view.owned' | translate }}</span>
+                      <span *ngIf="isIgnored(gap)" class="result-card-status">{{ 'common.ignored' | translate }}</span>
+                    </div>
+                    <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
+                      <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
+                        <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb"> {{ gap.imdbRating | number:'1.1-1' }}
+                        <span class="rating-votes">({{ gap.imdbVotes | compactNumber }})</span>
+                      </span>
+                      <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="(gap.tmdbVotes | number) + ' votes on TMDB'">
+                        <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB"> {{ gap.tmdbRating | number:'1.1-1' }}
+                        <span class="rating-votes">({{ gap.tmdbVotes | compactNumber }})</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="result-card-actions" *ngIf="!gap.owned">
+                    <button type="button" class="btn btn-sm btn-outline-secondary result-card-ignore"
+                      [attr.aria-label]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
+                      [title]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
+                      (click)="toggleIgnore(gap, $event)">{{ isIgnored(gap) ? '✓' : '✕' }}</button>
+                    <button
+                      *ngIf="canSendToDownloader(gap)"
+                      type="button"
+                      class="btn btn-sm radarr-btn"
+                      [ngClass]="downloaderButtonClass(gap.id)"
+                      [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
+                      [title]="downloaderErrorOf(gap.id) || downloaderAddHint"
+                      (click)="sendToDownloader(gap, $event)">
+                      {{ downloaderButtonLabel(gap.id) }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ng-container>
+           <div *ngIf="resultView === 'table'" class="result-table-wrap">
+            <table class="table table-dark align-middle mb-0 result-table">
+               <caption class="visually-hidden">{{ (mediaType === 'tv' ? 'recommended.tvTableCaption' : 'recommended.movieTableCaption') | translate:{ group: group.name } }}</caption>
+              <colgroup>
+                <col>
+                <col>
+                <col class="result-table-year">
+                <col class="result-table-status">
+                <col class="result-table-actions">
+              </colgroup>
+               <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
+              <tbody>
+                <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
+                  <td class="result-row-poster">
+                    <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-poster-link">
+                      <img *ngIf="gap.posterUrl" [src]="gap.posterUrl" [alt]="gap.name" class="table-poster" loading="lazy"
+                        decoding="async" (load)="onPosterLoad($event)" (error)="onPosterError($event, gap)">
+                      <span *ngIf="!gap.posterUrl" class="table-poster table-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span>
+                    </a>
+                  </td>
+                  <th scope="row" class="result-row-title">
+                    <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
+                  </th>
+                  <td class="result-row-year">{{ gap.year }}</td>
+                  <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
+                  <td class="result-row-actions">
+                    <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
+                      [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"
+                      [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
+                      {{ downloaderButtonLabel(gap.id) }}
+                    </button>
+                    <button *ngIf="!gap.owned" type="button" class="btn btn-sm btn-outline-light"
+                      (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

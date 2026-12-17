@@ -108,6 +108,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     movie: this.loadResultView('movie'),
     tv: this.loadResultView('tv'),
   };
+  private readonly openCardStacks: Record<MediaType, Set<string>> = {
+    movie: new Set(),
+    tv: new Set(),
+  };
   tvResultCount = 0;
   posterPrefetch = false;
   private posterPrefetchTimer?: ReturnType<typeof setTimeout>;
@@ -1454,8 +1458,17 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // handed to a per-group action may hold only the visible slice of cards. These
   // resolve the full group by name so "Ignore All" etc. act on the whole group.
   private groupByName = new Map<string, GapGroup>();
-  private fullGroupOf(group: GapGroup): GapGroup {
+  fullGroupOf(group: GapGroup): GapGroup {
     return this.groupByName.get(group.name) ?? group;
+  }
+
+  isCardStackOpen(group: GapGroup): boolean {
+    return this.openCardStacks[this.mediaType].has(group.name);
+  }
+
+  toggleCardStack(group: GapGroup): void {
+    const open = this.openCardStacks[this.mediaType];
+    if (!open.delete(group.name)) open.add(group.name);
   }
 
   ignoreCollection(group: GapGroup, event: Event): void {
