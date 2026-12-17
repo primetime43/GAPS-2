@@ -48,11 +48,14 @@ export interface AudioItem extends AudioVersion {
   library: string;
   year: number | null;
   posterUrl: string | null;
+  webUrl?: string | null;
   seriesId: string | null;
   seriesTitle: string | null;
+  seriesWebUrl?: string | null;
+  seasonWebUrl?: string | null;
   season: number | null;
   episode: number | null;
-  collections: { id: string; name: string }[];
+  collections: { id: string; name: string; posterUrl?: string }[];
   versions?: AudioVersion[];
 }
 

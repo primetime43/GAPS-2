@@ -195,7 +195,11 @@ class AudioAnalysisService:
                 profile = self._profile(profiles, scope, profile_id)
                 if profile['kind'] != changes['kind']:
                     raise AudioAnalysisError('Create a separate configuration for a different media type.', 'mediaType')
-            else:
+            name = changes['name'].casefold()
+            if any(existing['scope'] == scope and existing['id'] != profile_id
+                   and existing['name'].strip().casefold() == name for existing in profiles.values()):
+                raise AudioAnalysisError('A scan configuration with this name already exists.', 'duplicateName')
+            if not profile_id:
                 profile_id = uuid4().hex
                 profile = {'id': profile_id, 'scope': scope, 'source': source, 'exclusions': {}}
             updated = {**profile, **changes}

@@ -57,6 +57,11 @@ describe('Audio analysis result filters', () => {
     expect(audioResults(scan, filters, {}).count).toBe(1);
     expect(audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, missing: 'fr' }, {}).undetermined).toBe(0);
     expect(audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, unknown: true }, {}).undetermined).toBe(1);
+    const issuesWithUnknown = audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, view: 'issues', unknown: true }, {});
+    expect(issuesWithUnknown.groups[0].rows.map(row => row.id)).toEqual(['3']);
+    expect(issuesWithUnknown.groups[0].status).toBe('issues');
+    expect(issuesWithUnknown.issues).toBe(0);
+    expect(issuesWithUnknown.undetermined).toBe(1);
     const review = audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, view: 'undetermined' }, {});
     expect(review.groups[0].rows.map(row => row.id)).toEqual(['3']);
     expect(review.issues).toBe(0);
@@ -65,10 +70,12 @@ describe('Audio analysis result filters', () => {
   it('keeps the full collection available and counts languages within a single version', () => {
     const scan = result([item({ versions: [
       { ...item({languages: ['en']}), height: 1080 }, { ...item({languages: ['fr']}), height: 720 },
-    ] }), item({id: '2', title: 'Second', languages: ['ja']})]);
+    ] }), item({id: '2', title: 'Second', languages: ['ja'],
+      collections: [{id: 'saga', name: 'The Saga', posterUrl: '/collection-poster'}]})]);
     const filtered = audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, languageCount: 1, available: 'en' }, {});
     expect(filtered.groups[0].rows.map(row => row.id)).toEqual(['1']);
     expect(filtered.groups[0].collectionRows.map(row => row.id)).toEqual(['1', '2']);
+    expect(filtered.groups[0].posterUrl).toBe('/collection-poster');
     expect(filtered.count).toBe(1);
     expect(audioResults(scan, { ...DEFAULT_AUDIO_FILTERS, languageCount: 2 }, {}).count).toBe(0);
   });

@@ -1,4 +1,4 @@
-import { AudioItem, AudioResult } from '../../services/audio-analysis.service';
+import { AudioCompliance, AudioItem, AudioResult } from '../../services/audio-analysis.service';
 
 export interface AudioFilters {
   library: string;
@@ -28,6 +28,8 @@ export interface AudioGroup {
   library: string;
   year: number | null;
   posterUrl: string | null;
+  webUrl: string | null;
+  status: AudioCompliance;
   languages: string[];
   count: number;
   issues: number;
@@ -35,7 +37,7 @@ export interface AudioGroup {
   inconsistent: boolean;
   rows: AudioItem[];
   collectionRows: AudioItem[];
-  seasons: { key: string; number: number | null; rows: AudioItem[] }[];
+  seasons: { key: string; number: number | null; webUrl: string | null; rows: AudioItem[] }[];
 }
 
 export type AudioSort = 'title' | 'library' | 'year' | 'issues';
@@ -71,21 +73,27 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     if (series && (Object.hasOwn(exclusions, series) || Object.hasOwn(exclusions, seasonKey(series, item)))) continue;
     if (item.collections.some(collection => Object.hasOwn(exclusions, `collection/${collection.id}`))) continue;
     const memberships = result.settings.kind === 'tv'
-      ? [{ key: series || itemKey(item), title: item.seriesTitle || '' }]
+      ? [{ key: series || itemKey(item), title: item.seriesTitle || '', poster: item.posterUrl }]
       : (filters.grouped || filters.inconsistent) && item.collections.length
-        ? item.collections.map(collection => ({key: `collection/${collection.id}`, title: collection.name}))
-        : [{ key: itemKey(item), title: item.title }];
+        ? item.collections.map(collection => ({
+          key: `collection/${collection.id}`, title: collection.name, poster: collection.posterUrl ?? null,
+        }))
+        : [{ key: itemKey(item), title: item.title, poster: item.posterUrl }];
     for (const membership of memberships) {
       const groupKey = JSON.stringify([membership.key.startsWith('collection/') ? '' : item.library, membership.key]);
       if (!groups.has(groupKey)) {
         groups.set(groupKey, {
           key: groupKey, exclusion: membership.key, title: membership.title, library: item.library,
-          year: membership.key.startsWith('collection/') ? null : item.year, posterUrl: item.posterUrl,
+          year: membership.key.startsWith('collection/') ? null : item.year, posterUrl: membership.poster,
+          webUrl: null, status: 'compliant',
           languages: [], count: 0, issues: 0, undetermined: 0, inconsistent: false,
           rows: [], collectionRows: [], seasons: [],
         });
         items.set(groupKey, []);
       }
+      const group = groups.get(groupKey)!;
+      group.posterUrl ??= membership.poster;
+      group.webUrl ??= item.seriesWebUrl ?? null;
       items.get(groupKey)!.push(item);
     }
   }
@@ -117,11 +125,14 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     });
     if (!matches.length) continue;
 
-    group.rows = filters.view === 'all' ? libraryItems
-      : filters.view === 'matching' ? matches : matches.filter(item => item.status === filters.view);
+    group.rows = filters.view === 'all' ? libraryItems : matches.filter(item =>
+      filters.view === 'matching' || item.status === filters.view
+      || (filters.view === 'issues' && item.status === 'undetermined'));
     if (!group.rows.length) continue;
     if (group.exclusion.startsWith('collection/')) group.collectionRows = all;
     group.count = all.length;
+    group.status = all.some(item => item.status === 'issues') ? 'issues'
+      : all.some(item => item.status === 'undetermined') ? 'undetermined' : 'compliant';
     group.issues = group.rows.filter(item => item.status === 'issues').length;
     group.undetermined = group.rows.filter(item => item.status === 'undetermined').length;
     group.languages = [...new Set(all.flatMap(item => item.languages))].sort();
@@ -130,9 +141,11 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
       visible.set(audioItemIdentity(item), item);
       if (result.settings.kind !== 'tv') continue;
       if (!seasons.has(item.season)) seasons.set(item.season, {
-        key: seasonKey(group.exclusion, item), number: item.season, rows: [],
+        key: seasonKey(group.exclusion, item), number: item.season, webUrl: null, rows: [],
       });
-      seasons.get(item.season)!.rows.push(item);
+      const season = seasons.get(item.season)!;
+      season.webUrl ??= item.seasonWebUrl ?? null;
+      season.rows.push(item);
     }
     group.seasons = [...seasons.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
     for (const season of group.seasons) {

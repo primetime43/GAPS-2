@@ -98,6 +98,7 @@
 .audio-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
   gap: .75rem;
 }
 
@@ -117,8 +118,13 @@
 }
 
 .audio-form input,
-.audio-form select {
+.audio-form select,
+.audio-count-control {
   margin-top: .25rem;
+}
+
+.audio-form .audio-count-control input {
+  margin-top: 0;
 }
 
 .audio-schedule summary {
@@ -139,10 +145,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
   gap: .75rem;
-}
-
-.audio-episode-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
 }
 
 .audio-card,
@@ -184,6 +186,7 @@
 }
 
 .audio-status-badge {
+  display: inline-block;
   min-width: 0;
   margin-inline-end: auto;
   padding: .2rem .4rem;
@@ -216,6 +219,7 @@
 
 .audio-group-expanded .audio-group-heading {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   height: auto;
   padding: .625rem;
@@ -355,11 +359,27 @@
 }
 
 .audio-table .audio-poster {
-  flex-basis: 3rem;
+  flex-basis: 80px;
+}
+
+.audio-table .audio-poster img {
+  object-fit: contain;
 }
 
 .audio-table .audio-action-cell {
   text-align: end;
+}
+
+.audio-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .375rem;
+}
+
+.audio-row-actions .btn,
+.audio-exclusion-table td {
+  overflow-wrap: anywhere;
 }
 
 .audio-table .audio-group-table-details > td {
@@ -401,12 +421,41 @@
   padding: .625rem;
 }
 
-.audio-season + .audio-season {
-  border-top: 1px solid #444;
+.audio-season-row {
+  --bs-table-bg: #333;
 }
 
-.audio-season {
-  padding-top: .375rem;
+.audio-season-row:hover,
+.audio-season-open {
+  --bs-table-bg: #393f3e;
+}
+
+.audio-season-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+  border: 0;
+  padding: .125rem 0;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+}
+
+.audio-season-toggle:is(:hover, :focus-visible) {
+  color: #73e5c8;
+}
+
+.audio-season-chevron {
+  width: .45rem;
+  height: .45rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: -45deg;
+}
+
+.audio-season-open .audio-season-chevron {
+  rotate: 45deg;
 }
 
 @media (max-width: 575.98px) {
@@ -427,12 +476,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .audio-episode-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .audio-table .audio-poster {
+    flex-basis: clamp(72px, 24vw, 96px);
   }
 
   .audio-table,
-  .audio-table tbody {
+  .audio-table tbody:not([hidden]) {
     display: block;
   }
 
@@ -458,6 +507,11 @@
     display: block;
     border: 0;
     padding: .2rem .25rem;
+  }
+
+  .audio-table .audio-season-row > th {
+    padding: .2rem .25rem;
+    border: 0;
   }
 
   .audio-table tr:last-child {

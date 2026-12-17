@@ -68,24 +68,31 @@ class AudioInventoryTests(TestCase):
         )
         section = Mock()
         section.search.return_value = [movie]
+        section.collections.return_value = [SimpleNamespace(title='Saga', thumb='/saga')]
         plex = Mock()
         plex.get_active_server.return_value = ACTIVE
         plex._get_server.return_value = SimpleNamespace(
-            _token='not-in-urls', _baseurl='http://example.test', library=SimpleNamespace(section=lambda _: section),
+            _token='not-in-urls', _baseurl='http://example.test', machineIdentifier='plex-server',
+            library=SimpleNamespace(section=lambda _: section),
         )
         [row] = list(plex_items(plex, 'Movies', 'movie'))
         section.search.assert_called_once_with(libtype='movie')
         self.assertEqual(row['versions'], [{'height': 1080, 'streams': ['fre']}, {'height': 720, 'streams': ['eng']}])
-        self.assertEqual(row['collections'], [{'id': 'saga', 'name': 'Saga'}])
+        [collection] = row['collections']
+        self.assertEqual((collection['id'], collection['name']), ('saga', 'Saga'))
+        self.assertIn('thumb=%2Fsaga', collection['posterUrl'])
+        self.assertEqual(row['webUrl'],
+                         'https://app.plex.tv/desktop/#!/server/plex-server/details?key=%2Flibrary%2Fmetadata%2F12')
         self.assertNotIn('not-in-urls', row['posterUrl'])
 
     def test_emby_and_jellyfin_use_audio_streams_and_ignore_virtual_items(self):
         for source in ('emby', 'jellyfin'):
             with self.subTest(source=source):
                 provider = Mock(_user_id='user', _api_key='not-in-urls')
-                provider._base.return_value = 'http://example.test'
+                provider._base.return_value = 'http://example.test/media'
                 provider.fetch_libraries.return_value = (ACTIVE['libraries'], None)
                 episode = {'Id': 'ep', 'Name': 'Premiere', 'SeriesId': 'show', 'SeriesName': 'Show',
+                           'SeasonId': 'season', 'ServerId': 'local-server',
                            'IndexNumber': 1, 'ParentIndexNumber': 2, 'MediaStreams': [
                                {'Type': 'Audio', 'Language': 'eng'},
                            ], 'MediaSources': [{'MediaStreams': [
@@ -100,20 +107,27 @@ class AudioInventoryTests(TestCase):
                 self.assertEqual(row['versions'], [{'height': 720, 'streams': ['fra']}, {'height': None, 'streams': []}])
                 self.assertEqual((row['seriesId'], row['season'], row['episode'], row['year']), ('show', 2, 1, 2012))
                 self.assertIn(f'source={source}', row['posterUrl'])
+                route = '!/item' if source == 'emby' else '/details'
+                for field, item_id in [('webUrl', 'ep'), ('seriesWebUrl', 'show'), ('seasonWebUrl', 'season')]:
+                    self.assertEqual(row[field],
+                                     f'http://example.test/media/web/index.html#{route}?id={item_id}&serverId=local-server')
                 query = provider._fetch_all_items.call_args_list[0].args[1]
                 self.assertEqual(query['ExcludeLocationTypes'], 'Virtual')
 
     def test_collection_memberships_are_loaded_from_owned_movies(self):
-        service = Mock(_user_id=None)
+        service = Mock(_user_id=None, _api_key='not-in-urls')
         service._base.return_value = 'http://example.test'
         service.fetch_libraries.return_value = (ACTIVE['libraries'], None)
         service._fetch_all_items.side_effect = [
-            ([{'Id': 'set', 'Name': 'Saga'}], None),
+            ([{'Id': 'set', 'Name': 'Saga', 'ImageTags': {'Primary': 'cover'}}], None),
             ([{'Id': 'movie-1'}, {'Id': 'other'}], None),
         ]
         inventory = ItemAudioInventory('emby', service, True)
         inventory.load_collections({'movie-1'})
-        self.assertEqual(dict(inventory.collections), {'movie-1': [{'id': 'set', 'name': 'Saga'}]})
+        self.assertEqual(list(inventory.collections), ['movie-1'])
+        [collection] = inventory.collections['movie-1']
+        self.assertEqual((collection['id'], collection['name']), ('set', 'Saga'))
+        self.assertIn('itemId=set&tag=cover', collection['posterUrl'])
         self.assertEqual(service._fetch_all_items.call_args.args[1]['ParentId'], 'set')
 
 
@@ -147,6 +161,16 @@ class AudioProfileTests(TestCase):
         response = self.client.post(self.path, json=CONFIG | (changes or {}))
         self.assertEqual(response.status_code, 201, response.json)
         return response.json
+
+    def test_configuration_names_are_unique_per_server_across_media_types(self):
+        first = self.create()
+        second = self.create({'name': 'TV', 'kind': 'tv', 'libraries': ['TV']})
+        duplicate = self.client.post(self.path, json=CONFIG | {'name': '  french FILMS  '})
+        self.assertEqual(duplicate.json['errorKey'], 'audio.error.duplicateName')
+        rename = self.client.put(f"{self.path}/{second['id']}", json=second | {'name': first['name']})
+        self.assertEqual(rename.json['errorKey'], 'audio.error.duplicateName')
+        self.assertEqual(self.client.get(f"{self.path}/{second['id']}").json['profile']['name'], 'TV')
+        self.assertEqual(self.client.put(f"{self.path}/{first['id']}", json=CONFIG).status_code, 200)
 
     @patch('app.services.audio_analysis.plex_items')
     def test_profile_snapshots_are_independent_and_survive_failure_and_edits(self, inventory):

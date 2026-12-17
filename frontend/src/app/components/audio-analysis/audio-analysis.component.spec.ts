@@ -1,6 +1,6 @@
-import { TestBed } from '@angular/core/testing';
+import { fakeAsync, flushMicrotasks, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
 import { AudioAnalysisService, AudioItem, AudioProfile } from '../../services/audio-analysis.service';
 import { ExportService } from '../../services/export.service';
@@ -82,7 +82,7 @@ describe('Audio Languages starter configuration', () => {
 });
 
 describe('Audio Languages collection results', () => {
-  it('returns to issues only when a collection is reopened after explicitly showing all movies', () => {
+  it('returns to issues only when a collection is reopened after explicitly showing all movies', fakeAsync(() => {
     const profile: AudioProfile = { id: 'test', name: 'Movies', kind: 'movie', libraries: ['Movies'], preferred: 'en',
       required: [], minimum: 1, multilingual: false, schedule: null, exclusions: {} };
     const issue: AudioItem = { id: '1', title: 'Missing English', library: 'Movies', year: 2020, posterUrl: null,
@@ -113,9 +113,13 @@ describe('Audio Languages collection results', () => {
     const fixture = TestBed.createComponent(AudioAnalysisComponent);
     try {
       fixture.detectChanges();
-      fixture.componentInstance.setResultsView('issues');
+      flushMicrotasks();
       fixture.detectChanges();
       const page: HTMLElement = fixture.nativeElement;
+      const view = page.querySelector<HTMLSelectElement>('#audio-view')!;
+      view.value = 'issues';
+      view.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
       const toggle = page.querySelector<HTMLButtonElement>('.audio-group-toggle')!;
       const rowCount = () => page.querySelectorAll('.audio-group-details .audio-item').length;
       toggle.click();
@@ -149,5 +153,89 @@ describe('Audio Languages collection results', () => {
       localStorage.removeItem(filtersStorage);
       localStorage.removeItem(layoutStorage);
     }
-  });
+  }));
+});
+
+describe('Audio Languages TV results', () => {
+  it('combines review filters and restores excluded episodes through the results tabs', fakeAsync(() => {
+    const profile: AudioProfile = { id: 'test-tv', name: 'French TV', kind: 'tv', libraries: ['TV'], preferred: 'fr',
+      required: [], minimum: 1, multilingual: false, schedule: null, exclusions: { 'item/2': 'Excluded episode' } };
+    const episode: AudioItem = { id: '1', title: 'Unspecified audio', library: 'TV', year: 2020, posterUrl: null,
+      seriesId: 'show', seriesTitle: 'Example Show', season: 1, episode: 1, collections: [], languages: [],
+      missing: [], unknown: 'unspecified', status: 'undetermined', missingPreferred: false, belowMinimum: false,
+      webUrl: 'https://example.test/episode', seriesWebUrl: 'https://example.test/show', seasonWebUrl: 'https://example.test/season' };
+    const exclude = jasmine.createSpy('exclude').and.returnValues(
+      throwError(() => ({})), of({}),
+    );
+    TestBed.configureTestingModule({
+      imports: [AudioAnalysisComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActiveServerService, useValue: {
+          getActive: () => of({ source: 'emby', typeLabel: 'Emby', server: 'Test TV results', libraries: [] }),
+        } },
+        { provide: AudioAnalysisService, useValue: {
+          profiles: () => of({ profiles: [profile], languages: [] }),
+          status: () => of({ profile, result: { settings: profile, versionAware: true, completedAt: '2026-12-16T10:00:00Z',
+            rows: [episode, { ...episode, id: '2', episode: 2, title: 'Excluded episode' }] } }),
+          exclude,
+        } },
+        { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(AudioAnalysisComponent);
+    const keys = ['gaps2.audio-profile.["emby","Test TV results"]', 'gaps2.audio-filters.test-tv'];
+    keys.forEach(key => localStorage.removeItem(key));
+    try {
+      fixture.detectChanges();
+      flushMicrotasks();
+      fixture.detectChanges();
+      const page: HTMLElement = fixture.nativeElement;
+      const click = (selector: string) => {
+        page.querySelector<HTMLElement>(selector)!.click();
+        fixture.detectChanges();
+      };
+      const view = page.querySelector<HTMLSelectElement>('#audio-view')!;
+      view.value = 'issues';
+      view.dispatchEvent(new Event('change'));
+      click('[aria-controls="audio-advanced-filters"]');
+      flushMicrotasks();
+      fixture.detectChanges();
+      click('#audio-unknown');
+      expect(view.value).toBe('issues');
+      view.value = 'undetermined';
+      view.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(page.querySelector<HTMLInputElement>('#audio-unknown')!.checked).toBeTrue();
+      const count = page.querySelector<HTMLInputElement>('#audio-count')!;
+      count.value = '1';
+      count.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(page.querySelector('.audio-group-table-row')).toBeNull();
+      click('.audio-count-control button');
+      expect(JSON.parse(localStorage.getItem(keys[1])!)).toEqual(jasmine.objectContaining({
+        view: 'undetermined', unknown: true, languageCount: null,
+      }));
+      expect(page.querySelector('.audio-group-table-row .audio-status-cell')?.textContent).toContain('Needs review');
+      click('.audio-group-toggle');
+      click('.audio-season-toggle');
+      expect(Array.from(page.querySelectorAll<HTMLAnchorElement>('.audio-result-list a[target="_blank"]')).map(link => link.href))
+        .toEqual(['https://example.test/show', 'https://example.test/season', 'https://example.test/episode']);
+
+      const tabs = '[aria-labelledby="audio-results"] > .segmented-control';
+      click(tabs + ' button:last-child');
+      expect(page.querySelector('#audio-view')).toBeNull();
+      expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
+      click('.audio-exclusion-table button');
+      expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
+      click('.audio-exclusion-table button');
+      expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/2', false);
+      expect(page.querySelector('.audio-exclusion-table')).toBeNull();
+      click(tabs + ' button:first-child');
+      expect(page.querySelector('.audio-result-list')?.textContent).toContain('Excluded episode');
+    } finally {
+      fixture.destroy();
+      keys.forEach(key => localStorage.removeItem(key));
+    }
+  }));
 });

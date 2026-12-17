@@ -175,7 +175,6 @@ export class AudioAnalysisComponent {
     this.display = layout?.display === 'cards' ? 'cards' : 'table';
     this.sort = layout?.sort === 'library' || layout?.sort === 'year' || layout?.sort === 'issues' ? layout.sort : 'title';
     this.sortDirection = layout?.direction === 'desc' ? 'desc' : 'asc';
-    if (this.filters.unknown && this.filters.view === 'issues') this.filters.view = 'undetermined';
     this.rebuild();
     this.loading = !!id;
     if (id) {
@@ -331,16 +330,10 @@ export class AudioAnalysisComponent {
     this.rebuild();
   }
 
-  setUnknownFilter(value: boolean): void {
-    this.filters.unknown = value;
-    if (value && this.filters.view === 'issues') this.filters.view = 'undetermined';
+  clearLanguageCount(input: HTMLInputElement): void {
+    this.filters.languageCount = null;
     this.changeFilters();
-  }
-
-  setResultsView(view: AudioFilters['view']): void {
-    this.filters.view = view;
-    if (view === 'issues') this.filters.unknown = false;
-    this.changeFilters();
+    input.focus();
   }
 
   setDisplay(display: AudioDisplay): void {

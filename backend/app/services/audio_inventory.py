@@ -1,5 +1,9 @@
 """Read owned media and audio stream metadata through media server APIs."""
 from collections import defaultdict
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+
+from plexapi.exceptions import PlexApiException
+from requests.exceptions import RequestException
 
 from app.services import config_store
 from app.services.poster_urls import poster_url
@@ -9,15 +13,46 @@ class AudioInventoryError(Exception):
     pass
 
 
+def plex_web_url(machine_id, item_id):
+    if not machine_id or not item_id:
+        return None
+    query = urlencode({'key': f'/library/metadata/{item_id}'})
+    return f'https://app.plex.tv/desktop/#!/server/{quote(str(machine_id), safe="")}/details?{query}'
+
+
+def item_web_url(source, base, server_id, item_id):
+    if not item_id:
+        return None
+    url = urlsplit(base)
+    if url.scheme not in ('http', 'https') or not url.hostname:
+        return None
+    web_base = urlunsplit((url.scheme, url.netloc.rsplit('@', 1)[-1], url.path.rstrip('/'), '', ''))
+    params = {'id': item_id}
+    if server_id:
+        params['serverId'] = server_id
+    route = '!/item' if source == 'emby' else '/details'
+    return f'{web_base}/web/index.html#{route}?{urlencode(params)}'
+
+
 def plex_items(service, library, kind, *, report_total=lambda _: None):
     active = service.get_active_server()
     server = service._get_server(active['server'])
     if server is None:
         raise AudioInventoryError('Plex server is unavailable.')
     section = server.library.section(library)
+    base = active.get('serverUrl') or server._baseurl
+    machine_id = getattr(server, 'machineIdentifier', None)
     shows = {} if kind == 'movie' else {str(show.ratingKey): show for show in section.search(libtype='show')}
     items = section.search(libtype='movie' if kind == 'movie' else 'episode')
     report_total(len(items))
+    collection_posters = {}
+    if kind == 'movie' and items:
+        try:
+            collection_posters = {collection.title.casefold(): poster_url('plex', base, server._token, thumb=collection.thumb)
+                                  for collection in section.collections() if collection.thumb}
+        except (PlexApiException, RequestException):
+            # Audio analysis can continue if optional collection artwork is unavailable.
+            pass
     for item in items:
         series_id = getattr(item, 'grandparentRatingKey', None)
         show = shows.get(str(series_id))
@@ -26,6 +61,9 @@ def plex_items(service, library, kind, *, report_total=lambda _: None):
         if kind == 'movie':
             collections = [{'id': tag.tag.casefold(), 'name': tag.tag}
                            for tag in item.collections if tag.tag]
+            for collection in collections:
+                if collection['id'] in collection_posters:
+                    collection['posterUrl'] = collection_posters[collection['id']]
         try:
             if item.isPartialObject():
                 item.reload()
@@ -40,10 +78,12 @@ def plex_items(service, library, kind, *, report_total=lambda _: None):
         yield {
             'id': str(item.ratingKey), 'title': item.title, 'library': library,
             'year': getattr(show if kind == 'tv' else item, 'year', None),
-            'posterUrl': poster_url('plex', active.get('serverUrl') or server._baseurl, server._token,
-                                    thumb=thumb) if thumb else None,
+            'posterUrl': poster_url('plex', base, server._token, thumb=thumb) if thumb else None,
+            'webUrl': plex_web_url(machine_id, item.ratingKey),
             'seriesId': str(series_id) if series_id else None,
             'seriesTitle': getattr(item, 'grandparentTitle', None),
+            'seriesWebUrl': plex_web_url(machine_id, series_id),
+            'seasonWebUrl': plex_web_url(machine_id, getattr(item, 'parentRatingKey', None)),
             'season': getattr(item, 'parentIndex', None), 'episode': getattr(item, 'index', None),
             'collections': collections, 'versions': versions,
         }
@@ -87,9 +127,14 @@ class ItemAudioInventory:
         for box in boxes:
             check_cancelled()
             try:
+                collection = {'id': box['Id'], 'name': box.get('Name') or ''}
+                tag = (box.get('ImageTags') or {}).get('Primary')
+                if tag:
+                    collection['posterUrl'] = poster_url(self.source, self.base, self.service._api_key,
+                                                         item_id=box['Id'], image_tag=tag)
                 for movie in self._items('Movie', ParentId=box['Id']):
                     if movie['Id'] in movie_ids:
-                        self.collections[movie['Id']].append({'id': box['Id'], 'name': box.get('Name') or ''})
+                        self.collections[movie['Id']].append(collection)
             except Exception:
                 self.collection_warning = True
 
@@ -106,6 +151,7 @@ class ItemAudioInventory:
         for item in items:
             series_id = item.get('SeriesId')
             parent = shows.get(series_id, item)
+            server_id = item.get('ServerId') or parent.get('ServerId')
             poster_id = parent['Id']
             tag = (parent.get('ImageTags') or {}).get('Primary')
             if series_id and not tag:
@@ -124,6 +170,9 @@ class ItemAudioInventory:
             yield {
                 'id': item['Id'], 'title': item.get('Name') or '', 'library': library,
                 'seriesId': series_id, 'seriesTitle': item.get('SeriesName'),
+                'webUrl': item_web_url(self.source, self.base, server_id, item['Id']),
+                'seriesWebUrl': item_web_url(self.source, self.base, server_id, series_id),
+                'seasonWebUrl': item_web_url(self.source, self.base, server_id, item.get('SeasonId')),
                 'year': parent.get('ProductionYear') if not series_id or series_id in shows else None,
                 'season': item.get('ParentIndexNumber'), 'episode': item.get('IndexNumber'),
                 'posterUrl': poster_url(self.source, self.base, self.service._api_key, item_id=poster_id,
