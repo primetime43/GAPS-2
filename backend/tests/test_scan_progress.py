@@ -21,6 +21,21 @@ class ScanProgressTests(unittest.TestCase):
         self.assertTrue(tracker.is_current(None))
         self.assertTrue(tracker.update(generation, processed=4))
 
+    def test_latest_completed_scan_is_independent_of_current_progress(self):
+        tracker = self.tracker()
+        completed = tracker.begin(total=1, total_owned=1, libraries=['Movies'])
+        tracker.finish(completed, gaps=[{'tmdbId': 1}], total_owned=1, completed_at='2026-12-16T12:00:00Z')
+        running = tracker.begin(total=2, total_owned=2, libraries=['Archive'])
+        with patch('app.services.scan_progress.config_store.get', return_value=None):
+            self.assertEqual(tracker.snapshot['libraries'], ['Archive'])
+            self.assertEqual(tracker.completed_snapshot['libraries'], ['Movies'])
+            tracker.fail(running, 'Lost connection')
+            self.assertEqual(tracker.completed_snapshot['gaps'], [{'tmdbId': 1}])
+        with patch('app.services.scan_progress.config_store.get', return_value={
+            'libraries': ['Scheduled'], 'gaps': [], 'completed_at': '2026-12-16T13:00:00Z',
+        }):
+            self.assertEqual(tracker.completed_snapshot['libraries'], ['Scheduled'])
+
     def test_cancelled_workers_cannot_change_new_scan_progress(self):
         tracker = self.tracker()
         old = tracker.begin(total=1, total_owned=1, libraries=['Old'])

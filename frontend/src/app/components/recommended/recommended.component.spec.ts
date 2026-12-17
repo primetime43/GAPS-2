@@ -92,6 +92,10 @@ describe('RecommendedComponent', () => {
     }));
     tvdbService.getConfig.and.returnValue(of({ enabled: false, api_key: '', pin: '', language: 'eng' }));
     tvdbService.getIgnored.and.returnValue(of([]));
+    tvdbService.getScanProgress.and.returnValue(of({
+      status: 'idle', phase: 'shows', processed: 0, total: 0, current_show: '', franchises_found: 0,
+      gaps: [], total_owned: 0, libraries: [], completed_at: null, error: null,
+    }));
     radarrService.getConfig.and.returnValue(of(null as any));
     sonarrService.getConfig.and.returnValue(of(null as any));
     preferencesService.save.and.returnValue(of({} as any));
@@ -410,7 +414,8 @@ describe('RecommendedComponent', () => {
     component.toggleLibrarySelection('Other Movies');
     fixture.detectChanges();
     expect(primary().textContent).toContain('Scan for Gaps');
-    expect(component.lastCheckedAt).toBeNull();
+    expect(component.lastCheckedAt).toBe('2026-09-24T12:00:00Z');
+    expect(component.lastCheckedLibraries).toEqual(['Movies']);
     fixture.destroy();
   }));
 
@@ -426,6 +431,52 @@ describe('RecommendedComponent', () => {
     expect(component.canQuickUpdate).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Last checked');
     expect(fixture.nativeElement.textContent).toContain('No gaps found');
+  });
+
+  it('keeps the next scan selection separate from displayed results across Movies and TV Shows', () => {
+    const serverName = 'Separate scan selections';
+    const draftKey = 'gaps2.scan-libraries.' + JSON.stringify(['movie', 'plex', serverName]);
+    localStorage.removeItem(draftKey);
+    try {
+      activeServerService.getActive.and.returnValue(of(activeServer('plex', serverName, [
+        { title: 'Movies', type: 'movie' }, { title: 'Archive', type: 'movie' },
+        { title: 'TV', type: 'show' }, { title: 'TV Archive', type: 'show' },
+      ])));
+      recommendationService.getScanProgress.and.returnValue(of({
+        status: 'done', processed: 1, total: 1, current_movie: '', collections_found: 1,
+        gaps: [{ tmdbId: 1, name: 'Movie result', year: '2020', collectionName: 'Movies', libraries: ['Movies'] }] as any,
+        total_owned: 1, libraries: ['Movies'], completed_at: '2026-09-24T12:00:00Z', error: null,
+      }));
+      tvdbService.getScanProgress.and.returnValue(of({
+        status: 'done', phase: 'titles', processed: 1, total: 1, current_show: '', franchises_found: 1,
+        gaps: [{ tvdbId: 2, name: 'TV result', year: '2020', franchiseName: 'TV', libraries: ['TV Archive'] }] as any,
+        total_owned: 1, libraries: ['TV Archive'], completed_at: '2026-09-24T13:00:00Z', error: null,
+      }));
+      fixture.detectChanges();
+
+      expect(component.selectedLibraries).toEqual(['Movies']);
+      component.toggleLibrarySelection('Movies');
+      component.toggleLibrarySelection('Archive');
+      expect(component.selectedLibraries).toEqual(['Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['Movie result']);
+      expect(component.lastCheckedLibraries).toEqual(['Movies']);
+      expect(component.resultLibraries).toEqual(['Movies']);
+      expect(component.canQuickUpdate).toBeFalse();
+
+      component.setMediaType('tv');
+      expect(component.selectedLibraries).toEqual(['TV Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['TV result']);
+      expect(tvdbService.getScanProgress).toHaveBeenCalledWith('tvdb', true);
+
+      component.setMediaType('movie');
+      expect(component.selectedLibraries).toEqual(['Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['Movie result']);
+      expect(libraryService.getMovies).not.toHaveBeenCalled();
+      expect(recommendationService.startScan).not.toHaveBeenCalled();
+      expect(tvdbService.startScan).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem(draftKey);
+    }
   });
 
   it('keeps TV scans full and disables the primary action while busy or unselected', () => {
@@ -694,6 +745,7 @@ describe('RecommendedComponent', () => {
       gap({ id: 3, name: 'Undated show', year: 'N/A', groupName: 'Other franchise', libraries: ['Archive'] }),
       gap({ id: 4, name: 'Owned show', owned: true, year: 2020, groupName: 'Franchise', libraries: ['TV'] }),
     ];
+    component['cacheCompletedScan'](['TV', 'Archive', 'Empty'], component.allGaps, 1);
     component.showFuture = true;
     component.resultLibrary = 'TV';
     component.applyFilter();

@@ -105,9 +105,10 @@ export class RecommendationService {
     );
   }
 
-  getScanProgress(): Observable<ScanProgress> {
+  getScanProgress(completed = false): Observable<ScanProgress> {
     return this.http.get<ScanProgress>(
-      `${environment.apiUrl}/recommendations/scan/progress`
+      `${environment.apiUrl}/recommendations/scan/progress`,
+      { params: completed ? { completed: 'true' } : undefined },
     );
   }
 

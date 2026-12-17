@@ -638,6 +638,10 @@ class TvdbService:
     def scan_progress(self) -> dict:
         return self._scan.snapshot
 
+    @property
+    def last_completed_scan(self) -> dict:
+        return self._scan.completed_snapshot
+
     def start_scan(
         self,
         owned_shows: list[dict],

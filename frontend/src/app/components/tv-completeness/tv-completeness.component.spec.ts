@@ -54,6 +54,40 @@ describe('TV completeness', () => {
 
   afterEach(() => localStorage.removeItem(includeSpecialsKey));
 
+  it('starts with the last scanned libraries and remembers an empty next-scan selection', fakeAsync(() => {
+    TestBed.overrideProvider(ActiveServerService, { useValue: { getActive: () => of({
+      source: 'jellyfin', server: 'Episode selection test', libraries: [
+        { title: 'TV', type: 'tvshows' }, { title: 'Archive', type: 'tvshows' },
+        { title: 'Other', type: 'tvshows' },
+      ],
+    }) } });
+    const storageKey = 'gaps2.scan-libraries.' + JSON.stringify(['episodes', 'jellyfin', 'Episode selection test']);
+    localStorage.removeItem(storageKey);
+    try {
+      const fixture = TestBed.createComponent(TvCompletenessComponent);
+      fixture.detectChanges();
+      tick();
+      const component = fixture.componentInstance;
+      expect(component.selected).toEqual(['TV', 'Archive']);
+      component.toggleLibrary('TV');
+      component.toggleLibrary('Archive');
+      component.refresh();
+      tick();
+      expect(component.selected).toEqual([]);
+      expect(component.visibleShows.map(show => show.name)).toEqual(['First Show', 'Second Show']);
+      fixture.destroy();
+
+      const nextFixture = TestBed.createComponent(TvCompletenessComponent);
+      nextFixture.detectChanges();
+      tick();
+      expect(nextFixture.componentInstance.selected).toEqual([]);
+      expect(nextFixture.componentInstance.visibleShows.length).toBe(2);
+      expect(service.scan).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem(storageKey);
+    }
+  }));
+
   it('loads saved results and filters them by library and title', fakeAsync(() => {
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();

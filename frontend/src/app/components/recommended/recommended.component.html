@@ -72,7 +72,7 @@
             <ng-container *ngIf="hasCompletedScan; else notScanned">
               <span *ngIf="lastCheckedAt; else checkedWithoutDate">Last checked {{ lastCheckedAt | date:'medium' }}</span>
               <ng-template #checkedWithoutDate>{{ 'recommended.previousScanAvailable' | translate }}</ng-template>
-              <span> · {{ selectedLibraries.join(', ') }}</span>
+              <span *ngIf="lastCheckedLibraries.length"> · {{ lastCheckedLibraries.join(', ') }}</span>
             </ng-container>
             <ng-template #notScanned>
               {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
@@ -121,8 +121,8 @@
     </div>
 
     <!-- Item picker -->
-    <div *ngIf="!loadingItems && !loadingGaps && !scanMode && !selectedItem && selectedLibraries.length && !items.length && !errorMessage" class="text-muted my-4">
-      <p>No {{ mediaType === 'tv' ? 'shows' : 'movies' }} loaded from these libraries. You can still scan to check for changes.</p>
+    <div *ngIf="!loadingItems && !loadingGaps && !scanMode && !selectedItem && !items.length && (hasCompletedScan || (selectedLibraries.length && !errorMessage))" class="text-muted my-4">
+      <p *ngIf="selectedLibraries.length && !errorMessage">No {{ mediaType === 'tv' ? 'shows' : 'movies' }} loaded from these libraries. You can still scan to check for changes.</p>
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
     <div *ngIf="!loadingItems && items.length > 0 && !scanMode && !selectedItem && !loadingGaps">

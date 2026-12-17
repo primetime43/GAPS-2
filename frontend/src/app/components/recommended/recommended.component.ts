@@ -16,6 +16,7 @@ import { SonarrService } from '../../services/sonarr.service';
 import { GapViewService, RatingSource, SortDirection } from '../../services/gap-view.service';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { ScanHistoryService } from '../../services/scan-history.service';
+import { ScanLibrarySelectionService } from '../../services/scan-library-selection.service';
 import { TmdbService, TmdbGenre } from '../../services/tmdb/tmdb.service';
 import { environment } from '../../../environments/environment';
 import { I18nService } from '../../services/i18n.service';
@@ -39,6 +40,15 @@ interface BrowseItem {
 interface GapGroup {
   name: string;
   gaps: Gap[];
+}
+
+interface CompletedScan {
+  libraries: string[];
+  gaps: Gap[];
+  totalOwned: number;
+  routingLibraries: string[];
+  completedAt: string | null;
+  ratingFilterComplete: boolean;
 }
 
 interface UnifiedProgress {
@@ -195,7 +205,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const names = new Set(this.allGaps.flatMap(gap => gap.libraries || []));
     // Keep zero-result libraries selectable when the scan has library attribution.
     if (this.mediaType === 'tv' && this.scanMode && names.size) {
-      for (const library of this.savedScanInfo?.libraries ?? this.selectedLibraries) names.add(library);
+      for (const library of this.savedScanInfo?.libraries ?? this.lastCheckedLibraries) names.add(library);
     }
     return [...names].sort();
   }
@@ -347,18 +357,30 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     sonarr: { enabled: false, status: new Map(), errors: new Map() },
   };
 
-  private completedScans = new Map<string, { gaps: Gap[]; totalOwned: number; routingLibraries: string[]; completedAt: string | null; ratingFilterComplete: boolean }>();
+  private readonly completedScans = new Map<string, CompletedScan>();
+  private defaultLibrary = '';
+  private initializedScanContext = '';
+
+  private get completedScan(): CompletedScan | undefined {
+    return this.completedScans.get(this.scanContextKey());
+  }
 
   get hasCompletedScan(): boolean {
-    return this.completedScans.has(this.scanKey(this.selectedLibraries));
+    return !!this.completedScan;
   }
 
   get canQuickUpdate(): boolean {
-    return this.mediaType === 'movie' && this.hasCompletedScan;
+    const previous = this.completedScan;
+    return this.mediaType === 'movie' && !!previous
+      && this.scanKey(previous.libraries) === this.scanKey(this.selectedLibraries);
   }
 
   get lastCheckedAt(): string | null {
-    return this.completedScans.get(this.scanKey(this.selectedLibraries))?.completedAt ?? null;
+    return this.completedScan?.completedAt ?? null;
+  }
+
+  get lastCheckedLibraries(): string[] {
+    return this.completedScan?.libraries ?? [];
   }
 
   get freshScanMessage(): string {
@@ -404,15 +426,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   showScanResults(): void {
+    this.restoreConfiguredTvProvider();
     this.clearResults();
-    this.tryRestoreScanForCurrentSelection();
+    this.restoreCompletedScan();
   }
 
   browseLibrary(): void {
     this.restoreConfiguredTvProvider();
     this.clearResults();
     // Dashboard and history links can open results without loading the library.
-    if (!this.items.length && !this.loadingItems) this.loadItems(false);
+    if (!this.items.length && !this.loadingItems) this.loadItems();
   }
   private pollSub: Subscription | null = null;
   private destroy$ = new Subject<void>();
@@ -454,6 +477,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     private i18n: I18nService,
     private router: Router,
     private zone: NgZone,
+    private scanLibraries: ScanLibrarySelectionService,
   ) {}
 
   ngOnInit(): void {
@@ -519,15 +543,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private pendingLatestScan = false;
 
   private loadLatestScan(): void {
+    this.initializedScanContext = this.scanContextKey();
     this.loadingGaps = true;
     this.scanMode = true;
     this.view = 'missing';
     this.genreFilter = null;
-    const progress$: Observable<ScanProgress | TvdbScanProgress> = this.mediaType === 'tv'
-      ? this.tvdb.getScanProgress(this.tvProvider) : this.recommendationService.getScanProgress();
-    progress$.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
+    this.getScanProgress().pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       next: progress => {
-        this.selectedLibraries = (progress.libraries || []).filter(name => this.libraries.some(lib => lib.title === name));
+        this.restoreLibrarySelection(progress.libraries || []);
         // Progress has no server identity, so do not infer downloader mappings.
         this.downloaderLibraries = [];
         if (progress.status === 'scanning') {
@@ -537,14 +560,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         }
         this.loadingGaps = false;
         if (progress.status === 'done') {
-          this.allGaps = this.normalizeGaps(progress.gaps || []);
-          this.totalOwned = progress.total_owned;
-          this.applyFilter();
-          this.cacheCompletedScan(progress.libraries || [], this.allGaps, progress.total_owned, progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete);
+          this.rememberScanProgress(progress, progress.libraries || []);
+          this.restoreCompletedScan();
         } else {
           this.scanMode = false;
-          this.errorMessage = progress.status === 'error' ? (progress.error || 'Scan failed.')
+          const message = progress.status === 'error' ? (progress.error || 'Scan failed.')
             : progress.status === 'cancelled' ? 'The scan was cancelled.' : 'No scan results yet. Select libraries to run a scan.';
+          this.loadCompletedResults(message);
         }
       },
       error: () => {
@@ -566,14 +588,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   setMediaType(type: MediaType): void {
     if (this.mediaType === type) return;
-    // Cancel any in-flight scan for the current media type so it doesn't keep
-    // running on the backend after we switch away from it.
-    if (this.loadingGaps && this.scanMode) {
-      const cancel$ = this.mediaType === 'tv'
-        ? this.tvdb.cancelScan(this.tvProvider)
-        : this.recommendationService.cancelScan();
-      cancel$.subscribe({ next: () => {}, error: () => {} });
-    }
     this.restoreConfiguredTvProvider();
     this.cancelResultRequests();
     this.itemsChanged$.next();
@@ -607,6 +621,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.saveMissingFilters();
     this.loadIgnored();
     this.applyLibraryFilter();
+    if (this.hasServer) this.loadCompletedResults();
   }
 
   private isTvLibrary(lib: MediaLibrary): boolean {
@@ -717,6 +732,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private finishInitialization(prefs: any, autoSelectLibrary: boolean): void {
+    this.defaultLibrary = prefs?.defaultLibrary ?? '';
     if (this.pendingLatestScan) {
       this.pendingLatestScan = false;
       this.loading = false;
@@ -734,55 +750,63 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     }
 
     if (this.scanProgress || this.selectedItem) {
-      if (autoSelectLibrary) this.applyDefaultLibrary(prefs);
       this.loading = false;
       return;
     }
 
-    if (!autoSelectLibrary) {
+    if (!autoSelectLibrary && this.initializedScanContext === this.scanContextKey()) {
       this.loading = false;
       return;
     }
+    this.clearResults();
+    this.itemsChanged$.next();
+    this.items = [];
+    this.loadCompletedResults();
+  }
 
-    // Restore the last movie scan on first load (movies only — TV re-scans are cheap).
-    if (this.mediaType !== 'movie') {
-      this.applyDefaultLibrary(prefs);
-      this.loading = false;
-      return;
-    }
-
-    this.recommendationService.getScanProgress().pipe(
-      catchError(() => of(null))
-    ).subscribe((progress) => {
-      const validScan = !!(progress && progress.status === 'done');
-      const scanLibs = validScan ? (progress!.libraries || []) : [];
-
-      if (scanLibs.length && this.libraries.some(l => scanLibs.includes(l.title))) {
-        this.selectedLibraries = scanLibs.filter((l: string) => this.libraries.some(x => x.title === l));
+  private loadCompletedResults(noResultsMessage = ''): void {
+    this.initializedScanContext = this.scanContextKey();
+    this.restoreLibrarySelection(this.lastCheckedLibraries);
+    if (this.hasCompletedScan) this.restoreCompletedScan();
+    this.getScanProgress(true).pipe(
+      catchError(() => of(null)),
+      takeUntil(this.resultsChanged$),
+      takeUntil(this.destroy$),
+    ).subscribe(progress => {
+      if (progress?.status === 'done') {
+        if (!this.hasCompletedScan || progress.completed_at !== this.lastCheckedAt) {
+          // Restored scans lack server identity. Keep downloader auto-routing off.
+          this.downloaderLibraries = [];
+          this.rememberScanProgress(progress, progress.libraries || []);
+        }
+        this.restoreLibrarySelection(this.lastCheckedLibraries);
+        this.restoreCompletedScan();
+      } else if (!this.hasCompletedScan) {
         this.loadItems();
-      } else {
-        this.applyDefaultLibrary(prefs);
-      }
-
-      if (validScan) {
-        // Persisted progress has no server identity, so do not infer a mapping
-        // from a different server that happens to have the same library names.
-        this.downloaderLibraries = [];
-        this.allGaps = this.normalizeGaps(progress!.gaps);
-        this.totalOwned = progress!.total_owned;
-        this.scanMode = true;
-        this.applyFilter();
-        this.cacheCompletedScan(scanLibs, this.allGaps, progress!.total_owned, progress!.completed_at, !!progress!.rating_filter_complete);
+        this.errorMessage = noResultsMessage;
       }
       this.loading = false;
     });
   }
 
-  private applyDefaultLibrary(prefs: any): void {
-    if (prefs?.defaultLibrary && this.libraries.some(l => l.title === prefs.defaultLibrary)) {
-      this.selectedLibraries = [prefs.defaultLibrary];
-      this.loadItems();
-    }
+  private restoreLibrarySelection(fallback: string[]): void {
+    const available = new Set(this.libraries.map(library => library.title));
+    const draft = this.scanLibraries.read(this.mediaType, this.activeSource, this.activeServerName);
+    const previous = fallback.filter(library => available.has(library));
+    this.selectedLibraries = draft === null
+      ? (previous.length ? previous : (available.has(this.defaultLibrary) ? [this.defaultLibrary] : []))
+      : draft.filter(library => available.has(library));
+  }
+
+  private getScanProgress(completed = false): Observable<ScanProgress | TvdbScanProgress> {
+    return this.mediaType === 'tv'
+      ? this.tvdb.getScanProgress(this.tvProvider, completed)
+      : this.recommendationService.getScanProgress(completed);
+  }
+
+  private rememberScanProgress(progress: ScanProgress | TvdbScanProgress, libraries: string[]): void {
+    this.cacheCompletedScan(libraries, this.normalizeGaps(progress.gaps || []), progress.total_owned,
+      progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete);
   }
 
   /**
@@ -794,6 +818,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
    */
   private loadSavedScan(id: string): void {
     this.viewingSavedScan = true;
+    this.stopPolling();
+    this.scanProgress = null;
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.items = [];
@@ -821,11 +847,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           reloadIgnored = true;
         }
         if (reloadIgnored) this.loadIgnored();
-        // Reflect the scan's libraries in the toolbar (browse list stays empty
-        // until a library is (re)selected — this is a read-only view of results).
-        this.selectedLibraries = (resp.libraries || []).filter(
-          l => this.libraries.some(x => x.title === l),
-        );
+        this.initializedScanContext = this.scanContextKey();
+        this.restoreLibrarySelection(this.hasCompletedScan ? this.lastCheckedLibraries : resp.libraries || []);
         this.savedScanInfo = { timestamp: resp.timestamp, libraries: resp.libraries || [] };
         this.ratingFilterComplete = this.mediaType === 'tv' || !!resp.rating_filter_complete;
         this.downloaderLibraries = [];
@@ -848,18 +871,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // -- Library selection / browse --
 
   /** Load the browse list for the selected libraries, merged and de-duplicated. */
-  loadItems(restoreScan = true): void {
-    this.downloaderLibraries = [...this.selectedLibraries];
+  loadItems(): void {
     this.itemsChanged$.next();
-    this.cancelResultRequests();
     this.items = [];
     this.itemFilter = '';
-    this.allGaps = [];
-    this.collectionGroups = [];
-    this.filteredGroups = [];
-    this.selectedItem = null;
-    this.scanMode = false;
-    this.savedScanInfo = null;
     this.errorMessage = '';
     this.currentPage = 1;
 
@@ -868,9 +883,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (restoreScan) this.tryRestoreScanForCurrentSelection();
-
-    this.loadingItems = !this.scanMode;
+    this.loadingItems = true;
     const loads = this.selectedLibraries.map(lib => this.mediaType === 'tv'
       ? this.libraryService.getShows(lib, this.activeSource)
       : this.libraryService.getMovies(lib, this.activeSource));
@@ -908,12 +921,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return out;
   }
 
-  private tryRestoreScanForCurrentSelection(): void {
-    const key = this.scanKey(this.selectedLibraries);
-    if (!key) return;
-    const cached = this.completedScans.get(key);
+  private restoreCompletedScan(): void {
+    const cached = this.completedScan;
     if (!cached) return;
     this.allGaps = cached.gaps;
+    this.savedScanInfo = null;
     this.ratingFilterComplete = cached.ratingFilterComplete;
     this.downloaderLibraries = [...cached.routingLibraries];
     this.totalOwned = cached.totalOwned;
@@ -922,18 +934,24 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private cacheCompletedScan(libraries: string[], gaps: Gap[], totalOwned: number, completedAt: string | null = null, ratingFilterComplete = true): void {
-    const key = this.scanKey(libraries);
-    if (!key) return;
-    this.ratingFilterComplete = ratingFilterComplete;
-    this.completedScans.set(key, { gaps, totalOwned, routingLibraries: [...this.downloaderLibraries], completedAt, ratingFilterComplete });
+    this.completedScans.set(this.scanContextKey(), {
+      libraries: [...libraries], gaps, totalOwned, routingLibraries: [...this.downloaderLibraries],
+      completedAt, ratingFilterComplete,
+    });
+  }
+
+  private scanContext(): string[] {
+    const identity: string[] = [this.activeSource, this.activeServerName, this.mediaType];
+    if (this.mediaType === 'tv') identity.push(this.tvProvider);
+    return identity;
+  }
+
+  private scanContextKey(): string {
+    return JSON.stringify(this.scanContext());
   }
 
   private scanKey(libraries: string[]): string {
-    if (!libraries?.length) return '';
-    const identity: unknown[] = [this.activeSource, this.activeServerName, this.mediaType];
-    if (this.mediaType === 'tv') identity.push(this.tvProvider);
-    identity.push([...libraries].sort());
-    return JSON.stringify(identity);
+    return JSON.stringify([...this.scanContext(), [...libraries].sort()]);
   }
 
   toggleLibrarySelection(libTitle: string): void {
@@ -944,7 +962,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     } else {
       this.selectedLibraries.push(libTitle);
     }
-    // The browse list, scan set, and ownership all follow the selection.
+    this.scanLibraries.save(this.mediaType, this.activeSource, this.activeServerName, this.selectedLibraries);
+    if (this.scanMode || this.selectedItem) {
+      this.itemsChanged$.next();
+      this.items = [];
+      this.loadingItems = false;
+      return;
+    }
     this.loadItems();
   }
 
@@ -986,8 +1010,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.savedScanInfo = null;
     this.selectedItem = null;
     this.loadingGaps = true;
-    this.allGaps = [];
-    this.collectionGroups = [];
     this.scanProgress = null;
     this.errorMessage = '';
 
@@ -1004,8 +1026,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       }).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: () => this.startPolling(scanLibraries),
         error: (err) => {
-          this.errorMessage = err.error?.error || 'Failed to start scan.';
-          this.loadingGaps = false;
+          this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
         }
       });
       return;
@@ -1020,8 +1041,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.startPolling(scanLibraries);
       },
       error: err => {
-        this.errorMessage = err.error?.error || 'Failed to start scan.';
-        this.loadingGaps = false;
+        this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
       },
     });
   }
@@ -1039,30 +1059,19 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
           if (progress.status === 'done') {
             this.stopPolling();
-            this.allGaps = this.normalizeGaps(progress.gaps);
-            this.totalOwned = progress.total_owned;
-            this.applyFilter();
             this.loadingGaps = false;
             this.scanProgress = null;
             const scanLibs = progress.libraries?.length ? progress.libraries : [...scanLibraries];
-            this.cacheCompletedScan(scanLibs, this.allGaps, progress.total_owned, progress.completed_at, this.mediaType === 'tv' || !!progress.rating_filter_complete);
+            this.rememberScanProgress(progress, scanLibs);
+            this.restoreCompletedScan();
           } else if (progress.status === 'error') {
-            this.stopPolling();
-            this.errorMessage = progress.error || 'Scan failed.';
-            this.loadingGaps = false;
-            this.scanProgress = null;
+            this.finishUnsuccessfulScan(progress.error || 'Scan failed.');
           } else if (progress.status === 'cancelled' || progress.status === 'idle') {
-            this.stopPolling();
-            this.loadingGaps = false;
-            this.scanProgress = null;
-            this.scanMode = false;
+            this.finishUnsuccessfulScan('');
           }
         },
         error: () => {
-          this.stopPolling();
-          this.loadingGaps = false;
-          this.scanProgress = null;
-          this.errorMessage = 'Lost connection while checking scan progress. The scan may still be running.';
+          this.finishUnsuccessfulScan('Lost connection while checking scan progress. The scan may still be running.');
         }
       });
   }
@@ -1073,10 +1082,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       ? this.tvdb.cancelScan(this.tvProvider)
       : this.recommendationService.cancelScan();
     cancel$.subscribe({ next: () => {}, error: () => {} });
+    this.finishUnsuccessfulScan('');
+  }
+
+  private finishUnsuccessfulScan(message: string): void {
     this.stopPolling();
     this.loadingGaps = false;
     this.scanProgress = null;
     this.scanMode = false;
+    this.restoreCompletedScan();
+    this.errorMessage = message;
   }
 
   private stopPolling(): void {

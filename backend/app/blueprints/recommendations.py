@@ -217,7 +217,8 @@ def scan_library_gaps():
 @recommendations_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
     """Poll for scan progress."""
-    progress = current_app.tmdb_service.scan_progress
+    service = current_app.tmdb_service
+    progress = service.last_completed_scan if request.args.get('completed') == 'true' else service.scan_progress
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
     return jsonify(progress)

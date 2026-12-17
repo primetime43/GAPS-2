@@ -746,6 +746,10 @@ class TmdbService:
     def scan_progress(self) -> dict:
         return self._scan.snapshot
 
+    @property
+    def last_completed_scan(self) -> dict:
+        return self._scan.completed_snapshot
+
     @staticmethod
     def _movie_key(movie: dict) -> str:
         """Stable identity for an owned movie, used to diff the library between
@@ -1164,6 +1168,10 @@ class TmdbService:
     @property
     def tv_scan_progress(self) -> dict:
         return self._tv_scan.snapshot
+
+    @property
+    def last_completed_tv_scan(self) -> dict:
+        return self._tv_scan.completed_snapshot
 
     def start_tv_scan(
         self,

@@ -125,8 +125,10 @@ export class TvdbService {
     return this.http.get<TvdbShowGaps>(`${environment.apiUrl}/tvdb/show`, { params });
   }
 
-  getScanProgress(provider?: 'tvdb' | 'tmdb'): Observable<TvdbScanProgress> {
-    const params = provider ? { provider } : undefined;
+  getScanProgress(provider?: 'tvdb' | 'tmdb', completed = false): Observable<TvdbScanProgress> {
+    const params: Record<string, string> = {};
+    if (provider) params['provider'] = provider;
+    if (completed) params['completed'] = 'true';
     return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`, { params });
   }
 

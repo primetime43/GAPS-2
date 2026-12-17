@@ -222,8 +222,13 @@ def scan_tv_gaps():
 @tvdb_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
     provider = _request_provider()
-    progress = (current_app.tmdb_service.tv_scan_progress if provider == 'tmdb'
-                else current_app.tvdb_service.scan_progress)
+    completed = request.args.get('completed') == 'true'
+    if provider == 'tmdb':
+        service = current_app.tmdb_service
+        progress = service.last_completed_tv_scan if completed else service.tv_scan_progress
+    else:
+        service = current_app.tvdb_service
+        progress = service.last_completed_scan if completed else service.scan_progress
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
         progress['provider'] = provider

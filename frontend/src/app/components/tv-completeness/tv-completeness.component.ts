@@ -6,6 +6,7 @@ import { RouterLink } from '@angular/router';
 import { exhaustMap, takeWhile, timer } from 'rxjs';
 import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
+import { ScanLibrarySelectionService } from '../../services/scan-library-selection.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
@@ -25,6 +26,8 @@ const INCLUDE_SPECIALS_KEY = 'gaps-tv-completeness-include-specials';
 })
 export class TvCompletenessComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly scanLibraries = inject(ScanLibrarySelectionService);
+  private selectionInitialized = false;
   server: ActiveServer | null = null;
   libraries: MediaLibrary[] = [];
   selected: string[] = [];
@@ -52,7 +55,6 @@ export class TvCompletenessComponent implements OnInit {
     this.activeServer.getActive().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(server => {
       this.server = server;
       this.libraries = server?.libraries.filter(lib => lib.type === 'show' || lib.type === 'tvshows') ?? [];
-      this.selected = [...new Set(this.libraries.map(lib => lib.title))];
       if (server) this.watchStatus(server);
       else this.loading = false;
     });
@@ -94,6 +96,7 @@ export class TvCompletenessComponent implements OnInit {
     this.selected = this.selected.includes(library)
       ? this.selected.filter(name => name !== library)
       : [...this.selected, library];
+    if (this.server) this.scanLibraries.save('episodes', this.server.source, this.server.server, this.selected);
   }
 
   setIncludeSpecials(include: boolean): void {
@@ -163,6 +166,12 @@ export class TvCompletenessComponent implements OnInit {
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: status => {
+        if (!this.selectionInitialized) {
+          const available = [...new Set(this.libraries.map(library => library.title))];
+          const draft = this.scanLibraries.read('episodes', server.source, server.server);
+          this.selected = (draft ?? status.result?.libraries ?? available).filter(name => available.includes(name));
+          this.selectionInitialized = true;
+        }
         this.applyStatus(status);
         if (status.scanning) return;
         if (this.library && !status.result?.libraries.includes(this.library)) this.library = '';

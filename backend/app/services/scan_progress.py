@@ -33,6 +33,7 @@ class ScanProgressTracker:
         self._lock = threading.Lock()
         self._generation = 0
         self._progress = self._initial_progress()
+        self._completed = dict(self._progress)
 
     def _base_progress(self) -> dict:
         """A fresh idle progress dict with the media-specific fields reset."""
@@ -74,6 +75,18 @@ class ScanProgressTracker:
         """A copy of the current progress dict, safe to hand to a request."""
         with self._lock:
             return dict(self._progress)
+
+    @property
+    def completed_snapshot(self) -> dict:
+        """Return the latest successful scan independently of current progress."""
+        persisted = self._initial_progress()
+        with self._lock:
+            if self._completed['status'] == 'done' and (
+                persisted['status'] != 'done'
+                or (self._completed['completed_at'] or '') >= (persisted['completed_at'] or '')
+            ):
+                return dict(self._completed)
+        return persisted
 
     def begin(self, *, total: int, total_owned: int, libraries: list[str]) -> int:
         """Start a new scan generation and return its token. Bumps the token
@@ -124,6 +137,7 @@ class ScanProgressTracker:
             self._progress['total_owned'] = total_owned
             self._progress['completed_at'] = completed_at
             self._progress['status'] = 'done'
+            self._completed = dict(self._progress)
             return True
 
     def fail(self, generation: int, error: str) -> bool:
