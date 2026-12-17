@@ -450,10 +450,14 @@
           }
         </ng-template>
 
-        <ng-template #itemStatus let-item>
-          <span class="audio-compliance" [class.audio-issue]="item.status === 'issues'">
+        <ng-template #statusLabel let-item let-badge="badge">
+          <span class="audio-compliance" [class.audio-issue]="item.status === 'issues'"
+                [class.audio-status-badge]="badge" [class.audio-status-unknown]="badge && item.status === 'undetermined'">
             {{ ('audio.' + item.status) | translate }}
           </span>
+        </ng-template>
+
+        <ng-template #statusDetail let-item>
           @if (item.versions?.length) {
             <div class="small text-muted">
               {{ (item.status === 'issues' ? 'audio.noVersionPasses' : item.status === 'compliant' ? 'audio.oneVersionPasses' : 'audio.versionsNeedReview') | translate }}
@@ -476,10 +480,13 @@
               @if (!episode) {
                 <div class="text-muted small">{{ item.year || ('audio.unknownYear' | translate) }} · {{ item.library }}</div>
               }
-              <div><ng-container [ngTemplateOutlet]="itemAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
-              <div><ng-container [ngTemplateOutlet]="itemStatus" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
+              <div class="small"><ng-container [ngTemplateOutlet]="itemAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
+              <ng-container [ngTemplateOutlet]="statusDetail" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
             </div>
-            <div class="audio-card-action"><ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
+            <div class="audio-card-action">
+              <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: item, badge: true }"></ng-container>
+              <ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+            </div>
           </article>
         </ng-template>
 
@@ -508,7 +515,10 @@
             </td>
             <td class="text-muted small audio-library-cell">{{ item.library }}</td>
             <td class="audio-language-cell"><ng-container [ngTemplateOutlet]="itemAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></td>
-            <td class="audio-status-cell"><ng-container [ngTemplateOutlet]="itemStatus" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></td>
+            <td class="audio-status-cell">
+              <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+              <ng-container [ngTemplateOutlet]="statusDetail" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+            </td>
             <td class="audio-action-cell"><ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></td>
           </tr>
         </ng-template>

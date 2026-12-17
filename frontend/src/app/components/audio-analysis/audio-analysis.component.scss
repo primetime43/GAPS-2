@@ -155,23 +155,43 @@
 }
 
 .audio-card {
+  gap: 0;
   overflow: hidden;
-}
-
-.audio-card-info,
-.audio-card-action {
-  padding: .625rem;
 }
 
 .audio-card-info {
   display: grid;
   align-content: flex-start;
   gap: .25rem;
+  padding: .625rem;
 }
 
 .audio-card-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .375rem .5rem;
   margin-top: auto;
-  padding-top: 0;
+  padding: .5rem .625rem;
+  border-top: 1px solid rgba(255, 255, 255, .1);
+}
+
+.audio-card-action .btn {
+  --bs-btn-border-color: #737b83;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.audio-status-badge {
+  min-width: 0;
+  margin-inline-end: auto;
+  padding: .2rem .4rem;
+  border-radius: .25rem;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: .75rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .audio-card > .audio-poster,
@@ -201,9 +221,10 @@
   padding: .625rem;
 }
 
-.audio-group-expanded .audio-card-action {
+.audio-group-expanded > .audio-group-heading > .audio-card-action {
   margin: 0;
   padding: 0;
+  border: 0;
 }
 
 .audio-cover-stack {
@@ -218,10 +239,11 @@
 .audio-cover-stack .audio-poster {
   position: absolute;
   inset-block-start: 11%;
-  inset-inline-start: 13%;
+  inset-inline-start: 16%;
   width: 68%;
   border: 1px solid #495057;
   z-index: 3;
+  transition: transform .2s ease;
 }
 
 .audio-cover-stack .audio-poster:only-child {
@@ -238,6 +260,28 @@
 .audio-cover-stack .audio-poster:nth-child(3) {
   z-index: 1;
   transform: translate(-10%, 4%) rotate(-7deg);
+}
+
+@media (min-width: 400px) and (hover: hover) and (pointer: fine) {
+  .audio-group-toggle:is(:hover, :focus-visible) .audio-cover-stack {
+    .audio-poster:first-child:not(:only-child) {
+      transform: translateX(-21%);
+    }
+
+    .audio-poster:nth-child(2) {
+      transform: none;
+    }
+
+    .audio-poster:last-child:not(:only-child) {
+      transform: translateX(21%);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-cover-stack .audio-poster {
+    transition: none;
+  }
 }
 
 .audio-group-toggle {
@@ -346,6 +390,10 @@
 
 .audio-issue {
   color: #ffc361;
+}
+
+.audio-status-unknown {
+  color: #d1d5db;
 }
 
 .audio-group-details {
