@@ -3,10 +3,11 @@
 .gitignore
 
 # Python
-__pycache__
+**/__pycache__/
 *.pyc
 *.pyo
 venv/
+backend/venv/
 backend/data/
 backend/tests/
 
@@ -28,5 +29,6 @@ docker/
 Thumbs.db
 
 # Misc
+.tmp/
 *.md
 *.bat

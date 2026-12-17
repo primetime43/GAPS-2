@@ -7,18 +7,19 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Python backend + serve Angular dist
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+FROM python:3.11-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 WORKDIR /app
+
+# Apply Debian security updates published since the pinned base image was built.
+RUN apt-get update && \
+    apt-get upgrade -y --with-new-pkgs --no-install-recommends && \
+    apt-get install -y --no-install-recommends ca-certificates gosu && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # Create app user/group
 RUN addgroup --gid 1000 appgroup && \
     adduser --uid 1000 --ingroup appgroup --gecos "" --shell /bin/false appuser
-
-# Install gosu through Debian's signed package repository.
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates gosu && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
 
 ENV PUID=1000
 ENV PGID=1000
@@ -37,7 +38,10 @@ LABEL io.gaps.web-access="1"
 
 
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Keep packaging tools out of the runtime after installing and checking dependencies.
+RUN python -m pip install --no-cache-dir -r requirements.txt && \
+    python -m pip check && \
+    python -m pip uninstall -y setuptools wheel pip
 
 COPY backend/ ./
 
