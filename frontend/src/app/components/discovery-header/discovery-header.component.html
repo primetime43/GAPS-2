@@ -59,15 +59,22 @@
   <div *ngIf="!loading" class="result-controls d-flex align-items-center gap-2 mb-3">
     <input class="form-control dark-input" type="text" [placeholder]="searchPlaceholder | translate"
            [attr.aria-label]="searchPlaceholder | translate" [ngModel]="search" (ngModelChange)="searchChange.emit($event)">
-    <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
-            [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
-      <option *ngFor="let option of sortOptions" [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ sortLabel(option) | translate }}</option>
-    </select>
-    <select *ngIf="sortBy !== 'default' && sortBy !== 'relevance'" class="form-select dark-select result-direction"
-            [attr.aria-label]="'discovery.sortDirection' | translate" [ngModel]="effectiveSortDirection" (ngModelChange)="sortDirectionChange.emit($event)">
-      <option value="asc">{{ directionLabel('asc') | translate }}</option>
-      <option value="desc">{{ directionLabel('desc') | translate }}</option>
-    </select>
+    <div class="result-order d-flex gap-2">
+      <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
+              [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
+        <option *ngFor="let option of sortOptions" [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ sortLabel(option) | translate }}</option>
+      </select>
+      @if (sortBy !== 'default' && sortBy !== 'relevance') {
+        @let directionHint = 'discovery.reverseSort' | translate:{
+          current: (directionLabel(effectiveSortDirection) | translate),
+          next: (directionLabel(reversedSortDirection) | translate)
+        };
+        <button type="button" class="btn btn-outline-secondary result-direction"
+          [attr.aria-label]="directionHint" [title]="directionHint" (click)="sortDirectionChange.emit(reversedSortDirection)">
+          <span aria-hidden="true">{{ effectiveSortDirection === 'asc' ? '↑' : '↓' }}</span>
+        </button>
+      }
+    </div>
     <div class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">

@@ -152,9 +152,7 @@ describe('SimilarComponent', () => {
     expect(component.filteredSimilar.map(g => g.id)).toEqual([3, 2]);
     fixture.detectChanges();
     await fixture.whenStable();
-    const direction = toolbar.querySelector('[aria-label="Sort direction"]');
-    direction.value = 'asc';
-    direction.dispatchEvent(new Event('change'));
+    toolbar.querySelector('button.result-direction').click();
     expect(component.sortDirection).toBe('asc');
     expect(component.filteredSimilar.map(g => g.id)).toEqual([2, 3]);
     const minimum = toolbar.querySelector('#similarMinRating');

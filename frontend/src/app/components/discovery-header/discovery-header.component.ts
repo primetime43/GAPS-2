@@ -4,8 +4,16 @@ import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { MediaLibrary } from '../../models/media-server.model';
-import { RatingSource, SortDirection } from '../../services/gap-view.service';
+import { GapSortKey, RatingSource, SortDirection } from '../../services/gap-view.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+
+export const DISCOVERY_SORT_OPTIONS: ReadonlyArray<{ value: GapSortKey; label: string }> = [
+  { value: 'default', label: 'Default' },
+  { value: 'rating', label: 'Rating' },
+  { value: 'votes', label: 'Vote count' },
+  { value: 'year', label: 'Year' },
+  { value: 'name', label: 'Title' },
+];
 
 /** Shared introduction/library picker and results toolbar for discovery views.
  * Views retain their data loading, filtering, and saved preferences. */
@@ -43,13 +51,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() searchPlaceholder = 'discovery.filterByTitle';
   @Input() sortBy: Sort;
   @Input() sortDirection?: SortDirection;
-  @Input() sortOptions: ReadonlyArray<{ value: string; label: string }> = [
-    { value: 'default', label: 'Default' },
-    { value: 'rating', label: 'Rating' },
-    { value: 'votes', label: 'Vote count' },
-    { value: 'year', label: 'Year' },
-    { value: 'name', label: 'Title' },
-  ];
+  @Input() sortOptions: ReadonlyArray<{ value: string; label: string }> = DISCOVERY_SORT_OPTIONS;
   @Input() showImdbRatings = false;
   @Input() showTmdbRatings = true;
   @Input() allowTmdbRatings = true;
@@ -93,10 +95,15 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
     return this.sortDirection ?? (this.sortBy === 'name' ? 'asc' : 'desc');
   }
 
+  get reversedSortDirection(): SortDirection {
+    return this.effectiveSortDirection === 'asc' ? 'desc' : 'asc';
+  }
+
   directionLabel(direction: SortDirection): string {
     const ascending = direction === 'asc';
     if (this.sortBy === 'name') return ascending ? 'discovery.sort.az' : 'discovery.sort.za';
     if (this.sortBy === 'year') return ascending ? 'discovery.sort.oldest' : 'discovery.sort.newest';
+    if (this.sortBy === 'missingCount') return ascending ? 'discovery.sort.fewestMissing' : 'discovery.sort.mostMissing';
     return ascending ? 'discovery.sort.lowHigh' : 'discovery.sort.highLow';
   }
 

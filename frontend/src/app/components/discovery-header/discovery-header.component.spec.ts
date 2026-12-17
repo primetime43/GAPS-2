@@ -84,23 +84,25 @@ describe('DiscoveryHeaderComponent', () => {
     expect(back).toHaveBeenCalled();
   });
 
-  it('shows meaningful direction choices and hides them for default or relevance ordering', async () => {
-    expect(fixture.nativeElement.querySelector('[aria-label="Sort direction"]').value).toBe('desc');
-    expect(fixture.nativeElement.textContent).toContain('Ascending (oldest first)');
+  it('flips the arrow and describes the direction for the selected sort', () => {
+    const direction: HTMLButtonElement = fixture.nativeElement.querySelector('button.result-direction');
+    expect(direction.textContent?.trim()).toBe('↓');
+    expect(direction.getAttribute('aria-label')).toContain('Switch to Ascending (oldest first)');
     const changed = spyOn(fixture.componentInstance.sortDirectionChange, 'emit');
-    const select = fixture.nativeElement.querySelector('[aria-label="Sort direction"]');
-    select.value = 'asc';
-    select.dispatchEvent(new Event('change'));
+    direction.click();
     expect(changed).toHaveBeenCalledWith('asc');
+
     fixture.componentRef.setInput('sortBy', 'name');
     fixture.detectChanges();
-    await fixture.whenStable();
-    expect(select.value).toBe('asc');
-    expect(fixture.nativeElement.textContent).toContain('Descending (Z–A)');
+    expect(direction.textContent?.trim()).toBe('↑');
+    expect(direction.getAttribute('aria-label')).toContain('Switch to Descending (Z–A)');
+    direction.click();
+    expect(changed).toHaveBeenCalledWith('desc');
+
     for (const sort of ['default', 'relevance']) {
       fixture.componentRef.setInput('sortBy', sort);
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('[aria-label="Sort direction"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.result-direction')).toBeNull();
     }
   });
 

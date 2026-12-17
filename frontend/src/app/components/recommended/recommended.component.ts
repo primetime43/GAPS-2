@@ -9,16 +9,17 @@ import { RecommendationService, ScanProgress } from '../../services/recommendati
 import { TvdbService, TvdbScanProgress, TvdbCustomList } from '../../services/tvdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { MediaLibrary } from '../../models/media-server.model';
-import { PreferencesService, MissingFilters } from '../../services/preferences.service';
+import { PreferencesService, MissingFilters, MissingSortKey } from '../../services/preferences.service';
 import { ExportService, ExportFormat } from '../../services/export.service';
 import { RadarrService } from '../../services/radarr.service';
 import { SonarrService } from '../../services/sonarr.service';
-import { GapViewService, GapSortKey, RatingSource, SortDirection } from '../../services/gap-view.service';
+import { GapViewService, RatingSource, SortDirection } from '../../services/gap-view.service';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { ScanHistoryService } from '../../services/scan-history.service';
 import { TmdbService, TmdbGenre } from '../../services/tmdb/tmdb.service';
 import { environment } from '../../../environments/environment';
 import { I18nService } from '../../services/i18n.service';
+import { DISCOVERY_SORT_OPTIONS } from '../discovery-header/discovery-header.component';
 
 type MediaType = 'movie' | 'tv';
 // "Downloaders" — the *arr integration a gap can be sent to. Movies → Radarr,
@@ -132,8 +133,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   get imdbRatingsLoaded(): boolean { return this.imdbRatings.loaded; }
   ratingSource: RatingSource = 'tmdb';
 
-  sortBy: GapSortKey = 'default';
+  readonly sortOptions = [
+    ...DISCOVERY_SORT_OPTIONS,
+    { value: 'missingCount', label: 'discovery.sort.missingCount' },
+  ];
+  sortBy: MissingSortKey = 'default';
   sortDirection?: SortDirection;
+  private readonly missingCountsByGroup = new Map<string, number>();
   genreFilter: number | null = null;
   // True once preferences have been loaded and applied; gates saveMissingFilters
   // so early/initial state changes don't clobber the persisted filters.
@@ -1319,6 +1325,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   /** Sort/genre dropdown change: re-filter and remember the choice. */
+  setResultSort(sort: MissingSortKey): void {
+    if (sort === 'missingCount' && this.sortBy !== sort) this.sortDirection = undefined;
+    this.sortBy = sort;
+    this.onResultFilterChange();
+  }
+
   onResultFilterChange(): void {
     this.applyFilter();
     this.saveMissingFilters();
@@ -1460,6 +1472,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private groupByName = new Map<string, GapGroup>();
   fullGroupOf(group: GapGroup): GapGroup {
     return this.groupByName.get(group.name) ?? group;
+  }
+
+  missingTitlesInGroup(group: GapGroup): number {
+    return this.missingCountsByGroup.get(group.name) ?? 0;
   }
 
   isCardStackOpen(group: GapGroup): boolean {
@@ -1629,18 +1645,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const matchesGenre = (g: Gap) =>
       this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
     this.ownedCount = scoped.filter(g => g.owned && matchesGenre(g) && matchesSearch(g)).length;
-    this.missingCount = scoped.filter(g =>
+    const missing = scoped.filter(g =>
       !g.owned
       && !this.ignoredIds.has(g.id)
       && matchesGenre(g)
       && matchesSearch(g)
       && this.passesRatingFilter(g)
-    ).length;
+    );
+    this.missingCount = missing.length;
 
     if (this.genreFilter != null) {
       filtered = filtered.filter(matchesGenre);
     }
-    filtered = this.gapView.sortGaps(filtered, this.sortBy, this.ratingSource, this.sortDirection);
+    const titleSort = this.sortBy === 'missingCount' ? 'default' : this.sortBy;
+    filtered = this.gapView.sortGaps(filtered, titleSort, this.ratingSource, this.sortDirection);
 
     const groups = new Map<string, Gap[]>();
     for (const gap of filtered) {
@@ -1668,11 +1686,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // Index full groups by name for per-group actions (windowed rendering may
     // hand a partial group to the template), and reset the render window.
     this.groupByName = new Map(this.filteredGroups.map(g => [g.name, g]));
-    if (this.sortBy !== 'default') {
+    if (this.sortBy === 'missingCount') {
+      this.missingCountsByGroup.clear();
+      for (const gap of missing) {
+        const count = this.missingCountsByGroup.get(gap.groupName) ?? 0;
+        this.missingCountsByGroup.set(gap.groupName, count + 1);
+      }
+      const direction = this.sortDirection === 'asc' ? 1 : -1;
+      this.filteredGroups.sort((a, b) =>
+        direction * (this.missingTitlesInGroup(a) - this.missingTitlesInGroup(b)) || a.name.localeCompare(b.name)
+      );
+    } else if (titleSort !== 'default') {
       // Each group's remaining titles are already sorted. Reorder the groups
       // by their first visible title so hidden titles cannot set their position.
       this.filteredGroups = this.gapView.sortGaps(
-        this.filteredGroups.map(group => group.gaps[0]), this.sortBy, this.ratingSource, this.sortDirection,
+        this.filteredGroups.map(group => group.gaps[0]), titleSort, this.ratingSource, this.sortDirection,
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
     this.renderLimit = this.RENDER_CHUNK;

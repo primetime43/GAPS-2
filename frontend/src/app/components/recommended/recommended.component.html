@@ -241,7 +241,7 @@
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
         [(search)]="searchFilter" (searchChange)="applyFilter()"
         [searchPlaceholder]="mediaType === 'tv' ? 'recommended.filterTvResults' : 'recommended.filterMovieResults'"
-        [(sortBy)]="sortBy" (sortByChange)="onResultFilterChange()"
+         [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [(sortDirection)]="sortDirection" (sortDirectionChange)="onResultFilterChange()"
         [showRatingLimits]="mediaType === 'movie'" [ratingsAvailable]="mediaType === 'movie'"
         [(ratingSource)]="ratingSource" (ratingSourceChange)="onRatingSourceChange()"
@@ -383,7 +383,9 @@
             @let fullGroup = fullGroupOf(group);
             @let preview = fullGroup.gaps.slice(0, 3);
             @let stackOpen = !compactStack;
-            @let countLabel = (fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) };
+              @let countLabel = sortBy === 'missingCount'
+                ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
+                : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
             <button type="button" class="result-stack-toggle" [attr.aria-expanded]="stackOpen"
               [class.stack-open]="stackOpen" [attr.aria-controls]="'result-stack-' + groupIndex"
               [attr.aria-describedby]="'result-stack-count-' + groupIndex"

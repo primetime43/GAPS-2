@@ -304,9 +304,7 @@ describe('RecommendedComponent', () => {
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortBy: 'year' }) });
     fixture.detectChanges();
     await fixture.whenStable();
-    const direction = toolbar.querySelector('[aria-label="Sort direction"]');
-    direction.value = 'asc';
-    direction.dispatchEvent(new Event('change'));
+    toolbar.querySelector('button.result-direction').click();
     expect(component.filteredGroups[0].name).toBe('A');
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortDirection: 'asc' }) });
     const search = toolbar.querySelector('.result-controls input');
@@ -314,6 +312,50 @@ describe('RecommendedComponent', () => {
     search.dispatchEvent(new Event('input'));
     expect(component.filteredGroups.map(g => g.name)).toEqual(['A']);
     expect(toolbar.querySelector('#recShowFuture')).toBeNull();
+  });
+
+  it('sorts stacks by their filtered missing count and reverses the order with the arrow', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.showIgnored = true;
+    component.ignoredIds = new Set([2]);
+    component.resultLibrary = 'Movies';
+    component.sortDirection = 'asc';
+    component.allGaps = [
+      gap({ id: 1, name: 'Missing A', groupName: 'A', libraries: ['Movies'] }),
+      gap({ id: 2, name: 'Ignored A', groupName: 'A', libraries: ['Movies'] }),
+      gap({ id: 3, name: 'Owned A', groupName: 'A', owned: true, libraries: ['Movies'] }),
+      gap({ id: 4, name: 'Missing B', groupName: 'B', libraries: ['Movies'] }),
+      gap({ id: 5, name: 'Another missing B', groupName: 'B', libraries: ['Movies'] }),
+      gap({ id: 6, name: 'Archived A', groupName: 'A', libraries: ['Archive'] }),
+    ];
+    component.applyFilter();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const sort = page.querySelector<HTMLSelectElement>('.result-sort')!;
+    sort.value = 'missingCount';
+    sort.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['B', 'A']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('2 missing');
+    expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortBy: 'missingCount' }) });
+
+    page.querySelector<HTMLButtonElement>('button.result-direction')!.click();
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['A', 'B']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('1 missing');
+    expect(preferencesService.save).toHaveBeenCalledWith({
+      missingFilters: jasmine.objectContaining({ sortBy: 'missingCount', sortDirection: 'asc' }),
+    });
+
+    component.searchFilter = 'Another missing B';
+    component.applyFilter();
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['B']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('1 missing');
   });
 
   it('hides TMDB throughout Missing TV results even when movie preferences enable it', () => {
