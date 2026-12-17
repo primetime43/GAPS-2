@@ -8,13 +8,9 @@ from flask import abort, request
 def configure_web_access(app):
     password = os.environ.get('GAPS_HTTP_PASSWORD', '')
     bind_address = os.environ.get('GAPS_BIND_ADDRESS')
-    if os.environ.get('APP_INSTALL_TYPE') == 'docker' and not bind_address and not password:
-        raise RuntimeError('Set GAPS_BIND_ADDRESS to match the Docker port mapping, or configure GAPS_HTTP_PASSWORD.')
-    if bind_address is None:
+    if bind_address is None and os.environ.get('APP_INSTALL_TYPE') != 'docker':
         bind_address = '127.0.0.1'
-    if bind_address not in ('127.0.0.1', '::1', '[::1]', 'localhost') and not password:
-        raise RuntimeError('Set GAPS_HTTP_PASSWORD before publishing GAPS on a non-loopback address.')
-    if not password:
+    if not password and bind_address in ('127.0.0.1', '::1', '[::1]', 'localhost'):
         app.config['TRUSTED_HOSTS'] = ['localhost', '127.0.0.1', '[::1]']
 
     @app.before_request

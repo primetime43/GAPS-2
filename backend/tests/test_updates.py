@@ -11,7 +11,7 @@ from flask import Flask
 from app.blueprints.updates import updates_bp
 from app.services.build_info import get_build_info
 from app.web_access import configure_web_access
-from docker_updater import create_replacement_spec, create_spec, Docker, DockerError, MANAGED, Updater, WEB_ACCESS_LABEL
+from docker_updater import create_spec, Docker, DockerError, MANAGED, Updater
 from update_protocol import image_for, read_json, selection, write_json
 
 
@@ -347,31 +347,32 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertEqual(backups[0].read_bytes(), b'original-settings')
         self.assertFalse((self.updater.state / 'transaction.json').exists())
         spec = self.docker.create.call_args.args[1]
-        self.assertIn('GAPS_BIND_ADDRESS=127.0.0.1', spec['Env'])
-        self.assertEqual(spec['HostConfig']['PortBindings']['4277/tcp'],
-                         [{'HostIp': '127.0.0.1', 'HostPort': '4277'}])
+        self.assertFalse(any(value.startswith('GAPS_BIND_ADDRESS=') for value in spec['Env']))
+        self.assertEqual(spec['HostConfig']['PortBindings'], self.current['HostConfig']['PortBindings'])
 
     def test_replacement_preserves_authenticated_remote_bindings(self):
         self.current['Config']['Env'].extend(['GAPS_BIND_ADDRESS=0.0.0.0', 'GAPS_HTTP_PASSWORD=fixture-password'])
-        candidate = {'Id': 'sha256:new', 'Config': {'Labels': {WEB_ACCESS_LABEL: '1'}}}
-        spec = create_replacement_spec(self.current, candidate, self.docker.image('sha256:old'))
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
         self.assertEqual(spec['HostConfig']['PortBindings'], self.current['HostConfig']['PortBindings'])
         self.assertIn('GAPS_BIND_ADDRESS=0.0.0.0', spec['Env'])
+        self.assertIn('GAPS_HTTP_PASSWORD=fixture-password', spec['Env'])
 
-    def test_replacement_moves_an_automatically_published_port_to_loopback(self):
+    def test_replacement_preserves_automatic_port_publishing(self):
         self.current['HostConfig'].update(PublishAllPorts=True, PortBindings={})
         self.current['NetworkSettings']['Ports'] = {'4277/tcp': [
             {'HostIp': '0.0.0.0', 'HostPort': '32777'}, {'HostIp': '::', 'HostPort': '32777'}]}
-        spec = create_replacement_spec(self.current, self.docker.image('sha256:new'), self.docker.image('sha256:old'))
-        self.assertFalse(spec['HostConfig']['PublishAllPorts'])
-        self.assertEqual(spec['HostConfig']['PortBindings']['4277/tcp'],
-                         [{'HostIp': '127.0.0.1', 'HostPort': '32777'}])
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
+        self.assertTrue(spec['HostConfig']['PublishAllPorts'])
+        self.assertEqual(spec['HostConfig']['PortBindings'], {})
 
-    def test_unauthenticated_host_network_update_stops_before_replacement(self):
+    def test_replacement_preserves_host_network_mode_without_a_password(self):
         self.current['HostConfig']['NetworkMode'] = 'host'
-        self.assertFalse(self.updater.switch({'channel': 'develop'}, 'a' * 32))
-        self.docker.stop.assert_not_called()
-        self.docker.create.assert_not_called()
+        self.current['HostConfig']['PortBindings'] = {}
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
+        self.assertEqual(spec['HostConfig']['NetworkMode'], 'host')
 
     def test_download_failure_does_not_stop_the_app(self):
         self.docker.pull.side_effect = DockerError('Registry unavailable')

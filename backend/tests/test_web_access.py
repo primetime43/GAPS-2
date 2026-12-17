@@ -32,10 +32,8 @@ class WebAccessTests(unittest.TestCase):
         self.assertEqual(client.post('/api/settings', headers={'Origin': 'https://other.invalid'}).status_code, 403)
         self.assertEqual(client.get('/api/settings', base_url='http://other.invalid').status_code, 400)
 
-    def test_remote_bind_requires_password_and_protects_ui_and_api(self):
-        with self.assertRaisesRegex(RuntimeError, 'GAPS_HTTP_PASSWORD'):
-            make_client(GAPS_BIND_ADDRESS='0.0.0.0')
-        client = make_client(GAPS_BIND_ADDRESS='0.0.0.0', GAPS_HTTP_PASSWORD='fixture-password')
+    def test_optional_password_protects_ui_and_api(self):
+        client = make_client(APP_INSTALL_TYPE='docker', GAPS_HTTP_PASSWORD='fixture-password')
         for path in ('/', '/api/settings'):
             response = client.get(path)
             self.assertEqual(response.status_code, 401)
@@ -43,10 +41,18 @@ class WebAccessTests(unittest.TestCase):
             self.assertEqual(client.get(path, auth=('gaps', 'wrong')).status_code, 401)
             self.assertEqual(client.get(path, auth=('gaps', 'fixture-password')).status_code, 200)
 
-    def test_docker_requires_a_declared_binding_or_password(self):
-        with self.assertRaisesRegex(RuntimeError, 'GAPS_BIND_ADDRESS'):
-            make_client(APP_INSTALL_TYPE='docker')
+    def test_docker_allows_lan_without_a_password(self):
+        lan_url = 'http://nas:4277'
+        for bind_address in ('', '0.0.0.0'):
+            with self.subTest(bind_address=bind_address):
+                client = make_client(APP_INSTALL_TYPE='docker', GAPS_BIND_ADDRESS=bind_address)
+                self.assertEqual(client.get('/', base_url=lan_url).status_code, 200)
+                self.assertEqual(client.post('/api/settings', base_url=lan_url,
+                                             headers={'Origin': lan_url}).status_code, 200)
+                self.assertEqual(client.post('/api/settings', base_url=lan_url,
+                                             headers={'Origin': 'https://other.invalid'}).status_code, 403)
+
+    def test_docker_loopback_binding_keeps_local_host_validation(self):
         client = make_client(APP_INSTALL_TYPE='docker', GAPS_BIND_ADDRESS='127.0.0.1')
         self.assertEqual(client.get('/').status_code, 200)
-        client = make_client(APP_INSTALL_TYPE='docker', GAPS_HTTP_PASSWORD='fixture-password')
-        self.assertEqual(client.get('/').status_code, 401)
+        self.assertEqual(client.get('/', base_url='http://nas:4277').status_code, 400)

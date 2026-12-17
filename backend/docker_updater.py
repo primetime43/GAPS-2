@@ -22,8 +22,6 @@ DATA_FILES = ('config.enc', '.config.key', 'last_scan.json', 'last_tv_scan.json'
 IDENTITY_ATTEMPTS = 4
 START_ATTEMPTS = 4
 TRANSIENT_START_ERRORS = ('port is already allocated', 'address already in use')
-WEB_ACCESS_LABEL = 'io.gaps.web-access'
-LOOPBACK_ADDRESSES = ('127.0.0.1', '::1')
 # Run in the target container so rollback also works with images that predate this probe.
 READINESS_CHECK = """\
 import base64
@@ -240,38 +238,6 @@ def create_spec(container, image, previous_image=None):
     return spec
 
 
-def create_replacement_spec(container, image, previous_image):
-    spec = create_spec(container, image['Id'], previous_image)
-    env = dict(value.split('=', 1) for value in spec.get('Env', []) if '=' in value)
-    labels = image.get('Config', {}).get('Labels') or {}
-    authenticated = bool(env.get('GAPS_HTTP_PASSWORD')) and labels.get(WEB_ACCESS_LABEL) == '1'
-    if authenticated:
-        return spec
-
-    host = spec['HostConfig']
-    if host.get('NetworkMode') == 'host' or (host.get('NetworkMode') or '').startswith('container:'):
-        raise DockerError('This network mode needs an authenticated GAPS build. Recreate the app with a loopback port mapping first.')
-
-    port = '4277/tcp'
-    ports = host.get('PortBindings') or {}
-    bindings = ports.get(port) or []
-    if host.get('PublishAllPorts') and not bindings:
-        bindings = (container['NetworkSettings'].get('Ports') or {}).get(port) or []
-    if bindings:
-        loopback = {}
-        for binding in bindings:
-            address = binding.get('HostIp')
-            address = address if address in LOOPBACK_ADDRESSES else '127.0.0.1'
-            host_port = binding.get('HostPort') or '0'
-            loopback[address, host_port] = {'HostIp': address, 'HostPort': host_port}
-        host['PortBindings'] = {**ports, port: list(loopback.values())}
-    if host.get('PublishAllPorts'):
-        host['PublishAllPorts'] = False
-    env['GAPS_BIND_ADDRESS'] = '127.0.0.1'
-    spec['Env'] = [f'{key}={value}' for key, value in env.items()]
-    return spec
-
-
 class Updater:
     def __init__(self, docker, control, state, data, target, repository):
         self.docker, self.control, self.state, self.data = docker, Path(control), Path(state), Path(data)
@@ -365,7 +331,7 @@ class Updater:
             changed = current['Image'] != new_image['Id']
             if changed:
                 previous = self.docker.image(current['Image'])
-                replacement = create_replacement_spec(current, new_image, previous)
+                replacement = create_spec(current, new_image['Id'], previous)
                 journal = {'id': uuid.uuid4().hex, 'requestId': request_id,
                            'previousSpec': create_spec(current, current['Image']), 'backupReady': False,
                            'previousSelection': read_json(self.state / 'selection.json')}
