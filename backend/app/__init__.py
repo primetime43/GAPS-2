@@ -1,6 +1,7 @@
 import os
-from flask import Flask, g, request, send_from_directory
+from flask import Flask, g, request
 
+from app.frontend import serve_frontend
 from app.web_access import configure_web_access
 
 
@@ -120,10 +121,7 @@ def create_app(config_name=None):
     if os.path.isdir(dist_dir):
         @app.route('/', defaults={'path': ''})
         @app.route('/<path:path>')
-        def serve_frontend(path):
-            file_path = os.path.join(dist_dir, path)
-            if path and os.path.isfile(file_path):
-                return send_from_directory(dist_dir, path)
-            return send_from_directory(dist_dir, 'index.html')
+        def frontend(path):
+            return serve_frontend(dist_dir, path)
 
     return app

@@ -1,7 +1,7 @@
 <header>
   <nav class="header navbar navbar-dark" [attr.aria-label]="'nav.primary' | translate" (keydown.escape)="dismissMenu()">
     <a class="nav-logo" routerLink="/" aria-label="GAPS 2" (click)="menuOpen = false">
-      <img alt="" src="assets/images/final-gaps.svg" width="96" height="96">
+      <img alt="" src="assets/images/final-gaps.svg" width="96" height="96" fetchpriority="high">
     </a>
     <button #menuToggle class="navbar-toggler nav-toggle" type="button"
       [attr.aria-label]="'nav.toggle' | translate" aria-controls="primary-navigation"

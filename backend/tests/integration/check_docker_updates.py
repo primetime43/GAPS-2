@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 from urllib.request import build_opener, ProxyHandler, Request
@@ -52,11 +53,22 @@ try:
                        for value in current['Config']['Env']), current['Config']['Env']
         assert current['NetworkSettings']['Ports'] == original['NetworkSettings']['Ports'], 'Port changed'
         assert 'gaps-fixture' in current['NetworkSettings']['Networks'][network]['Aliases']
-        request = Request('http://gaps-fixture:4277/api/about', headers={'Host': 'gaps-nas:4277'})
-        with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+        url = 'http://gaps-fixture:4277'
+        headers = {'Host': 'gaps-nas:4277'}
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(Request(f'{url}/api/about', headers=headers), timeout=5) as response:
             assert json.load(response)['installType'] == 'docker'
         print('PASS: the candidate starts with legacy settings, preserves the LAN port, '
               'and serves requests addressed to the NAS hostname.', flush=True)
+        with opener.open(Request(f'{url}/recommended', headers=headers), timeout=5) as response:
+            main_script = re.search(rb'<script src="(main-[^"/]+\.js)"', response.read())
+        assert main_script, 'Production index does not reference a fingerprinted entry script'
+        asset = main_script[1].decode('ascii')
+        with opener.open(Request(f'{url}/{asset}', headers={**headers, 'Accept-Encoding': 'gzip'}),
+                         timeout=5) as response:
+            assert response.headers['Content-Encoding'] == 'gzip', 'Production entry script must be compressed'
+            assert 'Accept-Encoding' in response.headers['Vary'], 'Caches must distinguish encoded assets'
+        print('PASS: the production image serves its compressed frontend bundle.', flush=True)
 
         docker.stop(target)
         docker.remove(target)

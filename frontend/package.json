@@ -5,6 +5,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "postbuild": "node scripts/compress-assets.mjs",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },

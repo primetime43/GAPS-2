@@ -648,8 +648,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private loadContext(autoSelectLibrary: boolean): void {
     this.contextLoad?.unsubscribe();
-    this.refreshDownloaderStatus('radarr');
-    this.refreshDownloaderStatus('sonarr');
+    this.downloaderStatusRequested.clear();
     this.contextLoad = forkJoin({
       cfg: this.tvdb.getConfig().pipe(catchError(() => of(null))),
       prefs: this.preferencesService.load().pipe(catchError(() => of(null))),
@@ -1753,6 +1752,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.renderLimit = this.RENDER_CHUNK;
     this.tablePage = 1;
     this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
+    this.loadDownloaderStatusForResults();
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();
   }
@@ -1810,6 +1810,17 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       }),
       eligible: (gap: Gap) => gap.radarrEligible,
     };
+  }
+
+  private readonly downloaderStatusRequested = new Set<Downloader>();
+
+  private loadDownloaderStatusForResults(): void {
+    const downloader = this.activeDownloader;
+    if (this.showExclusions || this.downloaderStatusRequested.has(downloader)) return;
+    const { eligible } = this.downloaderDef(downloader);
+    if (!this.filteredGroups.some(group => group.gaps.some(gap => !gap.owned && eligible(gap)))) return;
+    this.downloaderStatusRequested.add(downloader);
+    this.refreshDownloaderStatus(downloader);
   }
 
   refreshDownloaderStatus(d: Downloader): void {

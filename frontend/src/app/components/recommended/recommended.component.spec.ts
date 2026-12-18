@@ -138,6 +138,22 @@ describe('RecommendedComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('defers downloader inventory until the current results can be sent to it', () => {
+    radarrService.getConfig.and.returnValue(of({ enabled: true } as any));
+    radarrService.getLibraryTmdbIds.and.returnValue(of({ tmdb_ids: [42] }));
+    fixture.detectChanges();
+    expect(radarrService.getLibraryTmdbIds).not.toHaveBeenCalled();
+    expect(sonarrService.getConfig).not.toHaveBeenCalled();
+
+    component.allGaps = [gap({ id: 42, name: 'Missing', radarrEligible: true })];
+    component.applyFilter();
+    component.applyFilter();
+
+    expect(radarrService.getLibraryTmdbIds).toHaveBeenCalledTimes(1);
+    expect(component.downloaderStatusOf(42)).toBe('sent');
+    expect(sonarrService.getConfig).not.toHaveBeenCalled();
+  });
+
   it('loads the chosen IMDb source, pairs its votes and rating, and preserves unknown/owned titles', () => {
     fixture.detectChanges();
     component.allGaps = [
