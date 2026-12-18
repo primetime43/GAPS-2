@@ -39,6 +39,6 @@
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
     "typescript": "5.9.3",
-    "@angular/build": "21.2.33"
+    "@angular/build": "22.3.1"
   }
 }
