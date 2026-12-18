@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testin
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { AboutComponent } from './about.component';
 import { environment } from '../../../environments/environment';
-import { TranslatePipe } from '../../pipes/translate.pipe';
+import { provideRouter } from '@angular/router';
 
 describe('AboutComponent', () => {
   let component: AboutComponent;
@@ -10,11 +10,9 @@ describe('AboutComponent', () => {
   let httpMock: HttpTestingController;
 
   beforeEach(async () => {
-    // Load the real lazy chunk before fakeAsync starts controlling timers.
-    await import('marked');
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, TranslatePipe],
-      declarations: [AboutComponent],
+      imports: [HttpClientTestingModule, AboutComponent],
+      providers: [provideRouter([])],
     }).compileComponents();
 
     fixture = TestBed.createComponent(AboutComponent);
@@ -116,28 +114,29 @@ describe('AboutComponent', () => {
     fixture.detectChanges();
 
     const entries = () => fixture.nativeElement.querySelectorAll('details.changelog-entry');
-    const buttons = fixture.nativeElement.querySelectorAll('.release-pagination button');
+    const previous = fixture.nativeElement.querySelector('.release-pagination button[aria-label="Previous page"]');
+    const next = fixture.nativeElement.querySelector('.release-pagination button[aria-label="Next page"]');
     expect(entries().length).toBe(5);
     expect(entries()[0].open).toBeTrue();
     expect(entries()[1].open).toBeFalse();
-    expect(buttons[0].disabled).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('Page 1 of 3');
+    expect(previous.disabled).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Entries 1–5 of 12');
 
-    buttons[1].click();
+    next.click();
     fixture.detectChanges();
     expect(entries().length).toBe(5);
     expect(entries()[0].textContent).toContain('v2.7.0');
     expect(entries()[0].open).toBeFalse();
-    expect(fixture.nativeElement.textContent).toContain('Page 2 of 3');
+    expect(fixture.nativeElement.textContent).toContain('Entries 6–10 of 12');
 
-    buttons[1].click();
+    next.click();
     fixture.detectChanges();
     expect(entries().length).toBe(2);
     expect(entries()[1].querySelector('.release-body').textContent).toContain('Notes for release 12');
-    expect(buttons[1].disabled).toBeTrue();
+    expect(next.disabled).toBeTrue();
     expect(component.releases.length).toBe(12);
 
-    buttons[0].click();
+    previous.click();
     fixture.detectChanges();
     expect(component.releasePage).toBe(2);
     expect(entries()[0].textContent).toContain('v2.7.0');

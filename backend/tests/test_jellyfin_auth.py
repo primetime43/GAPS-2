@@ -38,7 +38,7 @@ class JellyfinAuthTests(unittest.TestCase):
         self.assertEqual(result, (True, 'New server'))
         get.assert_called_once_with(
             'http://new.test/base/System/Info',
-            headers={'Authorization': 'MediaBrowser Token="new-key"'}, timeout=10,
+            headers={'Authorization': 'MediaBrowser Token="new-key"'}, timeout=10, allow_redirects=False,
         )
         self.assertEqual(self.service._api_key, 'saved-key')
         self.assertEqual(self.service._server_url, 'http://jellyfin.test/jellyfin')
@@ -90,7 +90,7 @@ class JellyfinAuthTests(unittest.TestCase):
         self.assertEqual(libraries[0]['id'], 'movies')
         get.assert_called_once_with(
             'http://jellyfin.test/jellyfin/Library/VirtualFolders',
-            headers=self.headers, timeout=10,
+            headers=self.headers, timeout=10, allow_redirects=False,
         )
 
     @patch('app.services.jellyfin_service.requests.get')
@@ -128,13 +128,13 @@ class JellyfinAuthTests(unittest.TestCase):
             with self.subTest(source=source):
                 upstream = self.response({})
                 upstream.headers = {'Content-Type': 'image/jpeg'}
-                upstream.iter_content.return_value = iter([b'poster'])
+                upstream.iter_content.return_value = iter([b'\xff\xd8\xffposter'])
                 get.return_value = upstream
                 response = self.client.get(
                     f'/api/libraries/image-proxy?source={source}&itemId=movie-id',
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.data, b'poster')
+                self.assertEqual(response.data, b'\xff\xd8\xffposter')
                 self.assertEqual(get.call_args.kwargs['headers'], headers)
                 self.assertNotIn('key', get.call_args.args[0])
                 upstream.close.assert_called_once()

@@ -8,6 +8,7 @@ import {
   ScanHistoryGap,
   ScanHistoryService,
 } from '../../services/scan-history.service';
+import { I18nService } from '../../services/i18n.service';
 
 type MediaTypeFilter = 'all' | 'movie' | 'tv';
 type ExportFormat = 'csv' | 'xlsx';
@@ -22,6 +23,8 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
   loading = false;
   error = '';
   entries: ScanHistoryEntry[] = [];
+  page = 1;
+  readonly pageSize = 10;
   mediaTypeFilter: MediaTypeFilter = 'all';
 
   // Per-row export state, keyed by entry.id.
@@ -33,6 +36,7 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
 
   constructor(
     private scanHistoryService: ScanHistoryService,
+    private i18n: I18nService,
     private route: ActivatedRoute,
     private router: Router,
   ) {}
@@ -62,6 +66,7 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     this.scanHistoryService.get(filter, 50).pipe(takeUntil(this.loadChanged$), takeUntil(this.destroy$)).subscribe({
       next: (resp) => {
         this.entries = resp.history || [];
+        this.page = 1;
         this.loading = false;
       },
       error: (err) => {
@@ -138,13 +143,7 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     // Load xlsx lazily so it stays out of the main bundle (see ExportService).
     const XLSX = await import('xlsx');
     const isTv = detail.mediaType === 'tv';
-    const rows = detail.gaps.map((g: ScanHistoryGap) => ({
-      Group: (isTv ? g.franchiseName : g.collectionName) || '',
-      Title: g.name,
-      Year: String(g.year ?? ''),
-      ID: isTv ? g.tvdbId : g.tmdbId,
-      Owned: g.owned ? 'Yes' : 'No',
-    }));
+    const rows = this.exportRows(detail);
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -154,5 +153,28 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     const prefix = isTv ? 'tv-scan' : 'movie-scan';
     const filename = `${prefix}-${dateStr || 'export'}.${format}`;
     XLSX.writeFile(wb, filename, { bookType: format });
+  }
+
+  private exportRows(detail: ScanHistoryEntryDetail) {
+    const isTv = detail.mediaType === 'tv';
+    const isTmdbTv = isTv && detail.provider === 'tmdb';
+    return detail.gaps.map((gap: ScanHistoryGap) => ({
+      Group: isTmdbTv ? this.tmdbRecommendationGroup(gap)
+        : (isTv ? gap.franchiseName : gap.collectionName) || '',
+      Title: gap.name,
+      Year: String(gap.year ?? ''),
+      ID: isTmdbTv || !isTv ? gap.tmdbId : gap.tvdbId,
+      Owned: gap.owned ? 'Yes' : 'No',
+    }));
+  }
+
+  private tmdbRecommendationGroup(gap: ScanHistoryGap): string {
+    let source = gap.recommendationSource;
+    if (!source && gap.franchiseName?.startsWith('Recommended from ')) {
+      source = gap.franchiseName.slice('Recommended from '.length);
+    }
+    return source
+      ? this.i18n.translate('recommended.recommendedFrom', { title: source })
+      : this.i18n.translate('recommended.tmdbRecommendations');
   }
 }

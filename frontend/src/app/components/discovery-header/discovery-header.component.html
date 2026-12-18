@@ -1,5 +1,5 @@
 <ng-container *ngIf="section === 'intro'; else resultsHeader">
-  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm mb-3" role="group" [attr.aria-label]="'discovery.mediaType' | translate">
+  <div *ngIf="showMediaToggle" class="btn-group btn-group-sm segmented-control mb-3" role="group" [attr.aria-label]="'discovery.mediaType' | translate">
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'movie'" [class.btn-outline-secondary]="mediaType !== 'movie'"
             [attr.aria-pressed]="mediaType === 'movie'" [disabled]="mediaDisabled" (click)="mediaTypeChange.emit('movie')">{{ 'discovery.movies' | translate }}</button>
     <button type="button" class="btn" [class.btn-primary]="mediaType === 'tv'" [class.btn-outline-secondary]="mediaType !== 'tv'"
@@ -39,14 +39,20 @@
   <div class="result-toolbar d-flex align-items-center flex-wrap gap-3 mb-3">
     <button type="button" class="btn btn-sm btn-outline-light" (click)="back.emit()">&larr; {{ backLabel | translate }}</button>
     <h5 class="regular-text mb-0">{{ title | translate }}</h5>
-    <div *ngIf="!loading" class="btn-group btn-group-sm ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
+    <div *ngIf="!loading" class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'discovery.ownedOrMissing' | translate">
       <button *ngFor="let option of views" type="button" class="btn"
-              [class.btn-primary]="view === option" [class.btn-outline-secondary]="view !== option"
-              [attr.aria-pressed]="view === option"
+              [class.btn-primary]="!showingExclusions && view === option" [class.btn-outline-secondary]="showingExclusions || view !== option"
+              [attr.aria-pressed]="!showingExclusions && view === option"
               (click)="viewChange.emit(option)">
         {{ (option === 'all' ? 'discovery.view.all' : option === 'owned' ? 'discovery.view.owned' : 'discovery.view.missing') | translate }}
         ({{ option === 'all' ? allCount : option === 'owned' ? ownedCount : missingCount }})
       </button>
+      @if (exclusionCount !== null) {
+        <button type="button" class="btn" [class.btn-primary]="showingExclusions" [class.btn-outline-secondary]="!showingExclusions"
+                [attr.aria-pressed]="showingExclusions" (click)="exclusionsSelected.emit()">
+          {{ 'tvCompleteness.exclusions' | translate }} ({{ exclusionCount }})
+        </button>
+      }
     </div>
     <ng-content select="[toolbar-actions]"></ng-content>
   </div>
@@ -59,16 +65,25 @@
   <div *ngIf="!loading" class="result-controls d-flex align-items-center gap-2 mb-3">
     <input class="form-control dark-input" type="text" [placeholder]="searchPlaceholder | translate"
            [attr.aria-label]="searchPlaceholder | translate" [ngModel]="search" (ngModelChange)="searchChange.emit($event)">
-    <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
-            [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
-      <option *ngFor="let option of sortOptions" [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ sortLabel(option) | translate }}</option>
-    </select>
-    <select *ngIf="sortBy !== 'default' && sortBy !== 'relevance'" class="form-select dark-select result-direction"
-            [attr.aria-label]="'discovery.sortDirection' | translate" [ngModel]="effectiveSortDirection" (ngModelChange)="sortDirectionChange.emit($event)">
-      <option value="asc">{{ directionLabel('asc') | translate }}</option>
-      <option value="desc">{{ directionLabel('desc') | translate }}</option>
-    </select>
-    <div class="dropdown">
+    <div class="result-order d-flex gap-2">
+      <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
+              [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
+        @for (option of alphabeticalSortOptions; track option.value) {
+          <option [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ option.label }}</option>
+        }
+      </select>
+      @if (sortBy !== 'default' && sortBy !== 'relevance') {
+        @let directionHint = 'discovery.reverseSort' | translate:{
+          current: (directionLabel(effectiveSortDirection) | translate),
+          next: (directionLabel(reversedSortDirection) | translate)
+        };
+        <button type="button" class="btn btn-outline-secondary result-direction"
+          [attr.aria-label]="directionHint" [title]="directionHint" (click)="sortDirectionChange.emit(reversedSortDirection)">
+          <span aria-hidden="true">{{ effectiveSortDirection === 'asc' ? '↑' : '↓' }}</span>
+        </button>
+      }
+    </div>
+    <div *ngIf="ratingsAvailable || showRatingLimits || hasExtraFilters" class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
         {{ 'discovery.ratingsFilters' | translate }}
@@ -103,6 +118,7 @@
                  min="0" step="1" [ngModel]="minVoteCount" (ngModelChange)="changeMinVotes($event)">
         </ng-container>
         <p *ngIf="ratingHelp" class="text-muted small mt-2 mb-0">{{ ratingHelp }}</p>
+        <hr *ngIf="hasExtraFilters && (ratingsAvailable || showRatingLimits)" class="dropdown-divider">
         <ng-content select="[toolbar-filters]"></ng-content>
       </div>
     </div>

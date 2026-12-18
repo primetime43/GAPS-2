@@ -1,20 +1,10 @@
 # Docker updater integration check
 
-This opt-in check needs Docker and creates only containers, a network, images, and a volume with a unique test prefix. Run from the repository root in a POSIX shell:
+Pull requests run this check against a locally built GAPS image. The publishing workflows run it against the exact image they are about to push. To run it locally with a Linux Docker engine, use Bash from the repository root:
 
 ```sh
-prefix="gaps-updater-test-$(date +%s)"
-docker build -t "$prefix-old" --build-arg BUILD_NAME=old backend/tests/integration
-docker build -t "$prefix-new" --build-arg BUILD_NAME=new backend/tests/integration
-docker build -t "$prefix-broken" --build-arg BUILD_NAME=broken --build-arg FAIL_START=1 backend/tests/integration
-docker run --rm --name "$prefix-helper" \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v "$prefix-data:/managed-data" \
-  -v "$PWD/backend:/work:ro" \
-  -e PYTHONPATH=/work -e GAPS_TEST_PREFIX="$prefix" \
-  "$prefix-old" python /work/tests/integration/check_docker_updates.py
-docker volume rm "$prefix-data"
-docker image rm "$prefix-old" "$prefix-new" "$prefix-broken"
+docker build -f docker/Dockerfile -t gaps-upgrade-candidate .
+bash backend/tests/integration/check_docker_updates.sh gaps-upgrade-candidate
 ```
 
-The check covers real container replacement, mount/port/network preservation, saved-selection recovery, and restoration of both the image and settings after a failed startup. Pulling from public registries is mocked so the check never retags or replaces an installed GAPS image.
+The check verifies that standard and release Compose files publish port 4277 for LAN access by default. It then replaces a legacy container that has a LAN port mapping and neither `GAPS_BIND_ADDRESS` nor `GAPS_HTTP_PASSWORD`. The replacement must preserve the published port and answer a request from another container addressed to the NAS hostname. The check also covers saved-selection recovery and rollback after a failed startup. It uses uniquely named test resources and the candidate image already on disk.

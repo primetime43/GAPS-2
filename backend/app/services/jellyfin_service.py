@@ -2,6 +2,7 @@ import logging
 import threading
 from urllib.parse import quote
 import requests
+from app.models.media_connection import ItemServerConnection
 from app.services import config_store
 from app.services.poster_urls import poster_url
 
@@ -16,15 +17,14 @@ class JellyfinService:
         self._api_key: str | None = None
         self._user_id: str | None = None
         self._active_server: dict | None = None
+        self._connection_lock = threading.RLock()
+        self._preview: ItemServerConnection | None = None
         self._movies_cache: dict[str, dict] = {}
-        self._movies_cache_lock = threading.Lock()
         self._shows_cache: dict[str, dict] = {}
-        self._shows_cache_lock = threading.Lock()
         # Cached library list. get_movies/get_shows resolve a library name -> id
         # on every call; the list rarely changes, so cache it until the
         # connection changes (None = not loaded yet).
         self._libraries_cache: list | None = None
-        self._libraries_cache_lock = threading.Lock()
 
         # Restore persisted state
         saved = config_store.get('jellyfin', {})
@@ -34,14 +34,16 @@ class JellyfinService:
             self._user_id = saved.get('user_id')
             self._active_server = saved.get('active_server')
 
-    def _headers(self, api_key: str | None = None) -> dict:
+    def connection_headers(self, api_key: str) -> dict:
         # Jellyfin 12 disables legacy X-Emby-Token authentication. The standard
         # MediaBrowser scheme also works on older servers and with API keys.
-        token = self._api_key if api_key is None else api_key
-        return {'Authorization': f'MediaBrowser Token="{quote(token or "", safe="")}"'}
+        return {'Authorization': f'MediaBrowser Token="{quote(api_key, safe="")}"'}
 
-    def _base(self) -> str:
-        return self._server_url.rstrip('/')
+    def connection_snapshot(self) -> ItemServerConnection | None:
+        with self._connection_lock:
+            if not self._server_url or not self._api_key:
+                return None
+            return ItemServerConnection(self._server_url.rstrip('/'), self._api_key, self._user_id)
 
     # -- Connection --
 
@@ -49,7 +51,7 @@ class JellyfinService:
         """Test connection to a Jellyfin server."""
         try:
             url = f"{server_url.rstrip('/')}/System/Info"
-            resp = requests.get(url, headers=self._headers(api_key), timeout=10)
+            resp = requests.get(url, headers=self.connection_headers(api_key), timeout=10, allow_redirects=False)
             if resp.status_code == 200:
                 info = resp.json()
                 return True, info.get('ServerName', 'Jellyfin Server')
@@ -58,56 +60,62 @@ class JellyfinService:
             logger.warning("Jellyfin connection test failed for %s: %s", server_url, e)
             return False, None
 
-    def connect(self, server_url: str, api_key: str) -> tuple[bool, str | None, str | None]:
-        """Connect and discover user ID."""
+    def preview_connection(self, server_url: str, api_key: str) -> tuple[str | None, list | None, str | None]:
+        server_url = server_url.rstrip('/')
         ok, server_name = self.test_connection(server_url, api_key)
         if not ok:
-            return False, None, 'Could not connect to Jellyfin server'
+            return None, None, 'Could not connect to Jellyfin server'
 
-        self._server_url = server_url.rstrip('/')
-        self._api_key = api_key
-        self._user_id = None
-        self.clear_movies_cache()
-        self.clear_shows_cache()
-        self.clear_libraries_cache()  # new connection → drop any cached list
-
-        # Get first admin user ID
+        user_id = None
         try:
-            resp = requests.get(
-                f"{self._base()}/Users",
-                headers=self._headers(),
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                users = resp.json()
+            response = requests.get(f'{server_url}/Users', headers=self.connection_headers(api_key), timeout=10, allow_redirects=False)
+            if response.status_code == 200:
+                users = response.json()
                 if users:
-                    self._user_id = users[0]['Id']
-        except Exception as e:
-            logger.warning("Failed to discover Jellyfin user ID: %s", e)
+                    user_id = users[0]['Id']
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            logger.warning('Could not discover the Jellyfin user ID.')
 
-        return True, server_name, None
+        connection = ItemServerConnection(server_url, api_key, user_id)
+        libraries, error = self._read_libraries(connection)
+        if error:
+            return server_name, None, error
+        with self._connection_lock:
+            self._preview = connection
+        return server_name, libraries, None
 
     # -- Libraries --
 
     def clear_libraries_cache(self) -> None:
-        with self._libraries_cache_lock:
+        with self._connection_lock:
             self._libraries_cache = None
 
-    def fetch_libraries(self, force: bool = False) -> tuple[list | None, str | None]:
-        if not force:
-            with self._libraries_cache_lock:
-                if self._libraries_cache is not None:
-                    return self._libraries_cache, None
-        if not self._server_url or not self._api_key:
-            return None, 'Not connected'
+    def fetch_libraries(self, force: bool = False, *, connection: ItemServerConnection | None = None) -> tuple[list | None, str | None]:
+        with self._connection_lock:
+            current = self.connection_snapshot()
+            if not current:
+                return None, 'Not connected'
+            if connection is not None and connection != current:
+                return None, 'Media connection changed.'
+            if not force and self._libraries_cache is not None:
+                return self._libraries_cache, None
 
+        libraries, error = self._read_libraries(current)
+        if error:
+            return None, error
+        with self._connection_lock:
+            if self.connection_snapshot() != current:
+                return None, 'Media connection changed.'
+            self._libraries_cache = libraries
+        return libraries, None
+
+    def _read_libraries(self, connection: ItemServerConnection) -> tuple[list | None, str | None]:
         try:
-            if self._user_id:
-                url = f"{self._base()}/Users/{self._user_id}/Views"
+            if connection.user_id:
+                url = f"{connection.base_url}/Users/{connection.user_id}/Views"
             else:
-                url = f"{self._base()}/Library/VirtualFolders"
-
-            resp = requests.get(url, headers=self._headers(), timeout=10)
+                url = f"{connection.base_url}/Library/VirtualFolders"
+            resp = requests.get(url, headers=self.connection_headers(connection.api_key), timeout=10, allow_redirects=False)
             if resp.status_code != 200:
                 return None, f'Failed to fetch libraries (HTTP {resp.status_code})'
 
@@ -124,99 +132,111 @@ class JellyfinService:
                     'id': item.get('Id', item.get('ItemId', '')),
                 })
 
-            with self._libraries_cache_lock:
-                self._libraries_cache = libraries
             return libraries, None
         except Exception as e:
             return None, str(e)
 
     def test_active_connection(self) -> tuple[bool, str | None]:
-        """Test if the active server is reachable."""
-        if not self._server_url or not self._api_key:
+        connection = self.connection_snapshot()
+        if not connection:
             return False, 'Not connected'
-        return self.test_connection(self._server_url, self._api_key)
+        return self.test_connection(connection.base_url, connection.api_key)
 
     def refresh_connection(self) -> tuple[bool, str | None, list | None]:
-        """Re-test connection and refresh libraries."""
-        if not self._server_url or not self._api_key:
+        connection = self.connection_snapshot()
+        if not connection:
             return False, 'Not connected', None
-        ok, server_name = self.test_connection(self._server_url, self._api_key)
+        ok, _ = self.test_connection(connection.base_url, connection.api_key)
         if not ok:
             return False, 'Could not reach server', None
         self.clear_movies_cache()
         self.clear_shows_cache()
-        libs, err = self.fetch_libraries(force=True)
-        if err:
-            return False, err, None
-        if self._active_server:
-            self._active_server['libraries'] = libs
-            config_store.put('jellyfin', {
-                'server_url': self._server_url,
-                'api_key': self._api_key,
-                'user_id': self._user_id,
-                'active_server': self._active_server,
-            })
+        libs, error = self.fetch_libraries(force=True, connection=connection)
+        if error:
+            return False, error, None
+        with self._connection_lock:
+            if self.connection_snapshot() != connection:
+                return False, 'Media connection changed.', None
+            if self._active_server:
+                active = {**self._active_server, 'libraries': libs}
+                self._persist_connection(connection, active)
+                self._active_server = active
         return True, None, libs
 
     # -- Active Server --
 
-    def save_active_server(self, server_url: str, api_key: str, server_name: str, libraries: list | None = None) -> None:
-        if self._server_url != server_url.rstrip('/') or self._api_key != api_key:
-            self._user_id = None
-        self.clear_movies_cache()
-        self.clear_shows_cache()
-        self._server_url = server_url.rstrip('/')
-        self._api_key = api_key
-        self._active_server = {
-            'server': server_name,
-            'server_url': server_url,
-            'libraries': libraries if isinstance(libraries, list) else [],
-        }
-        self.clear_libraries_cache()  # creds may have changed → refetch on demand
+    def _persist_connection(self, connection: ItemServerConnection, active: dict) -> None:
         config_store.put('jellyfin', {
-            'server_url': self._server_url,
-            'api_key': api_key,
-            'user_id': self._user_id,
-            'active_server': self._active_server,
+            'server_url': connection.base_url,
+            'api_key': connection.api_key,
+            'user_id': connection.user_id,
+            'active_server': active,
         })
 
+    def save_active_server(self, server_url: str, api_key: str, server_name: str, libraries: list | None = None) -> None:
+        server_url = server_url.rstrip('/')
+        with self._connection_lock:
+            connection = ItemServerConnection(server_url, api_key)
+            for known in (self._preview, self.connection_snapshot()):
+                if known and (known.base_url, known.api_key) == (server_url, api_key):
+                    connection = known
+                    break
+            active = {
+                'server': server_name,
+                'server_url': server_url,
+                'libraries': libraries if isinstance(libraries, list) else [],
+            }
+            self._persist_connection(connection, active)
+            self._server_url, self._api_key, self._user_id = connection.base_url, connection.api_key, connection.user_id
+            self._active_server = active
+            self._preview = None
+            self.clear_movies_cache()
+            self.clear_shows_cache()
+            self.clear_libraries_cache()
+
     def get_active_server(self) -> dict | None:
-        return self._active_server
+        with self._connection_lock:
+            return self._active_server
 
     def remove_active_server(self) -> None:
-        self._active_server = None
-        self._server_url = None
-        self._api_key = None
-        self._user_id = None
-        self.clear_movies_cache()
-        self.clear_shows_cache()
-        self.clear_libraries_cache()
-        config_store.remove('jellyfin')
+        with self._connection_lock:
+            config_store.remove('jellyfin')
+            self._active_server = None
+            self._server_url = None
+            self._api_key = None
+            self._user_id = None
+            self._preview = None
+            self.clear_movies_cache()
+            self.clear_shows_cache()
+            self.clear_libraries_cache()
 
     # -- Movies --
 
     def clear_movies_cache(self) -> None:
-        with self._movies_cache_lock:
+        with self._connection_lock:
             self._movies_cache = {}
 
-    def _fetch_all_items(self, url: str, base_params: dict, timeout) -> tuple[list | None, int | None]:
+    def _fetch_all_items(self, connection: ItemServerConnection, base_params: dict, timeout, *, max_items=None) -> tuple[list | None, int | None]:
         """Fetch every item across pages. A single /Items response is capped, so a
         library larger than the cap would otherwise be silently truncated; page via
         StartIndex until TotalRecordCount is reached. Returns (items, None) on
         success or (None, http_status) on a non-200. Network errors propagate to
         the caller's try/except.
         """
-        page_size = 10000   # large page so normal libraries are still one request
+        page_size = 10000 if max_items is None else min(1000, max_items + 1)
         max_pages = 1000    # backstop against a server that ignores StartIndex
         items: list = []
         start = 0
+        headers = self.connection_headers(connection.api_key)
         for _ in range(max_pages):
             params = {**base_params, 'StartIndex': str(start), 'Limit': str(page_size)}
-            resp = requests.get(url, headers=self._headers(), params=params, timeout=timeout)
+            resp = requests.get(connection.items_url, headers=headers, params=params, timeout=timeout, allow_redirects=False)
             if resp.status_code != 200:
                 return None, resp.status_code
             data = resp.json()
             page = data.get('Items', []) or []
+            if max_items is not None and len(items) + len(page) > max_items:
+                raise ValueError('Media inventory exceeds the item limit.')
             items.extend(page)
             if not page:
                 break
@@ -232,16 +252,17 @@ class JellyfinService:
         return items, None
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
-        with self._movies_cache_lock:
+        with self._connection_lock:
+            connection = self.connection_snapshot()
             cached = self._movies_cache.get(library_name)
         if cached is not None:
             return cached['movies'], None
 
-        if not self._server_url or not self._api_key:
+        if not connection:
             return None, 'Not connected'
 
         # Find the library ID by name
-        libs, err = self.fetch_libraries()
+        libs, err = self.fetch_libraries(connection=connection)
         if err:
             return None, err
 
@@ -263,14 +284,9 @@ class JellyfinService:
             if library_id:
                 base_params['ParentId'] = library_id
 
-            if self._user_id:
-                url = f"{self._base()}/Users/{self._user_id}/Items"
-            else:
-                url = f"{self._base()}/Items"
-
             prefs = config_store.get('preferences', {})
             timeout = prefs.get('mediaServerTimeout', 30)
-            items, status = self._fetch_all_items(url, base_params, timeout)
+            items, status = self._fetch_all_items(connection, base_params, timeout)
             if status is not None:
                 return None, f'Failed to fetch movies (HTTP {status})'
 
@@ -292,7 +308,7 @@ class JellyfinService:
 
                 image_url = None
                 if item.get('ImageTags', {}).get('Primary'):
-                    image_url = poster_url('jellyfin', self._server_url, self._api_key,
+                    image_url = poster_url('jellyfin', connection.base_url, connection.api_key,
                                            item_id=item['Id'], image_tag=item['ImageTags']['Primary'])
 
                 year = item.get('ProductionYear')
@@ -309,7 +325,9 @@ class JellyfinService:
                 if tmdb_id:
                     tmdb_ids.append(tmdb_id)
 
-            with self._movies_cache_lock:
+            with self._connection_lock:
+                if self.connection_snapshot() != connection:
+                    return None, "Media connection changed."
                 self._movies_cache[library_name] = {
                     'movies': movie_data,
                     'tmdbIds': tmdb_ids,
@@ -322,26 +340,27 @@ class JellyfinService:
 
     @property
     def movies_cache(self) -> dict:
-        with self._movies_cache_lock:
+        with self._connection_lock:
             return dict(self._movies_cache)
 
     # -- TV Shows --
 
     def clear_shows_cache(self) -> None:
-        with self._shows_cache_lock:
+        with self._connection_lock:
             self._shows_cache = {}
 
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
-        with self._shows_cache_lock:
+        with self._connection_lock:
+            connection = self.connection_snapshot()
             cached = self._shows_cache.get(library_name)
         if cached is not None and not fresh:
             return cached['shows'], None
 
-        if not self._server_url or not self._api_key:
+        if not connection:
             return None, 'Not connected'
 
-        libs, err = self.fetch_libraries()
+        libs, err = self.fetch_libraries(connection=connection)
         if err:
             return None, err
 
@@ -363,19 +382,15 @@ class JellyfinService:
             if library_id:
                 base_params['ParentId'] = library_id
 
-            if self._user_id:
-                url = f"{self._base()}/Users/{self._user_id}/Items"
-            else:
-                url = f"{self._base()}/Items"
-
             prefs = config_store.get('preferences', {})
             timeout = prefs.get('mediaServerTimeout', 30)
-            items, status = self._fetch_all_items(url, base_params, timeout)
+            items, status = self._fetch_all_items(connection, base_params, timeout)
             if status is not None:
                 return None, f'Failed to fetch shows (HTTP {status})'
 
             show_data = []
             tvdb_ids = []
+            tmdb_ids = []
 
             for item in items:
                 provider_ids = item.get('ProviderIds', {})
@@ -399,7 +414,7 @@ class JellyfinService:
 
                 image_url = None
                 if item.get('ImageTags', {}).get('Primary'):
-                    image_url = poster_url('jellyfin', self._server_url, self._api_key,
+                    image_url = poster_url('jellyfin', connection.base_url, connection.api_key,
                                            item_id=item['Id'], image_tag=item['ImageTags']['Primary'])
 
                 show_data.append({
@@ -414,12 +429,19 @@ class JellyfinService:
                 })
                 if tvdb_id:
                     tvdb_ids.append(tvdb_id)
+                if tmdb_id:
+                    tmdb_ids.append(tmdb_id)
 
+            if self.connection_snapshot() != connection:
+                return None, "Media connection changed."
             if not fresh:
-                with self._shows_cache_lock:
+                with self._connection_lock:
+                    if self.connection_snapshot() != connection:
+                        return None, "Media connection changed."
                     self._shows_cache[library_name] = {
                         'shows': show_data,
                         'tvdbIds': tvdb_ids,
+                        'tmdbIds': tmdb_ids,
                     }
 
             return show_data, None
@@ -431,13 +453,13 @@ class JellyfinService:
     def get_library_episodes(self, library_name: str):
         from app.services.media_servers import load_item_episodes
 
-        url = f"{self._base()}/Items"
-        if self._user_id:
-            url = f"{self._base()}/Users/{self._user_id}/Items"
+        connection = self.connection_snapshot()
+        if not connection:
+            return None, 'Not connected'
         timeout = config_store.get('preferences', {}).get('mediaServerTimeout', 30)
-        return load_item_episodes(self, library_name, url, timeout)
+        return load_item_episodes(self, library_name, connection, timeout)
 
     @property
     def shows_cache(self) -> dict:
-        with self._shows_cache_lock:
+        with self._connection_lock:
             return dict(self._shows_cache)

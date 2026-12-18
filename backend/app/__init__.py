@@ -1,7 +1,8 @@
-import logging
 import os
-from flask import Flask, send_from_directory
-from flask_cors import CORS
+from flask import Flask, g, request
+
+from app.frontend import serve_frontend
+from app.web_access import configure_web_access
 
 
 def create_app(config_name=None):
@@ -12,14 +13,10 @@ def create_app(config_name=None):
     else:
         app.config.from_object('app.config.DevelopmentConfig')
 
-    CORS(app)
+    configure_web_access(app)
 
-    # Set up buffered log handler so the UI can display logs
-    from app.services.log_handler import log_handler
-    log_handler.setFormatter(logging.Formatter('%(name)s - %(message)s'))
-    root_logger = logging.getLogger()
-    root_logger.addHandler(log_handler)
-    root_logger.setLevel(logging.DEBUG)
+    from app.services.log_handler import configure_logging
+    configure_logging(production=config_name == 'production')
 
     # Initialize services and store on app
     from app.services.plex_service import PlexService
@@ -33,6 +30,7 @@ def create_app(config_name=None):
     from app.services.radarr_service import RadarrService
     from app.services.sonarr_service import SonarrService
     from app.services.tv_completeness import TvCompletenessService
+    from app.services.audio_analysis import AudioAnalysisService
 
     app.plex_service = PlexService()
     app.jellyfin_service = JellyfinService()
@@ -44,6 +42,7 @@ def create_app(config_name=None):
     app.radarr_service = RadarrService()
     app.sonarr_service = SonarrService()
     app.tv_completeness_service = TvCompletenessService(app.tmdb_service)
+    app.audio_analysis_service = AudioAnalysisService(app)
     app.schedule_service = ScheduleService()
     app.schedule_service.init_app(app)
 
@@ -67,6 +66,7 @@ def create_app(config_name=None):
     from app.blueprints.actors import actors_bp
     from app.blueprints.updates import updates_bp
     from app.blueprints.tv_completeness import tv_completeness_bp
+    from app.blueprints.audio_analysis import audio_analysis_bp
 
     app.register_blueprint(plex_bp, url_prefix='/api/plex')
     app.register_blueprint(jellyfin_bp, url_prefix='/api/jellyfin')
@@ -87,6 +87,31 @@ def create_app(config_name=None):
     app.register_blueprint(actors_bp, url_prefix='/api/actors')
     app.register_blueprint(updates_bp, url_prefix='/api/updates')
     app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
+    app.register_blueprint(audio_analysis_bp, url_prefix='/api/audio-analysis')
+
+    from app.services.media_servers import DISCONNECTED_SCAN_SCOPE, active_scan_scope, scan_scope
+
+    connection_changes = {'plex.save_data', 'plex.remove_active_server',
+                          'jellyfin.save', 'jellyfin.remove_active_server',
+                          'emby.save', 'emby.remove_active_server'}
+
+    @app.before_request
+    def remember_audio_connection():
+        if request.endpoint in connection_changes:
+            app.audio_analysis_service.remember_connection(request.blueprint)
+
+    @app.before_request
+    def bind_scan_scope():
+        if request.blueprint in ('recommendations', 'tvdb', 'scan_history', 'schedule', 'actors'):
+            payload = request.get_json(silent=True)
+            source = request.args.get('source') or (payload.get('source') if isinstance(payload, dict) else None)
+            g.scan_scope_token = scan_scope.set(active_scan_scope(app, source) or DISCONNECTED_SCAN_SCOPE)
+
+    @app.teardown_request
+    def reset_scan_scope(_error):
+        token = g.pop('scan_scope_token', None)
+        if token is not None:
+            scan_scope.reset(token)
 
     # In production, serve Angular dist
     backend_dir = os.path.dirname(os.path.dirname(__file__))
@@ -96,10 +121,7 @@ def create_app(config_name=None):
     if os.path.isdir(dist_dir):
         @app.route('/', defaults={'path': ''})
         @app.route('/<path:path>')
-        def serve_frontend(path):
-            file_path = os.path.join(dist_dir, path)
-            if path and os.path.isfile(file_path):
-                return send_from_directory(dist_dir, path)
-            return send_from_directory(dist_dir, 'index.html')
+        def frontend(path):
+            return serve_frontend(dist_dir, path)
 
     return app

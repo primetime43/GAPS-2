@@ -1,14 +1,16 @@
+import base64
 import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from flask import Flask
 
 from app.blueprints.updates import updates_bp
 from app.services.build_info import get_build_info
+from app.web_access import configure_web_access
 from docker_updater import create_spec, Docker, DockerError, MANAGED, Updater
 from update_protocol import image_for, read_json, selection, write_json
 
@@ -247,6 +249,33 @@ class DockerLifecycleTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 3])
         self.docker.call.assert_called_with('DELETE', '/containers/gaps2?force=true')
 
+    def test_readiness_uses_the_target_password_without_adding_it_to_docker_exec_arguments(self):
+        self.docker.container = Mock(return_value=container_fixture())
+        self.docker.call = Mock(side_effect=[{'Id': 'probe'}, None, {'ExitCode': 0}])
+        self.assertTrue(self.docker.healthy('gaps2'))
+        command = self.docker.call.call_args_list[0].args[2]['Cmd']
+        password = 'fixture-password'
+        self.assertNotIn(password, ' '.join(command))
+
+        app = Flask(__name__)
+        app.add_url_rule('/api/about', view_func=lambda: 'ready')
+        with patch.dict(os.environ, {'GAPS_HTTP_PASSWORD': password, 'GAPS_BIND_ADDRESS': '127.0.0.1'}), \
+                patch('urllib.request.build_opener') as build_opener:
+            configure_web_access(app)
+
+            def open_probe(request, *, timeout):
+                auth = request.get_header('Authorization')
+                self.assertEqual(auth, 'Basic ' + base64.b64encode(f'gaps:{password}'.encode()).decode())
+                self.assertNotIn('Authorization', request.headers)
+                response = app.test_client().get('/api/about', headers={'Authorization': auth})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(timeout, 3)
+                return MagicMock()
+
+            build_opener.return_value.open.side_effect = open_probe
+            exec(command[2], {})
+            build_opener.return_value.open.assert_called_once()
+
 class DockerUpdaterTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -317,6 +346,33 @@ class DockerUpdaterTests(unittest.TestCase):
         backups = list((self.updater.state / 'backups').glob('*/config.enc'))
         self.assertEqual(backups[0].read_bytes(), b'original-settings')
         self.assertFalse((self.updater.state / 'transaction.json').exists())
+        spec = self.docker.create.call_args.args[1]
+        self.assertFalse(any(value.startswith('GAPS_BIND_ADDRESS=') for value in spec['Env']))
+        self.assertEqual(spec['HostConfig']['PortBindings'], self.current['HostConfig']['PortBindings'])
+
+    def test_replacement_preserves_authenticated_remote_bindings(self):
+        self.current['Config']['Env'].extend(['GAPS_BIND_ADDRESS=0.0.0.0', 'GAPS_HTTP_PASSWORD=fixture-password'])
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
+        self.assertEqual(spec['HostConfig']['PortBindings'], self.current['HostConfig']['PortBindings'])
+        self.assertIn('GAPS_BIND_ADDRESS=0.0.0.0', spec['Env'])
+        self.assertIn('GAPS_HTTP_PASSWORD=fixture-password', spec['Env'])
+
+    def test_replacement_preserves_automatic_port_publishing(self):
+        self.current['HostConfig'].update(PublishAllPorts=True, PortBindings={})
+        self.current['NetworkSettings']['Ports'] = {'4277/tcp': [
+            {'HostIp': '0.0.0.0', 'HostPort': '32777'}, {'HostIp': '::', 'HostPort': '32777'}]}
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
+        self.assertTrue(spec['HostConfig']['PublishAllPorts'])
+        self.assertEqual(spec['HostConfig']['PortBindings'], {})
+
+    def test_replacement_preserves_host_network_mode_without_a_password(self):
+        self.current['HostConfig']['NetworkMode'] = 'host'
+        self.current['HostConfig']['PortBindings'] = {}
+        self.assertTrue(self.updater.switch({'channel': 'develop'}, 'a' * 32))
+        spec = self.docker.create.call_args.args[1]
+        self.assertEqual(spec['HostConfig']['NetworkMode'], 'host')
 
     def test_download_failure_does_not_stop_the_app(self):
         self.docker.pull.side_effect = DockerError('Registry unavailable')
@@ -377,6 +433,8 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertEqual(self.updater.status['state'], 'error')
         self.assertIn('previous build was restored', self.updater.status['message'])
         self.assertEqual(self.docker.create.call_args.args[1]['Image'], 'sha256:old')
+        self.assertEqual(self.docker.create.call_args.args[1]['HostConfig']['PortBindings'],
+                         self.current['HostConfig']['PortBindings'])
         self.assertEqual((self.updater.data / 'config.enc').read_bytes(), b'original-settings')
         self.assertFalse((self.updater.state / 'selection.json').exists())
 

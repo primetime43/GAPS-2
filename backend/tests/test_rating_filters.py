@@ -43,7 +43,7 @@ class RatingFilterTests(unittest.TestCase):
         self.assertEqual(gaps[0]['libraries'], ['Kids', 'Movies'])
 
     @patch('app.services.scan_history.config_store.get', return_value=None)
-    @patch('app.services.schedule_service.load_library_cache')
+    @patch('app.services.schedule_service.load_scan_library_cache')
     def test_scheduled_scan_saves_all_results_and_only_limits_notifications(self, load, get):
         load.return_value = ({'Movies': {'movies': [{'tmdbId': 9}], 'tmdbIds': [9]}}, None)
         gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, {9}, True)

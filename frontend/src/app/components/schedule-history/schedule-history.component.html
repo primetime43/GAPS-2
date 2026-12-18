@@ -88,14 +88,8 @@
         </tbody>
       </table>
     </div>
-    <nav class="d-flex justify-content-between align-items-center flex-wrap gap-2" [attr.aria-label]="'scheduleHistory.pages' | translate">
-      <span class="text-muted small" role="status">Showing {{ firstRow }}–{{ lastRow }} of {{ filteredRuns.length }} runs</span>
-      <div class="d-flex align-items-center gap-2">
-        <button class="btn btn-sm btn-outline-secondary" type="button" (click)="page = page - 1" [disabled]="page <= 1">{{ 'common.previous' | translate }}</button>
-        <span class="small">{{ 'scheduleHistory.pageOf' | translate:{ page: page, pages: pageCount } }}</span>
-        <button class="btn btn-sm btn-outline-secondary" type="button" (click)="page = page + 1" [disabled]="page >= pageCount">{{ 'common.next' | translate }}</button>
-      </div>
-    </nav>
+    <app-result-pagination [total]="filteredRuns.length" [pageSize]="pageSize" [page]="page"
+      (pageChange)="page = $event"></app-result-pagination>
   </div>
   <ng-template #noHistory><p class="text-muted">{{ 'scheduleHistory.noHistory' | translate }}</p></ng-template>
 </section>

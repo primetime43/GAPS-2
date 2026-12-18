@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DiscoveryHeaderComponent } from './discovery-header.component';
+import { I18nService } from '../../services/i18n.service';
 
 describe('DiscoveryHeaderComponent', () => {
   let fixture: ComponentFixture<DiscoveryHeaderComponent<string, string>>;
@@ -24,6 +25,37 @@ describe('DiscoveryHeaderComponent', () => {
     const change = spyOn(fixture.componentInstance.viewChange, 'emit');
     fixture.nativeElement.querySelectorAll('[aria-label="Owned or missing"] button')[2].click();
     expect(change).toHaveBeenCalledWith('missing');
+  });
+
+  it('orders the displayed sort labels in the current language and preserves selection', async () => {
+    const i18n = TestBed.inject(I18nService);
+    const sort: HTMLSelectElement = fixture.nativeElement.querySelector('.result-sort');
+    const labels = () => Array.from(sort.options, option => option.text);
+    expect(labels()).toEqual(['Default', 'Rating (TMDB)', 'Title', 'Vote count (TMDB)', 'Year']);
+    expect(sort.value).toBe('year');
+
+    try {
+      i18n.use('fr');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(labels()).toEqual(['Année', 'Nombre de votes (TMDB)', 'Note (TMDB)', 'Par défaut', 'Titre']);
+      expect(sort.value).toBe('year');
+    } finally {
+      i18n.use('en');
+    }
+  });
+
+  it('renders result options as one framed control with an inset active pill', () => {
+    fixture.componentRef.setInput('view', 'owned');
+    fixture.detectChanges();
+    const group = fixture.nativeElement.querySelector('[aria-label="Owned or missing"]');
+    const buttons = group.querySelectorAll('.btn');
+    expect(group.classList).toContain('segmented-control');
+    expect(getComputedStyle(group).padding).toBe('2px');
+    expect(getComputedStyle(group).borderRadius).toBe('8px');
+    expect(getComputedStyle(buttons[1]).marginLeft).toBe('0px');
+    expect(getComputedStyle(buttons[1]).borderWidth).toBe('0px');
+    expect(getComputedStyle(buttons[1]).borderRadius).toBe('6px');
   });
 
   it('shares the introduction, media switch, and library selection without showing result controls', () => {
@@ -71,23 +103,25 @@ describe('DiscoveryHeaderComponent', () => {
     expect(back).toHaveBeenCalled();
   });
 
-  it('shows meaningful direction choices and hides them for default or relevance ordering', async () => {
-    expect(fixture.nativeElement.querySelector('[aria-label="Sort direction"]').value).toBe('desc');
-    expect(fixture.nativeElement.textContent).toContain('Ascending (oldest first)');
+  it('flips the arrow and describes the direction for the selected sort', () => {
+    const direction: HTMLButtonElement = fixture.nativeElement.querySelector('button.result-direction');
+    expect(direction.textContent?.trim()).toBe('↓');
+    expect(direction.getAttribute('aria-label')).toContain('Switch to Ascending (oldest first)');
     const changed = spyOn(fixture.componentInstance.sortDirectionChange, 'emit');
-    const select = fixture.nativeElement.querySelector('[aria-label="Sort direction"]');
-    select.value = 'asc';
-    select.dispatchEvent(new Event('change'));
+    direction.click();
     expect(changed).toHaveBeenCalledWith('asc');
+
     fixture.componentRef.setInput('sortBy', 'name');
     fixture.detectChanges();
-    await fixture.whenStable();
-    expect(select.value).toBe('asc');
-    expect(fixture.nativeElement.textContent).toContain('Descending (Z–A)');
+    expect(direction.textContent?.trim()).toBe('↑');
+    expect(direction.getAttribute('aria-label')).toContain('Switch to Descending (Z–A)');
+    direction.click();
+    expect(changed).toHaveBeenCalledWith('desc');
+
     for (const sort of ['default', 'relevance']) {
       fixture.componentRef.setInput('sortBy', sort);
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('[aria-label="Sort direction"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.result-direction')).toBeNull();
     }
   });
 

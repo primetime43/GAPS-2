@@ -4,12 +4,14 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import type { GapSortKey, RatingSource, SortDirection } from './gap-view.service';
 
+export type MissingSortKey = GapSortKey | 'missingCount';
+
 /** Remembered Missing-view display filters (persisted as opaque UI state,
  * separate from the scan-affecting hideOwned/hideFuture defaults). */
 export interface MissingFilters {
   view: 'all' | 'owned' | 'missing';
   // Older saved preferences may still contain the removed popularity sort.
-  sortBy: GapSortKey | 'popularity';
+  sortBy: MissingSortKey | 'popularity';
   sortDirection?: SortDirection;
   genreFilter: number | null;
   showFuture: boolean;
@@ -23,6 +25,7 @@ export interface UserPreferences {
   hideOwnedByDefault: boolean;
   hideFutureReleasesByDefault: boolean;
   language: string;
+  tvMetadataProvider: 'tvdb' | 'tmdb';
   posterPrefetch: boolean;
   imageCacheEnabled: boolean;
   mediaServerTimeout: number;
@@ -49,6 +52,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hideOwnedByDefault: false,
   hideFutureReleasesByDefault: false,
   language: 'en',
+  tvMetadataProvider: 'tvdb',
   posterPrefetch: false,
   imageCacheEnabled: false,
   mediaServerTimeout: 30,

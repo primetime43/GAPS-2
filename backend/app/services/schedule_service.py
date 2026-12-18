@@ -7,7 +7,10 @@ from tzlocal import get_localzone
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from app.services import config_store, scan_history
-from app.services.media_servers import media_service_for, load_library_cache
+from app.services.media_servers import (
+    DISCONNECTED_SCAN_SCOPE, active_scan_scope, collect_tv_inventory,
+    load_scan_library_cache, media_service_for, scan_scope,
+)
 from app.services.tv_completeness import CompletenessError
 
 logger = logging.getLogger(__name__)
@@ -99,6 +102,25 @@ class ScheduleService:
             block = cfg.get(key, {})
             if block.get('enabled') and block.get('preset') in SCHEDULE_FREQUENCIES:
                 self._add_job(job_id, block, callback)
+        if hasattr(app, 'audio_analysis_service'):
+            for profile in app.audio_analysis_service.scheduled_profiles():
+                self.set_audio_schedule(profile)
+
+    def set_audio_schedule(self, profile):
+        job_id = f"audio_scan_{profile['id']}"
+        schedule = profile['schedule']
+        if schedule is None:
+            if self._scheduler.get_job(job_id):
+                self._scheduler.remove_job(job_id)
+            return
+        trigger = _build_trigger(schedule['preset'], schedule['hour'], schedule['minute'],
+                                 schedule['day'], schedule['zone'])
+        self._scheduler.add_job(self._app.audio_analysis_service.run_scheduled, trigger, id=job_id,
+                                args=[profile['id']], replace_existing=True, coalesce=True, max_instances=1)
+
+    def next_audio_run(self, profile_id):
+        job = self._scheduler.get_job(f'audio_scan_{profile_id}')
+        return job.next_run_time.astimezone(timezone.utc).isoformat() if job and job.next_run_time else None
 
     def _scan_jobs(self):
         return {
@@ -150,7 +172,7 @@ class ScheduleService:
             libraries = self._block_libraries(cfg.get('movie', {}))
             source = cfg.get('movie', {}).get('source', cfg.get('source', 'plex'))
             if libraries:
-                self._run_movie_scan(libraries, source)
+                self._run_for_connection(self._run_movie_scan, libraries, source)
 
     def _run_tv_scan_job(self):
         if not self._app:
@@ -161,7 +183,7 @@ class ScheduleService:
             libraries = self._block_libraries(cfg.get('tv', {}))
             source = cfg.get('tv', {}).get('source', cfg.get('source', 'plex'))
             if libraries:
-                self._run_tv_scan(libraries, source)
+                self._run_for_connection(self._run_tv_scan, libraries, source)
 
     def _run_episode_scan_job(self):
         with self._app.app_context():
@@ -171,25 +193,35 @@ class ScheduleService:
             if not libraries:
                 return
             source = block.get('source', cfg.get('source', 'plex'))
-            media = self._get_media_service(source)
-            active = media.get_active_server() or {}
-            server = active.get('server', '')
-            context = dict(libraries=libraries, source=source, server=server, media_type='episodes')
-            try:
-                if not server:
-                    raise CompletenessError('No active media server.')
-                result, error = self._app.tv_completeness_service.run_scheduled(source, media, active, libraries)
-            except CompletenessError as error:
-                self._record_last_run(status='skipped', message=str(error), **context)
-                return
-            if error:
-                self._record_last_run(status='error', message=error, **context)
-                return
-            count = result['incompleteCount']
-            unchecked = result['uncheckedCount']
-            self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
-                                  message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
-            self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
+            self._run_for_connection(self._run_episode_scan, libraries, source)
+
+    def _run_for_connection(self, scan, libraries, source):
+        token = scan_scope.set(active_scan_scope(self._app, source) or DISCONNECTED_SCAN_SCOPE)
+        try:
+            scan(libraries, source)
+        finally:
+            scan_scope.reset(token)
+
+    def _run_episode_scan(self, libraries, source):
+        media = self._get_media_service(source)
+        active = media.get_active_server() or {}
+        server = active.get('server', '')
+        context = dict(libraries=libraries, source=source, server=server, media_type='episodes')
+        try:
+            if not server:
+                raise CompletenessError('No active media server.')
+            result, error = self._app.tv_completeness_service.run_scheduled(source, media, active, libraries)
+        except CompletenessError as error:
+            self._record_last_run(status='skipped', message=str(error), **context)
+            return
+        if error:
+            self._record_last_run(status='error', message=error, **context)
+            return
+        count = result['incompleteCount']
+        unchecked = result['uncheckedCount']
+        self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
+                              message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
+        self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
 
     def _run_movie_scan(self, library_names: list[str], source: str):
         label = ', '.join(library_names)
@@ -213,7 +245,7 @@ class ScheduleService:
             # cache was loaded (it otherwise persists for the process lifetime).
             # Merge owned movies across all selected libraries, deduped the same
             # way the Missing-page scan does.
-            cache, error = load_library_cache(media_service, library_names, 'movie', refresh=True)
+            cache, error = load_scan_library_cache(self._app, source, library_names, 'movie')
             if error:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error)
                 return
@@ -276,50 +308,55 @@ class ScheduleService:
         server = ''
         try:
             logger.info("Scheduled TV scan started for libraries %s (source=%s)", library_names, source)
+            provider = (config_store.get('preferences', {}) or {}).get('tvMetadataProvider', 'tvdb')
+            provider = provider if provider in ('tvdb', 'tmdb') else 'tvdb'
             tvdb = self._app.tvdb_service
+            tmdb = self._app.tmdb_service
             media_service = self._get_media_service(source)
             active = media_service.get_active_server()
             server = active.get('server', '') if isinstance(active, dict) else ''
 
-            if not tvdb.is_configured:
+            if provider == 'tvdb' and not tvdb.is_configured:
                 logger.warning("Scheduled TV scan skipped: TheTVDB not configured")
                 self._record_last_run(
                     status='skipped', libraries=library_names, source=source, server=server,
-                    message='TheTVDB not configured', media_type='tv',
+                    message='TheTVDB not configured', media_type='tv', provider=provider,
+                )
+                return
+            if provider == 'tmdb' and not tmdb.api_key:
+                logger.warning("Scheduled TV scan skipped: TMDB not configured")
+                self._record_last_run(
+                    status='skipped', libraries=library_names, source=source, server=server,
+                    message='TMDB not configured', media_type='tv', provider=provider,
                 )
                 return
 
             # Re-fetch every run so the scan sees shows added since the cache was
             # loaded; merge owned shows across all selected libraries.
-            cache, error = load_library_cache(media_service, library_names, 'tv', refresh=True)
+            cache, error = load_scan_library_cache(self._app, source, library_names, 'tv')
             if error:
-                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv')
+                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error, media_type='tv', provider=provider)
                 return
 
-            owned_shows: list[dict] = []
-            owned_ids: set = set()
-            seen_keys: set = set()
-            for name in library_names:
-                data = cache.get(name, {})
-                for show in data.get('shows', []):
-                    key = show.get('tvdbId') or f"{show.get('name')}|{show.get('year')}"
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        owned_shows.append(show)
-                owned_ids.update(data.get('tvdbIds', []))
+            owned_shows, owned_ids = collect_tv_inventory(
+                cache, library_names, provider, include_unidentified=True,
+            )
 
             if owned_shows and not owned_ids:
-                logger.warning("Scheduled TV scan skipped: libraries %s have no shows with TheTVDB IDs", library_names)
+                logger.warning("Scheduled TV scan skipped: libraries %s have no shows with %s IDs", library_names, provider.upper())
                 self._record_last_run(
                     status='skipped', libraries=library_names, source=source, server=server,
-                    message='libraries have no shows with TheTVDB IDs',
-                    media_type='tv',
+                    message=f'libraries have no shows with {"TMDB" if provider == "tmdb" else "TheTVDB"} IDs',
+                    media_type='tv', provider=provider,
                 )
                 return
 
-            gaps = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
+            gaps = (tmdb.find_tv_recommendation_gaps(owned_shows, owned_ids, show_existing=True)
+                    if provider == 'tmdb'
+                    else tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True))
             try:
-                config_store.put('last_tv_scan', {
+                config_store.put(f'last_tv_scan_{provider}', {
+                    'provider': provider,
                     'gaps': gaps,
                     'total_owned': len(owned_ids),
                     'libraries': library_names,
@@ -329,8 +366,9 @@ class ScheduleService:
                 logger.warning("Failed to persist last_tv_scan: %s", e)
 
             missing = [g for g in (gaps or []) if not g.get('owned')]
-            missing = scan_history.actionable_missing('tv', missing)
-            franchises = len(set(g['franchiseName'] for g in missing)) if missing else 0
+            missing = scan_history.actionable_missing('tv', missing, provider)
+            group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
+            franchises = len({g.get(group_key) for g in missing}) if missing else 0
             logger.info(
                 "Scheduled TV scan complete for %s: %d missing across %d franchises",
                 library_names, len(missing), franchises,
@@ -338,7 +376,7 @@ class ScheduleService:
             self._record_last_run(
                 status='success', libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
-                gaps=missing,
+                gaps=missing, provider=provider,
             )
             if not owned_shows:
                 return
@@ -347,7 +385,7 @@ class ScheduleService:
             )
         except Exception as e:
             logger.exception("Scheduled TV scan crashed unexpectedly")
-            self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(e), media_type='tv')
+            self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(e), media_type='tv', provider=locals().get('provider'))
 
     # -- Run history --
 
@@ -363,6 +401,7 @@ class ScheduleService:
         gaps: list[dict] | None = None,
         source: str = '',
         server: str = '',
+        provider: str | None = None,
     ) -> None:
         timestamp = datetime.now(timezone.utc).isoformat()
         entry = {
@@ -376,6 +415,7 @@ class ScheduleService:
             'collections': collections,
             'message': message,
             'mediaType': media_type,
+            'provider': provider,
         }
         try:
             with _HISTORY_LOCK:
@@ -397,6 +437,7 @@ class ScheduleService:
             status=status,
             trigger='scheduled',
             message=message,
+            provider=provider,
             completed_at=timestamp,
             gaps=gaps,
         )

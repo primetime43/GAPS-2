@@ -13,68 +13,26 @@ export class TvdbSettingsComponent implements OnInit {
     api_key: '',
     pin: '',
     language: 'eng',
+    provider: 'tvdb',
+    tvdb_enabled: false,
+    tmdb_enabled: false,
+    selected_enabled: false,
   };
   testing = false;
   saving = false;
   showKey = false;
   showPin = false;
-  revealingKey = false;
-  revealingPin = false;
   message = '';
   messageType: 'success' | 'error' | '' = '';
 
   constructor(private tvdb: TvdbService) {}
 
-  private static isMasked(value: string | undefined | null): boolean {
-    return !!value && /^•+$/.test(value);
-  }
-
   toggleShowKey(): void {
-    if (this.showKey) {
-      this.showKey = false;
-      return;
-    }
-    if (!TvdbSettingsComponent.isMasked(this.config.api_key)) {
-      this.showKey = true;
-      return;
-    }
-    this.revealingKey = true;
-    this.tvdb.getConfig(true).subscribe({
-      next: (cfg) => {
-        this.config.api_key = cfg.api_key;
-        this.config.pin = cfg.pin;
-        this.showKey = true;
-        this.revealingKey = false;
-      },
-      error: () => {
-        this.revealingKey = false;
-        this.showKey = true;
-      },
-    });
+    this.showKey = !this.showKey;
   }
 
   toggleShowPin(): void {
-    if (this.showPin) {
-      this.showPin = false;
-      return;
-    }
-    if (!TvdbSettingsComponent.isMasked(this.config.pin)) {
-      this.showPin = true;
-      return;
-    }
-    this.revealingPin = true;
-    this.tvdb.getConfig(true).subscribe({
-      next: (cfg) => {
-        this.config.api_key = cfg.api_key;
-        this.config.pin = cfg.pin;
-        this.showPin = true;
-        this.revealingPin = false;
-      },
-      error: () => {
-        this.revealingPin = false;
-        this.showPin = true;
-      },
-    });
+    this.showPin = !this.showPin;
   }
 
   ngOnInit(): void {
@@ -126,7 +84,7 @@ export class TvdbSettingsComponent implements OnInit {
   clearConfig(): void {
     this.tvdb.clearConfig().subscribe({
       next: () => {
-        this.config = { enabled: false, api_key: '', pin: '', language: 'eng' };
+        this.config = { enabled: false, api_key: '', pin: '', language: 'eng', provider: 'tvdb', tvdb_enabled: false, tmdb_enabled: false, selected_enabled: false };
         this.showMessage('TheTVDB settings cleared.', 'success');
       },
       error: (err) => this.showMessage(err.error?.error || 'Failed to clear settings', 'error'),

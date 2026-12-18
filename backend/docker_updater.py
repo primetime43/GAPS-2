@@ -22,6 +22,21 @@ DATA_FILES = ('config.enc', '.config.key', 'last_scan.json', 'last_tv_scan.json'
 IDENTITY_ATTEMPTS = 4
 START_ATTEMPTS = 4
 TRANSIENT_START_ERRORS = ('port is already allocated', 'address already in use')
+# Run in the target container so rollback also works with images that predate this probe.
+READINESS_CHECK = """\
+import base64
+import os
+import urllib.request
+
+request = urllib.request.Request('http://127.0.0.1:4277/api/about')
+password = os.environ.get('GAPS_HTTP_PASSWORD')
+if password:
+    credential = base64.b64encode(f'gaps:{password}'.encode()).decode('ascii')
+    request.add_unredirected_header('Authorization', f'Basic {credential}')
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with opener.open(request, timeout=3) as response:
+    response.read()
+"""
 
 
 class DockerError(RuntimeError):
@@ -157,8 +172,7 @@ class Docker:
         container = self.container(name)
         if not container or not container['State']['Running']:
             return False
-        command = ['python', '-c',
-                   "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4277/api/about', timeout=3).read()"]
+        command = ['python', '-c', READINESS_CHECK]
         job = self.call('POST', f'/containers/{quote(name, safe="")}/exec',
                         {'Cmd': command, 'AttachStdout': True, 'AttachStderr': True})
         self.call('POST', f'/exec/{job["Id"]}/start', {'Detach': False, 'Tty': False})
@@ -317,6 +331,7 @@ class Updater:
             changed = current['Image'] != new_image['Id']
             if changed:
                 previous = self.docker.image(current['Image'])
+                replacement = create_spec(current, new_image['Id'], previous)
                 journal = {'id': uuid.uuid4().hex, 'requestId': request_id,
                            'previousSpec': create_spec(current, current['Image']), 'backupReady': False,
                            'previousSelection': read_json(self.state / 'selection.json')}
@@ -328,7 +343,7 @@ class Updater:
                 write_json(self.state / 'transaction.json', journal)
                 self.report(state='restarting', message='Starting the selected build.')
                 self.docker.remove(self.target)
-                self.docker.create(self.target, create_spec(current, new_image['Id'], previous))
+                self.docker.create(self.target, replacement)
                 self.report(state='checking', message='Waiting for the app to be ready.')
                 self.wait_healthy()
             running = self.docker.container(self.target)

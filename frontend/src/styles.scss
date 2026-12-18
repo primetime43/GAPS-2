@@ -1,5 +1,17 @@
 /* Global styles for GAPS 2 */
 
+:root {
+  --result-poster-width: 80px;
+  --result-table-border: #495057;
+  --result-table-radius: .5rem;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --result-poster-width: clamp(72px, 24vw, 96px);
+  }
+}
+
 .top-margin {
   margin-top: 16px;
   color: #fff;
@@ -10,21 +22,6 @@
   margin-left: auto;
   margin-right: auto;
   width: 50%;
-}
-
-.center-text {
-  text-align: center;
-}
-
-.nav-button-padding {
-  padding-top: 8px;
-  display: block;
-  width: 96px;
-}
-
-.nav-anchor-spacing {
-  display: block;
-  width: 96px;
 }
 
 .icon {
@@ -50,6 +47,33 @@ hr.thin {
 
 .activeLink {
   color: #00bc8c;
+}
+
+/* A single framed control with an inset active pill. This keeps the options
+   visually connected without relying on overlapping Bootstrap borders. */
+.segmented-control {
+  gap: 0;
+  padding: 2px;
+  border: 1px solid #56606a;
+  border-radius: 8px;
+  background-color: #202224;
+}
+
+.segmented-control > .btn {
+  margin-left: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+.segmented-control > .btn:not(.btn-primary):hover,
+.segmented-control > .btn:not(.btn-primary):focus-visible {
+  background-color: #343a40;
+}
+
+.segmented-control > .btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
 }
 
 .text-muted {

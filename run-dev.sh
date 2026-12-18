@@ -32,7 +32,7 @@ trap cleanup SIGINT SIGTERM
 echo -e "${GREEN}=== Setting up Backend ===${NC}"
 
 if ! command -v python &>/dev/null && ! command -v python3 &>/dev/null; then
-    echo -e "${RED}Python not found. Please install Python 3.9+${NC}"
+    echo -e "${RED}Python not found. Please install Python 3.11 or later.${NC}"
     exit 1
 fi
 
@@ -52,18 +52,19 @@ else
     source "$BACKEND_DIR/venv/bin/activate"
 fi
 
+python -m pip install -r "$BACKEND_DIR/requirements.txt" --quiet
 
 # --- Frontend setup ---
 echo -e "${GREEN}=== Setting up Frontend ===${NC}"
 
 if ! command -v node &>/dev/null; then
-    echo -e "${RED}Node.js not found. Please install Node.js 18+${NC}"
+    echo -e "${RED}Node.js not found. Please install Node.js 24 LTS.${NC}"
     exit 1
 fi
 
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
     echo "Installing Node dependencies..."
-    (cd "$FRONTEND_DIR" && npm install)
+    (cd "$FRONTEND_DIR" && npm ci)
 fi
 
 # --- Start servers ---
@@ -72,7 +73,7 @@ echo -e "${GREEN}=== Starting Servers ===${NC}"
 
 # Start backend
 echo -e "Starting Flask backend on ${YELLOW}http://localhost:4277${NC}"
-(cd "$BACKEND_DIR" && "$PYTHON" run.py) &
+(cd "$BACKEND_DIR" && python run.py) &
 BACKEND_PID=$!
 
 # Give backend a moment to start

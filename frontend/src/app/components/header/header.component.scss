@@ -1,20 +1,137 @@
 .header {
-  background-color: #375a7f !important;
-  padding: 16px;
+  --header-background: #375a7f;
+  --bs-navbar-color: #e4edf6;
+  justify-content: flex-start;
+  gap: .5rem;
+  padding: .25rem .75rem;
+  background-color: var(--header-background);
 }
 
-.active > a {
-  background-color: rgba(0, 188, 140, 0.2);
+.nav-logo {
+  flex: none;
+}
+
+.nav-logo img {
+  display: block;
+}
+
+.nav-toggle {
+  display: none;
+}
+
+.nav-links {
+  flex: 1;
+  flex-flow: row wrap;
+  gap: .125rem;
+  min-width: 0;
+}
+
+.nav-links .nav-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  padding: .3rem .65rem;
   border-radius: 4px;
+  font-size: .875rem;
+  line-height: 1.25;
+  text-align: center;
 }
 
-@media (max-width: 991.98px) {
-  .header .navbar-collapse {
-    min-width: 0;
-    overflow-x: auto;
+.nav-links .nav-link img {
+  flex: none;
+}
+
+.nav-links .nav-link.active {
+  background-color: rgba(0, 188, 140, 0.2);
+}
+
+.nav-logo:focus-visible,
+.nav-toggle:focus-visible,
+.nav-links .nav-link:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+@media (min-width: 768px) {
+  .header {
+    gap: .75rem;
+    padding: .35rem .75rem;
   }
 
-  .header .navbar-nav {
-    flex-shrink: 0;
+  .nav-logo img {
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+
+  .nav-links {
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .nav-links .nav-item {
+    flex: 0 1 5.75rem;
+    min-width: 0;
+  }
+
+  .nav-links .nav-link {
+    gap: .2rem;
+    height: 100%;
+    padding: .25rem .4rem;
+    overflow-wrap: anywhere;
+  }
+
+  .nav-links .nav-link img {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .header {
+    justify-content: space-between;
+  }
+
+  .nav-logo img {
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .nav-toggle {
+    display: block;
+    min-width: 44px;
+    min-height: 44px;
+    padding: .25rem;
+  }
+
+  .nav-links {
+    position: absolute;
+    z-index: 1000;
+    inset: 100% 0 auto;
+    display: none;
+    flex-flow: column nowrap;
+    max-height: calc(100dvh - 3.5rem);
+    padding: .5rem .75rem;
+    overflow-y: auto;
+    background-color: var(--header-background);
+    box-shadow: 0 .4rem .65rem rgb(0 0 0 / 30%);
+  }
+
+  .nav-links.is-open {
+    display: flex;
+  }
+
+  .nav-links .nav-link {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: .75rem;
+    min-height: 44px;
+    text-align: start;
+  }
+
+  .nav-links .nav-link img {
+    width: 1.375rem;
+    height: 1.375rem;
   }
 }

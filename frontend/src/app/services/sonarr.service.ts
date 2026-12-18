@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { ApiMessage } from '../models/api-response.model';
@@ -54,9 +54,8 @@ export interface SonarrRootFolder {
 export class SonarrService {
   constructor(private http: HttpClient) {}
 
-  getConfig(reveal: boolean = false): Observable<SonarrConfig> {
-    const params = reveal ? new HttpParams().set('reveal', 'true') : undefined;
-    return this.http.get<SonarrConfig>(`${environment.apiUrl}/sonarr/config`, { params });
+  getConfig(): Observable<SonarrConfig> {
+    return this.http.get<SonarrConfig>(`${environment.apiUrl}/sonarr/config`);
   }
 
   saveConfig(config: Partial<SonarrConfig>): Observable<SonarrConfig> {
@@ -79,8 +78,8 @@ export class SonarrService {
     return this.http.get<SonarrRootFolder[]>(`${environment.apiUrl}/sonarr/root-folders`);
   }
 
-  getLibraryTvdbIds(): Observable<{ tvdb_ids: number[] }> {
-    return this.http.get<{ tvdb_ids: number[] }>(`${environment.apiUrl}/sonarr/series`);
+  getLibraryTvdbIds(): Observable<{ tvdb_ids: number[]; tmdb_ids?: number[] }> {
+    return this.http.get<{ tvdb_ids: number[]; tmdb_ids?: number[] }>(`${environment.apiUrl}/sonarr/series`);
   }
 
   getTags(): Observable<SonarrTag[]> {
@@ -91,9 +90,10 @@ export class SonarrService {
     return this.http.get<SonarrLibrary[]>(`${environment.apiUrl}/sonarr/libraries`);
   }
 
-  addSeries(tvdbId: number, title: string, context?: SonarrAddContext): Observable<ApiMessage> {
+  addSeries(tvdbId: number, title: string, context?: SonarrAddContext, tmdbId?: number): Observable<ApiMessage> {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/sonarr/add`, {
       tvdb_id: tvdbId,
+      tmdb_id: tmdbId,
       title,
       ...context,
     });

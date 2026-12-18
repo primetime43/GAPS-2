@@ -32,11 +32,10 @@ describe('TmdbService', () => {
   });
 
   it('getStatus should GET tmdb/status and return hasKey and apiKey', () => {
-    const mockStatus: TmdbStatus = { hasKey: true, apiKey: 'abc123' };
+    const mockStatus: TmdbStatus = { hasKey: true };
 
     service.getStatus().subscribe(status => {
       expect(status.hasKey).toBeTrue();
-      expect(status.apiKey).toBe('abc123');
     });
 
     const req = httpMock.expectOne(`${environment.apiUrl}/tmdb/status`);

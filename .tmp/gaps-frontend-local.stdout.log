@@ -1,0 +1,21 @@
+
+Initial chunk files                      | Names         |  Raw size
+vendor.js                                | vendor        |   3.28 MB | 
+main.js                                  | main          |   1.74 MB | 
+styles.css, styles.js                    | styles        | 356.68 kB | 
+polyfills.js                             | polyfills     | 238.74 kB | 
+scripts.js                               | scripts       |  80.53 kB | 
+runtime.js                               | runtime       |  13.13 kB | 
+
+                                         | Initial total |   5.71 MB
+
+Lazy chunk files                         | Names         |  Raw size
+node_modules_xlsx_xlsx_mjs.js            | xlsx          | 996.75 kB | 
+node_modules_marked_lib_marked_esm_js.js | marked        |  59.03 kB | 
+
+Build at: 2026-12-16T23:57:07.904Z - Hash: a245c55bc8cc3335 - Time: 8364ms
+
+** Angular Live Development Server is listening on localhost:4200, open your browser on http://localhost:4200/ **
+
+
+√ Compiled successfully.

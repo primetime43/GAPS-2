@@ -86,6 +86,21 @@ describe('ScanControlsComponent', () => {
     http.expectNone(`${api}/recommendations/scan`);
   }));
 
+  it('polls and cancels a TV scan using the provider returned by start', run(() => {
+    init();
+    libraries(1, 'emby', [{ title: 'Shows', type: 'tvshows' }]);
+    component.startScan();
+    http.expectOne(`${api}/tvdb/scan`).flush({ status: 'started', provider: 'tmdb' });
+    const expectTmdbProgress = () => http.expectOne(req =>
+      req.url === `${api}/tvdb/scan/progress` && req.params.get('provider') === 'tmdb');
+    expectTmdbProgress().flush({ ...running, provider: 'tmdb' });
+    component.cancelScan(component.scans[1]);
+    const cancel = http.expectOne(`${api}/tvdb/scan/cancel`);
+    expect(cancel.request.body).toEqual({ provider: 'tmdb' });
+    cancel.flush({ cancelled: true });
+    expectTmdbProgress().flush({ ...idle, status: 'cancelled', provider: 'tmdb' });
+  }));
+
   it('explains missing libraries and does not start a scan', run(() => {
     init();
     libraries(1);

@@ -4,8 +4,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
+from cryptography.fernet import Fernet
 
 from app.services import config_store
+from app.services.media_servers import scan_scope
 
 
 class ConfigSidecarTests(unittest.TestCase):
@@ -53,3 +55,38 @@ class ConfigSidecarTests(unittest.TestCase):
             list(pool.map(lambda value: config_store.put('last_scan', value), values))
         self.assertIn(config_store.get('last_scan'), values)
         self.assertFalse(list(self.folder.glob('*.tmp')))
+
+    def test_active_accounts_have_separate_scan_history_and_exclusions(self):
+        config_store.put('scan_history', [{'id': 'legacy'}])
+        token = scan_scope.set('1' * 64)
+        try:
+            self.assertIsNone(config_store.get('scan_history'))
+            config_store.put('scan_history', [{'id': 'first'}])
+            config_store.put('ignored_movies', [1])
+        finally:
+            scan_scope.reset(token)
+
+        token = scan_scope.set('2' * 64)
+        try:
+            self.assertIsNone(config_store.get('scan_history'))
+            self.assertIsNone(config_store.get('ignored_movies'))
+            config_store.put('scan_history', [{'id': 'second'}])
+        finally:
+            scan_scope.reset(token)
+
+        token = scan_scope.set('1' * 64)
+        try:
+            self.assertEqual(config_store.get('scan_history'), [{'id': 'first'}])
+            self.assertEqual(config_store.get('ignored_movies'), [1])
+        finally:
+            scan_scope.reset(token)
+
+    def test_can_read_the_encryption_key_from_an_external_file(self):
+        key = Fernet.generate_key()
+        file = self.folder / 'secret'
+        file.write_bytes(key + b'\n')
+        env = {'GAPS2_CONFIG_KEY_FILE': str(file)}
+        with patch.dict(config_store.os.environ, env, clear=True):
+            self.assertEqual(config_store._resolve_key()[0], key)
+        with patch.dict(config_store.os.environ, env | {'GAPS2_CONFIG_KEY': key.decode()}, clear=True):
+            self.assertEqual(config_store._resolve_key()[0], key)

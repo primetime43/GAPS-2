@@ -9,6 +9,8 @@ services:
       - "${GAPS_BIND_ADDRESS:-127.0.0.1}:${GAPS_PORT:-4277}:4277"
     environment:
       FLASK_ENV: production
+      GAPS_BIND_ADDRESS: ${GAPS_BIND_ADDRESS:-127.0.0.1}
+      GAPS_HTTP_PASSWORD: ${GAPS_HTTP_PASSWORD:-}
       GAPS_UPDATES_DIR: /control
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}

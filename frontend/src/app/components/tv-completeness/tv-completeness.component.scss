@@ -27,8 +27,8 @@
 }
 
 .show-list {
-  border: 1px solid #444;
-  border-radius: 8px;
+  border: 1px solid var(--result-table-border);
+  border-radius: var(--result-table-radius);
   overflow: hidden;
 }
 
@@ -46,6 +46,7 @@
 
 .show-table > :not(caption) > * > * {
   padding: .7rem .9rem;
+  overflow-wrap: anywhere;
 }
 
 .show-table > tbody > tr:last-child > * {
@@ -77,26 +78,35 @@
 }
 
 .show-cell {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.show-metadata {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  font-size: .875rem;
 }
 
 .tmdb-link {
-  flex: none;
-  font-size: .75rem;
+  display: inline-block;
+  padding-block: .25rem;
+  font-size: .875rem;
   font-weight: 400;
   white-space: nowrap;
 }
 
 .show-poster,
 .show-poster-placeholder {
-  flex: none;
-  width: 40px;
-  height: 60px;
+  width: 100%;
+  aspect-ratio: 2 / 3;
   border-radius: 4px;
-  object-fit: cover;
+  object-fit: contain;
+  background: #1a1a1a;
 }
 
 .show-poster-placeholder {
@@ -190,21 +200,77 @@
   font-variant-numeric: tabular-nums;
 }
 
-.exclusion-row + .exclusion-row {
-  border-top: 1px solid #444;
-}
+@media (max-width: 767.98px) {
+  .show-table > thead {
+    display: none;
+  }
 
+  .show-table,
+  .show-table > tbody,
+  .show-table > tbody > tr,
+  .show-table > tbody > tr > :not(.d-none) {
+    display: block;
+  }
+
+  .show-table > tbody > .show-row > th {
+    border-bottom: 0;
+  }
+
+  .show-table .count-col {
+    width: auto;
+    padding-top: 0;
+  }
+
+  .show-toggle {
+    font-size: 1.125rem;
+  }
+
+  .show-missing-count {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .35rem .65rem;
+    border-radius: 5px;
+    background-color: #202020;
+    text-align: start;
+    font-size: .875rem;
+  }
+}
 @media (max-width: 575.98px) {
   .result-filters select {
     flex: 1 1 100%;
   }
 
-  .count-col {
-    width: 6rem;
+  .episode-table {
+    table-layout: fixed;
+    overflow-wrap: anywhere;
   }
 
   .show-table > tbody .episode-details {
     padding: .75rem .5rem;
+  }
+
+  .episode-toolbar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center !important;
+  }
+
+  .episode-status-filter {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    margin-left: 0 !important;
+
+    .btn {
+      min-width: 0;
+    }
+  }
+
+  .exclude-show-button {
+    grid-column: 2;
+    grid-row: 1;
   }
 
   .episode-table th,
@@ -212,7 +278,24 @@
     padding-inline: .4rem;
   }
 
+  .episode-table thead th:last-child {
+    width: 6.75rem;
+  }
+
   .season-title {
     flex-direction: column;
+    min-width: 0;
+  }
+
+  .season-toggle {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .season-action .btn,
+  .episode-action .btn {
+    max-width: 100%;
+    padding-inline: .4rem;
+    white-space: normal;
   }
 }

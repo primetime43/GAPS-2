@@ -16,6 +16,7 @@ interface ScanState {
   type: MediaType;
   label: string;
   progress: ScanStatus | null;
+  provider?: ScanStatus['provider'];
   starting: boolean;
   cancelling: boolean;
   visible: boolean;
@@ -61,7 +62,8 @@ export class ScanControlsComponent implements OnInit {
         filter(() => !scan.starting),
         exhaustMap(() => {
           const revision = scan.revision;
-          return this.service(scan).getScanStatus().pipe(
+           const status = scan.type === 'tv' ? this.tv.getScanStatus(scan.provider) : this.movies.getScanStatus();
+           return status.pipe(
             timeout(15000),
             catchError(() => {
               if (revision === scan.revision) scan.pollError = 'scanControls.progressUnavailable';
@@ -76,17 +78,17 @@ export class ScanControlsComponent implements OnInit {
         const wasRunning = scan.progress?.status === 'scanning';
         scan.pollError = '';
         scan.progress = progress;
-        if (progress.status === 'scanning') scan.visible = true;
+        if (progress.status === 'scanning') {
+          scan.provider = progress.provider ?? scan.provider;
+          scan.visible = true;
+        }
         else {
+          scan.provider = undefined;
           scan.cancelling = false;
           if (wasRunning) this.scanFinished.emit();
         }
       });
     }
-  }
-
-  private service(scan: ScanState): RecommendationService | TvdbService {
-    return scan.type === 'movie' ? this.movies : this.tv;
   }
 
   busy(scan: ScanState): boolean {
@@ -148,11 +150,13 @@ export class ScanControlsComponent implements OnInit {
     scan.revision++;
     scan.visible = true;
     scan.error = '';
-    const start$: Observable<unknown> = scan.type === 'movie'
-      ? this.movies.startScan(libraries, true, false, this.active.source)
-      : this.tv.startScan({ libraryNames: libraries, source: this.active.source, showExisting: true, freshScan: false });
+    const start$: Observable<ScanStatus['provider']> = scan.type === 'movie'
+      ? this.movies.startScan(libraries, true, false, this.active.source).pipe(map(() => undefined))
+      : this.tv.startScan({ libraryNames: libraries, source: this.active.source, showExisting: true, freshScan: false })
+        .pipe(map(result => result.provider));
     start$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: () => {
+      next: provider => {
+        scan.provider = provider;
         scan.starting = false;
         scan.progress = { status: 'scanning', total: 0, processed: 0, libraries, error: null, completed_at: null };
         this.picker = null;
@@ -170,7 +174,8 @@ export class ScanControlsComponent implements OnInit {
     if (scan.starting || scan.cancelling || scan.progress?.status !== 'scanning') return;
     scan.cancelling = true;
     scan.error = '';
-    this.service(scan).cancelScan().pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)).subscribe({
+    const cancel = scan.type === 'tv' ? this.tv.cancelScan(scan.provider) : this.movies.cancelScan();
+    cancel.pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)).subscribe({
       // Acknowledgement is not completion: keep polling until the server stops.
       next: () => scan.refresh.next(),
       error: () => {

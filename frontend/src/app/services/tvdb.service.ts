@@ -11,17 +11,25 @@ export interface TvdbConfig {
   api_key: string;
   pin: string;
   language: string;
+  provider?: 'tvdb' | 'tmdb';
+  tvdb_enabled?: boolean;
+  tmdb_enabled?: boolean;
+  selected_enabled?: boolean;
 }
 
 export interface TvdbGap {
   tvdbId: number;
+  tmdbId?: number;
+  imdbId?: string;
   name: string;
   year: string | number;
   releaseDate?: string;
+  libraries?: string[];
   posterUrl: string | null;
   overview: string;
   slug: string | null;
   franchiseName: string;
+  recommendationSource?: string;
   owned: boolean;
 }
 
@@ -52,6 +60,7 @@ export interface TvdbScanProgress {
 }
 
 export interface TvdbScanRequest {
+  provider?: 'tvdb' | 'tmdb';
   source?: string;
   libraryName?: string;
   libraryNames?: string[];
@@ -63,9 +72,8 @@ export interface TvdbScanRequest {
 export class TvdbService {
   constructor(private http: HttpClient) {}
 
-  getConfig(reveal: boolean = false): Observable<TvdbConfig> {
-    const params = reveal ? new HttpParams().set('reveal', 'true') : undefined;
-    return this.http.get<TvdbConfig>(`${environment.apiUrl}/tvdb/config`, { params });
+  getConfig(): Observable<TvdbConfig> {
+    return this.http.get<TvdbConfig>(`${environment.apiUrl}/tvdb/config`);
   }
 
   saveConfig(config: Partial<TvdbConfig>): Observable<TvdbConfig> {
@@ -80,8 +88,8 @@ export class TvdbService {
     return this.http.post<ApiMessage>(`${environment.apiUrl}/tvdb/test`, { api_key: apiKey, pin });
   }
 
-  startScan(req: TvdbScanRequest): Observable<{ status: string; total_owned: number }> {
-    return this.http.post<{ status: string; total_owned: number }>(
+  startScan(req: TvdbScanRequest): Observable<{ status: string; total_owned: number; provider?: ScanStatus['provider'] }> {
+    return this.http.post<{ status: string; total_owned: number; provider?: ScanStatus['provider'] }>(
       `${environment.apiUrl}/tvdb/scan`,
       req,
     );
@@ -97,14 +105,16 @@ export class TvdbService {
   }
 
   getShowGaps(
-    tvdbId: number,
+    providerId: number,
     libraryNames: string[],
     showExisting: boolean,
     source: string = 'plex',
     listId: number | null = null,
+    provider: 'tvdb' | 'tmdb' = 'tvdb',
   ): Observable<TvdbShowGaps> {
     let params = new HttpParams()
-      .set('tvdbId', tvdbId.toString())
+      .set(provider === 'tmdb' ? 'tmdbId' : 'tvdbId', providerId.toString())
+      .set('provider', provider)
       .set('showExisting', showExisting.toString())
       .set('source', source);
     if (listId !== null) params = params.set('listId', listId.toString());
@@ -114,39 +124,48 @@ export class TvdbService {
     return this.http.get<TvdbShowGaps>(`${environment.apiUrl}/tvdb/show`, { params });
   }
 
-  getScanProgress(): Observable<TvdbScanProgress> {
-    return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`);
+  getScanProgress(provider?: 'tvdb' | 'tmdb', completed = false): Observable<TvdbScanProgress> {
+    const params: Record<string, string> = {};
+    if (provider) params['provider'] = provider;
+    if (completed) params['completed'] = 'true';
+    return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`, { params });
   }
 
-  getScanStatus(): Observable<ScanStatus> {
+  getScanStatus(provider?: 'tvdb' | 'tmdb'): Observable<ScanStatus> {
     return this.http.get<ScanStatus>(`${environment.apiUrl}/tvdb/scan/progress`, {
-      params: { summary: 'true' },
+      params: provider ? { summary: 'true', provider } : { summary: 'true' },
     });
   }
 
-  cancelScan(): Observable<{ cancelled: boolean }> {
-    return this.http.post<{ cancelled: boolean }>(`${environment.apiUrl}/tvdb/scan/cancel`, {});
+  cancelScan(provider?: 'tvdb' | 'tmdb'): Observable<{ cancelled: boolean }> {
+    return this.http.post<{ cancelled: boolean }>(
+      `${environment.apiUrl}/tvdb/scan/cancel`, provider ? { provider } : {},
+    );
   }
 
-  getIgnored(): Observable<number[]> {
+  getIgnored(provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<number[]> {
     return this.http
-      .get<{ ignored: number[] }>(`${environment.apiUrl}/tvdb/ignored`)
+      .get<{ ignored: number[] }>(`${environment.apiUrl}/tvdb/ignored`, { params: { provider } })
       .pipe(map((res) => res.ignored));
   }
 
-  addIgnored(tvdbId: number): Observable<any> {
-    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, { tvdbId });
+  addIgnored(id: number, provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, provider === 'tmdb'
+      ? { provider, tmdbId: id } : { provider, tvdbId: id });
   }
 
-  addIgnoredBulk(tvdbIds: number[]): Observable<any> {
-    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, { tvdbIds });
+  addIgnoredBulk(ids: number[], provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.post(`${environment.apiUrl}/tvdb/ignored`, provider === 'tmdb'
+      ? { provider, tmdbIds: ids } : { provider, tvdbIds: ids });
   }
 
-  removeIgnored(tvdbId: number): Observable<any> {
-    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: { tvdbId } });
+  removeIgnored(id: number, provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: provider === 'tmdb'
+      ? { provider, tmdbId: id } : { provider, tvdbId: id } });
   }
 
-  removeIgnoredBulk(tvdbIds: number[]): Observable<any> {
-    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: { tvdbIds } });
+  removeIgnoredBulk(ids: number[], provider: 'tvdb' | 'tmdb' = 'tvdb'): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/tvdb/ignored`, { body: provider === 'tmdb'
+      ? { provider, tmdbIds: ids } : { provider, tvdbIds: ids } });
   }
 }

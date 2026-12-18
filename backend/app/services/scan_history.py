@@ -6,6 +6,7 @@ export the gaps that were found.
 """
 
 import logging
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -44,32 +45,46 @@ def _is_future_release(gap: dict, today: str, current_year: int) -> bool:
     return year <= 0 or year > current_year
 
 
-def actionable_missing(media_type: str, gaps: list[dict]) -> list[dict]:
+def actionable_missing(media_type: str, gaps: list[dict], provider: str | None = None) -> list[dict]:
     """Filter a not-owned 'missing' list down to the gaps a user would act on,
     the same way the dashboard does — so manual and scheduled scans report
     identical counts (issue #47 follow-up):
 
     - the ignore list (`ignored_movies`/`ignored_shows`) is always applied;
-    - future releases are dropped when `hideFutureReleasesByDefault` is set.
+    - confirmed future premieres are excluded for TV;
+    - future movies are dropped when `hideFutureReleasesByDefault` is set.
 
     Rating/vote thresholds are view filters; retain those titles in history.
     Scheduled notification thresholds are applied separately by the caller.
     """
     is_movie = media_type != 'tv'
-    id_key = 'tmdbId' if is_movie else 'tvdbId'
-    ignored_key = 'ignored_movies' if is_movie else 'ignored_shows'
+    tmdb_tv = not is_movie and provider == 'tmdb'
+    id_key = 'tmdbId' if is_movie or tmdb_tv else 'tvdbId'
+    ignored_key = 'ignored_movies' if is_movie else ('ignored_tmdb_shows' if tmdb_tv else 'ignored_shows')
     ignored = set(config_store.get(ignored_key, []) or [])
     result = [g for g in gaps if g.get(id_key) not in ignored]
 
     prefs = config_store.get('preferences', {}) or {}
-    if prefs.get('hideFutureReleasesByDefault'):
+    if not is_movie or prefs.get('hideFutureReleasesByDefault'):
         now = datetime.now(timezone.utc)
         today = now.strftime('%Y-%m-%d')
-        result = [g for g in result if not _is_future_release(g, today, now.year)]
+        if is_movie:
+            result = [g for g in result if not _is_future_release(g, today, now.year)]
+        else:
+            result = [g for g in result if not _is_unaired_show(g, today, now.year)]
     return result
 
 
-def _strip_gap(media_type: str, gap: dict) -> dict:
+def _is_unaired_show(gap: dict, today: str, year: int) -> bool:
+    """Treat an unknown premiere as eligible until metadata proves otherwise."""
+    first_aired = str(gap.get('releaseDate') or '')[:10]
+    if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', first_aired):
+        return first_aired > today
+    release_year = str(gap.get('year') or '')[:4]
+    return bool(re.fullmatch(r'[0-9]{4}', release_year)) and int(release_year) > year
+
+
+def _strip_gap(media_type: str, gap: dict, provider: str | None = None) -> dict:
     """Keep compact export/display fields, including posters independently of caches."""
     # Preserve absence for legacy gaps so reopening can retry a failed lookup.
     poster = {'posterUrl': gap['posterUrl']} if 'posterUrl' in gap else {}
@@ -77,9 +92,16 @@ def _strip_gap(media_type: str, gap: dict) -> dict:
         return {
             **poster,
             'tvdbId': gap.get('tvdbId'),
+            'tmdbId': gap.get('tmdbId'),
+            'imdbId': gap.get('imdbId'),
             'name': gap.get('name', ''),
             'year': gap.get('year', ''),
+            'releaseDate': gap.get('releaseDate', ''),
+            'overview': gap.get('overview', ''),
+            'slug': gap.get('slug'),
             'franchiseName': gap.get('franchiseName', ''),
+            'recommendationSource': gap.get('recommendationSource'),
+            'libraries': list(gap.get('libraries') or []),
             'owned': bool(gap.get('owned', False)),
         }
     return {
@@ -108,6 +130,7 @@ def record(
     message: str = '',
     completed_at: str | None = None,
     gaps: list[dict] | None = None,
+    provider: str | None = None,
 ) -> None:
     """Append a scan record to the persistent history (capped at MAX_HISTORY).
 
@@ -117,20 +140,22 @@ def record(
     sees on the dashboard.
     """
     mt = 'tv' if media_type == 'tv' else 'movie'
+    normalized_provider = ('tmdb' if provider == 'tmdb' else 'tvdb') if mt == 'tv' else 'tmdb'
     if gaps is not None:
-        gaps = actionable_missing(mt, gaps)
+        gaps = actionable_missing(mt, gaps, normalized_provider)
         missing = len(gaps)
     entry = {
         'id': uuid.uuid4().hex,
         'timestamp': completed_at or datetime.now(timezone.utc).isoformat(),
         'mediaType': mt,
+        'provider': normalized_provider,
         'libraries': list(libraries or []),
         'totalOwned': int(total_owned or 0),
         'missing': int(missing or 0),
         'status': status,
         'trigger': trigger,  # 'manual' | 'scheduled'
         'message': message,
-        'gaps': [_strip_gap(mt, g) for g in (gaps or [])],
+        'gaps': [_strip_gap(mt, g, normalized_provider) for g in (gaps or [])],
         'rating_filter_complete': mt == 'movie',
     }
     try:
@@ -191,9 +216,11 @@ def get_by_id(entry_id: str) -> dict | None:
     return None
 
 
-def save_posters(entry_id: str, media_type: str, gaps: list[dict]) -> None:
+def save_posters(
+    entry_id: str, media_type: str, gaps: list[dict], provider: str | None = None,
+) -> None:
     """Backfill legacy poster fields without replacing a concurrent history update."""
-    id_key = 'tvdbId' if media_type == 'tv' else 'tmdbId'
+    id_key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
     posters = {g.get(id_key): g['posterUrl'] for g in gaps if 'posterUrl' in g}
     if not posters:
         return

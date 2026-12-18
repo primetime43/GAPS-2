@@ -4,7 +4,7 @@
 
 GAPS 2 connects to your Plex, Jellyfin, or Emby server, looks at what you own, and tells you what's missing from each collection or franchise. Own *Alien (1979)*? It flags *Aliens (1986)* and *Alien³ (1992)*. Own *Yellowstone*? It surfaces *1883* and *1923*. Then it can hand those titles straight to Radarr or Sonarr to download.
 
-> A modern, full-stack rewrite of the original [GAPS](https://github.com/JasonHHouse/gaps) (Gaps A Plex Server) — Python/Flask backend, Angular 19 frontend.
+> A rewrite of the original [GAPS](https://github.com/JasonHHouse/gaps) (Gaps A Plex Server) with a Python/Flask backend and an Angular 21 frontend.
 
 ## Why GAPS 2
 
@@ -34,7 +34,7 @@ GAPS 2 connects to your Plex, Jellyfin, or Emby server, looks at what you own, a
 - **User preferences** — default library, items per page, language, hide owned, and more
 
 **Deploy your way**
-- Responsive dark-themed UI (Angular 19 + Bootstrap 5)
+- Responsive dark-themed UI (Angular 21 + Bootstrap 5)
 - Dockerized deployment with persistent, encrypted configuration
 - Automated Docker releases via GitHub Actions to Docker Hub and GitHub Container Registry
 - Optional in-app switching between Stable, Develop, and a specific release
@@ -55,6 +55,12 @@ The same image is also published to the [GitHub Container Registry](https://gith
 docker run -d -p 4277:4277 -v gaps2-data:/app/data ghcr.io/primetime43/gaps-2:latest
 ```
 
+The commands above and the standard Compose setup publish port `4277` for LAN access. To bind to loopback, set `GAPS_BIND_ADDRESS=127.0.0.1` in Compose or pass `-p 127.0.0.1:4277:4277 -e GAPS_BIND_ADDRESS=127.0.0.1` to `docker run`. For access outside your LAN, use an authenticating HTTPS reverse proxy with the port bound to loopback and `Host: 127.0.0.1:4277` upstream.
+
+Set `GAPS_HTTP_PASSWORD` to enable optional HTTP Basic authentication for the `gaps` user.
+
+Refresh the updater container to pick up updater fixes. With the updater Compose file, run `docker compose -f docker/docker-compose.updates.yml up -d --pull always --no-deps updater`. Use the same Compose project and image settings as your existing deployment. The updated helper preserves port mappings and can check readiness with the configured password.
+
 Or use Docker Compose:
 
 ```bash
@@ -72,6 +78,14 @@ docker pull ghcr.io/primetime43/gaps-2:develop
 ```
 
 > **Persist `/app/data`.** GAPS encrypts saved settings (API keys, tokens, server URLs) in `backend/data/config.enc`. The encryption key lives next to it as `.config.key`, so both files must be on a persistent volume — otherwise every container recreation generates a fresh key and the old config becomes unreadable. The `docker run` example above and the Compose file already mount `/app/data`; if you write your own command (e.g. an unRAID template), make sure the mount is there. To override the key explicitly — for moving between hosts or sharing a config across replicas — set the `GAPS2_CONFIG_KEY` environment variable to a Fernet key (output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
+
+To keep the encryption key outside the data volume, mount a readable key file or Docker secret and set `GAPS2_CONFIG_KEY_FILE` to its path, such as `/run/secrets/gaps_config_key`. `GAPS2_CONFIG_KEY` takes precedence when both are set. For existing installations, use the contents of the current `.config.key` in the external file so the existing `config.enc` still decrypts.
+
+Production logs default to `INFO`. Set `GAPS2_LOG_LEVEL` to a Python logging level such as `WARNING` or `DEBUG` to override it. Credential redaction applies at every level.
+
+Scan results, history, and exclusions are scoped to the configured media-server connection. Changing credentials creates a new scope. Legacy scan data without a verified account remains on disk. Run a new scan to populate the current connection’s results.
+
+After changing credentials for the same media-server name and URL, open **Audio Languages** and select **Restore configurations** to bring back scan rules and schedules. A new scan populates the restored configuration’s results. Saved results and exclusions stay with the original connection.
 
 To switch between Stable, Develop, and a specific version from **Settings > Updates**, see the [in-app release switching guide](docs/release-switching.md).
 

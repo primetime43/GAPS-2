@@ -1,8 +1,10 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
+import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
+import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { RouterTestingModule } from '@angular/router/testing';
-import { Router } from '@angular/router';
+import { NavigationEnd, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
@@ -21,6 +23,7 @@ import { TmdbService } from '../../services/tmdb/tmdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { CompactNumberPipe } from '../../pipes/compact-number.pipe';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { I18nService } from '../../services/i18n.service';
 
 @Component({ selector: 'app-confirm-modal', template: '', standalone: false })
 class MockConfirmModalComponent {
@@ -43,11 +46,12 @@ function gap(p: Partial<Gap>): Gap {
 
 function activeServer(source: MediaServerSource, server: string, libraries: MediaLibrary[]): ActiveServer {
   const typeLabel = ({ plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' } as const)[source];
-  return { source, typeLabel, server, libraries, response: { server, token: '', libraries } };
+  return { source, typeLabel, server, libraries, response: { server, libraries } };
 }
 
 describe('RecommendedComponent', () => {
   const resultViewKey = 'gaps-missing-movies-result-view';
+  const tvResultViewKey = 'gaps-missing-tv-result-view';
   let component: RecommendedComponent;
   let fixture: ComponentFixture<RecommendedComponent>;
 
@@ -64,6 +68,7 @@ describe('RecommendedComponent', () => {
 
   beforeEach(async () => {
     localStorage.removeItem(resultViewKey);
+    localStorage.removeItem(tvResultViewKey);
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
@@ -89,6 +94,10 @@ describe('RecommendedComponent', () => {
     }));
     tvdbService.getConfig.and.returnValue(of({ enabled: false, api_key: '', pin: '', language: 'eng' }));
     tvdbService.getIgnored.and.returnValue(of([]));
+    tvdbService.getScanProgress.and.returnValue(of({
+      status: 'idle', phase: 'shows', processed: 0, total: 0, current_show: '', franchises_found: 0,
+      gaps: [], total_owned: 0, libraries: [], completed_at: null, error: null,
+    }));
     radarrService.getConfig.and.returnValue(of(null as any));
     sonarrService.getConfig.and.returnValue(of(null as any));
     preferencesService.save.and.returnValue(of({} as any));
@@ -99,7 +108,8 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent,
+        HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
         { provide: ActiveServerService, useValue: activeServerService },
@@ -119,10 +129,29 @@ describe('RecommendedComponent', () => {
     component = fixture.componentInstance;
   });
 
-  afterEach(() => localStorage.removeItem(resultViewKey));
+  afterEach(() => {
+    localStorage.removeItem(resultViewKey);
+    localStorage.removeItem(tvResultViewKey);
+  });
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('defers downloader inventory until the current results can be sent to it', () => {
+    radarrService.getConfig.and.returnValue(of({ enabled: true } as any));
+    radarrService.getLibraryTmdbIds.and.returnValue(of({ tmdb_ids: [42] }));
+    fixture.detectChanges();
+    expect(radarrService.getLibraryTmdbIds).not.toHaveBeenCalled();
+    expect(sonarrService.getConfig).not.toHaveBeenCalled();
+
+    component.allGaps = [gap({ id: 42, name: 'Missing', radarrEligible: true })];
+    component.applyFilter();
+    component.applyFilter();
+
+    expect(radarrService.getLibraryTmdbIds).toHaveBeenCalledTimes(1);
+    expect(component.downloaderStatusOf(42)).toBe('sent');
+    expect(sonarrService.getConfig).not.toHaveBeenCalled();
   });
 
   it('loads the chosen IMDb source, pairs its votes and rating, and preserves unknown/owned titles', () => {
@@ -298,9 +327,7 @@ describe('RecommendedComponent', () => {
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortBy: 'year' }) });
     fixture.detectChanges();
     await fixture.whenStable();
-    const direction = toolbar.querySelector('[aria-label="Sort direction"]');
-    direction.value = 'asc';
-    direction.dispatchEvent(new Event('change'));
+    toolbar.querySelector('button.result-direction').click();
     expect(component.filteredGroups[0].name).toBe('A');
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortDirection: 'asc' }) });
     const search = toolbar.querySelector('.result-controls input');
@@ -308,6 +335,49 @@ describe('RecommendedComponent', () => {
     search.dispatchEvent(new Event('input'));
     expect(component.filteredGroups.map(g => g.name)).toEqual(['A']);
     expect(toolbar.querySelector('#recShowFuture')).toBeNull();
+  });
+
+  it('sorts stacks by their filtered missing count and reverses the order with the arrow', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.ignoredIds = new Set([2]);
+    component.resultLibrary = 'Movies';
+    component.sortDirection = 'asc';
+    component.allGaps = [
+      gap({ id: 1, name: 'Missing A', groupName: 'A', libraries: ['Movies'] }),
+      gap({ id: 2, name: 'Ignored A', groupName: 'A', libraries: ['Movies'] }),
+      gap({ id: 3, name: 'Owned A', groupName: 'A', owned: true, libraries: ['Movies'] }),
+      gap({ id: 4, name: 'Missing B', groupName: 'B', libraries: ['Movies'] }),
+      gap({ id: 5, name: 'Another missing B', groupName: 'B', libraries: ['Movies'] }),
+      gap({ id: 6, name: 'Archived A', groupName: 'A', libraries: ['Archive'] }),
+    ];
+    component.applyFilter();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const sort = page.querySelector<HTMLSelectElement>('.result-sort')!;
+    sort.value = 'missingCount';
+    sort.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['B', 'A']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('2 missing');
+    expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortBy: 'missingCount' }) });
+
+    page.querySelector<HTMLButtonElement>('button.result-direction')!.click();
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['A', 'B']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('1 missing');
+    expect(preferencesService.save).toHaveBeenCalledWith({
+      missingFilters: jasmine.objectContaining({ sortBy: 'missingCount', sortDirection: 'asc' }),
+    });
+
+    component.searchFilter = 'Another missing B';
+    component.applyFilter();
+    fixture.detectChanges();
+    expect(component.filteredGroups.map(group => group.name)).toEqual(['B']);
+    expect(page.querySelector('.result-stack-footer')?.textContent).toContain('1 missing');
   });
 
   it('hides TMDB throughout Missing TV results even when movie preferences enable it', () => {
@@ -322,7 +392,7 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('#recShowFuture')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('#recShowFuture')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('TMDB');
     expect(fixture.nativeElement.querySelector('.rating-chip.tmdb')).toBeNull();
   });
@@ -362,7 +432,8 @@ describe('RecommendedComponent', () => {
     component.toggleLibrarySelection('Other Movies');
     fixture.detectChanges();
     expect(primary().textContent).toContain('Scan for Gaps');
-    expect(component.lastCheckedAt).toBeNull();
+    expect(component.lastCheckedAt).toBe('2026-09-24T12:00:00Z');
+    expect(component.lastCheckedLibraries).toEqual(['Movies']);
     fixture.destroy();
   }));
 
@@ -378,6 +449,52 @@ describe('RecommendedComponent', () => {
     expect(component.canQuickUpdate).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Last checked');
     expect(fixture.nativeElement.textContent).toContain('No gaps found');
+  });
+
+  it('keeps the next scan selection separate from displayed results across Movies and TV Shows', () => {
+    const serverName = 'Separate scan selections';
+    const draftKey = 'gaps2.scan-libraries.' + JSON.stringify(['movie', 'plex', serverName]);
+    localStorage.removeItem(draftKey);
+    try {
+      activeServerService.getActive.and.returnValue(of(activeServer('plex', serverName, [
+        { title: 'Movies', type: 'movie' }, { title: 'Archive', type: 'movie' },
+        { title: 'TV', type: 'show' }, { title: 'TV Archive', type: 'show' },
+      ])));
+      recommendationService.getScanProgress.and.returnValue(of({
+        status: 'done', processed: 1, total: 1, current_movie: '', collections_found: 1,
+        gaps: [{ tmdbId: 1, name: 'Movie result', year: '2020', collectionName: 'Movies', libraries: ['Movies'] }] as any,
+        total_owned: 1, libraries: ['Movies'], completed_at: '2026-09-24T12:00:00Z', error: null,
+      }));
+      tvdbService.getScanProgress.and.returnValue(of({
+        status: 'done', phase: 'titles', processed: 1, total: 1, current_show: '', franchises_found: 1,
+        gaps: [{ tvdbId: 2, name: 'TV result', year: '2020', franchiseName: 'TV', libraries: ['TV Archive'] }] as any,
+        total_owned: 1, libraries: ['TV Archive'], completed_at: '2026-09-24T13:00:00Z', error: null,
+      }));
+      fixture.detectChanges();
+
+      expect(component.selectedLibraries).toEqual(['Movies']);
+      component.toggleLibrarySelection('Movies');
+      component.toggleLibrarySelection('Archive');
+      expect(component.selectedLibraries).toEqual(['Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['Movie result']);
+      expect(component.lastCheckedLibraries).toEqual(['Movies']);
+      expect(component.resultLibraries).toEqual(['Movies']);
+      expect(component.canQuickUpdate).toBeFalse();
+
+      component.setMediaType('tv');
+      expect(component.selectedLibraries).toEqual(['TV Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['TV result']);
+      expect(tvdbService.getScanProgress).toHaveBeenCalledWith('tvdb', true);
+
+      component.setMediaType('movie');
+      expect(component.selectedLibraries).toEqual(['Archive']);
+      expect(component.allGaps.map(result => result.name)).toEqual(['Movie result']);
+      expect(libraryService.getMovies).not.toHaveBeenCalled();
+      expect(recommendationService.startScan).not.toHaveBeenCalled();
+      expect(tvdbService.startScan).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem(draftKey);
+    }
   });
 
   it('keeps TV scans full and disables the primary action while busy or unselected', () => {
@@ -398,6 +515,20 @@ describe('RecommendedComponent', () => {
     expect(component.selectedLibraries).toEqual(['TV']);
   });
 
+  it('isolates completed TV scans by metadata provider', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    const tvdbKey = (component as any).scanKey(['TV']);
+    component.tvProvider = 'tmdb';
+    const tmdbKey = (component as any).scanKey(['TV']);
+
+    expect(tmdbKey).not.toBe(tvdbKey);
+
+    component.mediaType = 'movie';
+    const movieKey = (component as any).scanKey(['Movies']);
+    expect(movieKey).toBe(JSON.stringify(['plex', '', 'movie', ['Movies']]));
+  });
+
   it('loads the library when leaving results opened from a dashboard link', () => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({
@@ -413,6 +544,18 @@ describe('RecommendedComponent', () => {
     component.showScanResults();
     expect(component.scanMode).toBeTrue();
     expect(recommendationService.startScan).not.toHaveBeenCalled();
+  });
+
+  it('restores the configured TV provider when leaving historical results', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    (component as any).configuredTvProvider = 'tmdb';
+    (component as any).viewingSavedScan = true;
+
+    component.browseLibrary();
+
+    expect(component.tvProvider).toBe('tmdb');
+    expect(tvdbService.getIgnored).toHaveBeenCalledWith('tmdb');
   });
 
   it('should detect Plex as active source and load movie libraries', fakeAsync(() => {
@@ -559,7 +702,6 @@ describe('RecommendedComponent', () => {
       gap({ id: 3, name: 'Matrix', groupName: 'Matrix Collection', owned: false }),
     ];
     component.view = 'missing';
-    component.showIgnored = false;
     component.ignoredIds = new Set();
 
     component.applyFilter();
@@ -606,19 +748,237 @@ describe('RecommendedComponent', () => {
     expect(item.posterUrl).toBeNull();
   }));
 
-  it('applyFilter should hide ignored items when showIgnored is false', () => {
+  it('remembers TV table mode separately and filters TV franchise rows and counts by library', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.mediaType = 'tv';
+    component.tvdbEnabled = true;
+    component.setResultView('table');
+    component.selectedLibraries = ['TV', 'Archive', 'Empty'];
+    component.allGaps = [
+      gap({ id: 1, name: 'Aired show', year: 2020, groupName: 'Franchise', libraries: ['TV'] }),
+      gap({ id: 2, name: 'Unaired show', releaseDate: '2099-10-01', groupName: 'Franchise', libraries: ['TV'] }),
+      gap({ id: 3, name: 'Undated show', year: 'N/A', groupName: 'Other franchise', libraries: ['Archive'] }),
+      gap({ id: 4, name: 'Owned show', owned: true, year: 2020, groupName: 'Franchise', libraries: ['TV'] }),
+    ];
+    component['cacheCompletedScan'](['TV', 'Archive', 'Empty'], component.allGaps, 1);
+    component.showFuture = true;
+    component.resultLibrary = 'TV';
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('.result-library')).not.toBeNull();
+    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
+    fixture.detectChanges();
+    expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
+    expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
+    expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
+    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([2, 1, 1]);
+
+    component.resultLibrary = 'Archive';
+    component.applyFilter();
+    fixture.detectChanges();
+    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
+    fixture.detectChanges();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Undated show');
+    expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([1, 0, 1]);
+
+    component.resultLibrary = 'Empty';
+    component.applyFilter();
+    expect(component.missingCount).toBe(0);
+    expect(component.filteredGroups).toEqual([]);
+
+    const restored = TestBed.createComponent(RecommendedComponent).componentInstance;
+    expect(restored.resultView).toBe('cards');
+    restored.mediaType = 'tv';
+    expect(restored.resultView).toBe('table');
+  });
+
+  it('renders the responsive movie table with localized collection actions', () => {
+    fixture.detectChanges();
+    TestBed.inject(I18nService).use('fr');
+    component.hasServer = true;
+    component.mediaType = 'movie';
+    component.scanMode = true;
+    component.resultView = 'table';
+    component.view = 'all';
+    const movie = gap({
+      id: 1,
+      name: 'Aliens',
+      year: 1986,
+      groupName: 'Alien Collection',
+      posterUrl: '/aliens.jpg',
+    });
+    component.allGaps = [movie];
+    component.filteredGroups = [{ name: 'Alien Collection', gaps: [movie] }];
+    expect(component.visibleGroups.length).toBe(1);
+    fixture.detectChanges();
+
+    expect(component.loadingGaps).toBeFalse();
+    expect(component.scanMode).toBeTrue();
+    expect(component.mediaType).toBe('movie');
+    expect(component.allGaps.length).toBe(1);
+    expect(component.resultView).toBe('table');
+    const toggle = fixture.nativeElement.querySelector('.collection-table-toggle');
+    expect(toggle.querySelector('.collection-table-poster img')?.getAttribute('src')).toBe('/aliens.jpg');
+    expect(fixture.nativeElement.querySelector('.result-table')).toBeNull();
+    toggle.click();
+    fixture.detectChanges();
+    const table = fixture.nativeElement.querySelector('.result-table');
+    expect(table).not.toBeNull();
+    expect(table.querySelector('.result-row-poster .table-poster')).not.toBeNull();
+    expect(table.querySelector('.result-row-title').textContent).toContain('Aliens');
+    expect(table.querySelector('.result-row-year').textContent).toContain('1986');
+    expect(table.querySelector('.result-row-status').textContent).toContain('Manquants');
+    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Ignorer tout');
+    TestBed.inject(I18nService).use('en');
+  });
+
+  it('opens table groups independently and keeps bulk actions available when collapsed', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.resultView = 'table';
+    component.allGaps = [
+      gap({ id: 1, name: 'First movie', groupName: 'First collection' }),
+      gap({ id: 2, name: 'Second movie', groupName: 'Second collection' }),
+      gap({ id: 3, name: 'Movie with artwork', groupName: 'First collection', posterUrl: '/first-collection.jpg' }),
+    ];
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const [first, second] = Array.from(page.querySelectorAll<HTMLButtonElement>('.collection-table-toggle'));
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(page.querySelectorAll('.result-table').length).toBe(0);
+    expect(first.textContent).toContain('2 titles');
+    const firstPoster = first.querySelector<HTMLImageElement>('.collection-table-poster img')!;
+    expect(firstPoster.getAttribute('src')).toBe('/first-collection.jpg');
+    firstPoster.dispatchEvent(new Event('error'));
+    expect(firstPoster.hidden).toBeTrue();
+    expect(first.querySelector('.collection-table-poster')?.textContent).toContain('No image');
+    expect(second.querySelector('.collection-table-poster img')).toBeNull();
+    const ignoreAll = spyOn(component, 'ignoreCollection');
+    page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+    expect(ignoreAll).toHaveBeenCalled();
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+
+    first.click();
+    second.click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.result-table tbody tr').length).toBe(3);
+    expect(second.getAttribute('aria-expanded')).toBe('true');
+
+    first.click();
+    fixture.detectChanges();
+    expect(page.querySelector('#' + first.getAttribute('aria-controls'))?.querySelector('table')).toBeNull();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
+
+    component.resultView = 'cards';
+    fixture.detectChanges();
+    expect(page.querySelector('.result-stack-toggle[aria-expanded="true"]')).toBeNull();
+    component.resultView = 'table';
+    fixture.detectChanges();
+    expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
+  });
+
+  it('previews the full group and keeps clicked stacks open independently', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.allGaps = [
+      gap({ id: 1, name: 'Only missing title', groupName: 'Single result' }),
+      gap({ id: 2, name: 'First title', groupName: 'Multiple results' }),
+      gap({ id: 3, name: 'Second title', groupName: 'Multiple results' }),
+    ];
+    component.applyFilter();
+    component.renderLimit = 2;
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const stacks = page.querySelectorAll<HTMLButtonElement>('.result-stack-toggle');
+    expect(page.querySelectorAll('.collection-stack-grid > .collection-stack-tile').length).toBe(2);
+    expect(page.querySelector('.collection-stack-expanded')).toBeNull();
+    expect(page.querySelector('.result-card-grid')).toBeNull();
+    expect(stacks[1].querySelectorAll('.result-stack-cover').length).toBe(2);
+    const tile = stacks[1].closest('.collection-stack-tile')!;
+    expect(tile.querySelector('.result-stack-title')?.textContent).toBe('Multiple results');
+    expect(tile.querySelector('.result-stack-footer')?.textContent).toContain('2 titles');
+    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    const ignoreCollection = spyOn(component, 'ignoreCollection');
+    tile.querySelector<HTMLButtonElement>('.result-stack-footer .collection-ignore-btn')!.click();
+    expect(ignoreCollection).toHaveBeenCalled();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('false');
+
+    stacks[1].click();
+    fixture.detectChanges();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('true');
+    expect(stacks[1].closest('.collection-stack-tile')?.classList.contains('collection-stack-expanded')).toBeTrue();
+    expect(tile.querySelector('.collection-heading .collection-ignore-btn')).not.toBeNull();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
+    expect(page.querySelector('.result-card-ignore')?.getAttribute('aria-label')).toBe('Ignore');
+
+    component.loadMore();
+    stacks[0].click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(3);
+    expect(stacks[0].getAttribute('aria-expanded')).toBe('true');
+
+    stacks[1].click();
+    fixture.detectChanges();
+    expect(stacks[1].getAttribute('aria-expanded')).toBe('false');
+    expect(stacks[1].closest('.collection-stack-tile')?.classList.contains('collection-stack-expanded')).toBeFalse();
+    expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
+  });
+
+  it('shows only excluded titles in Exclusions and hides them from All', () => {
     component.allGaps = [
       gap({ id: 1, name: 'Movie A', groupName: 'Coll', owned: false }),
       gap({ id: 2, name: 'Movie B', groupName: 'Coll', owned: false }),
     ];
     component.ignoredIds = new Set([1]);
     component.view = 'all';
-    component.showIgnored = false;
 
     component.applyFilter();
     expect(component.filteredGroups.length).toBe(1);
     expect(component.filteredGroups[0].gaps.length).toBe(1);
     expect(component.filteredGroups[0].gaps[0].id).toBe(2);
+    component.showExclusions = true;
+    component.applyFilter();
+    expect(component.filteredGroups[0].gaps.map(item => item.id)).toEqual([1]);
+  });
+
+  it('paginates table rows across group boundaries and resets on search', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = Array.from({ length: 105 }, (_, index) =>
+      gap({ id: index + 1, name: 'Title ' + (index + 1), groupName: index < 70 ? 'First' : 'Second' }));
+    component.applyFilter();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const picker = page.querySelector<HTMLSelectElement>('app-result-pagination select')!;
+    const ids = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.id));
+    expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 1));
+    picker.value = '2';
+    picker.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 51));
+    page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="Last page"]')!.click();
+    fixture.detectChanges();
+    expect(ids()).toEqual([101, 102, 103, 104, 105]);
+    page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="First page"]')!.click();
+    expect(component.tablePage).toBe(1);
+    component.tablePage = 2;
+    component.searchFilter = 'Title 104';
+    component.applyFilter();
+    expect(component.tablePage).toBe(1);
+    expect(ids()).toEqual([104]);
   });
 
   it('applyFilter should hide future releases when showFuture is false', () => {
@@ -636,7 +996,6 @@ describe('RecommendedComponent', () => {
     ];
     component.ignoredIds = new Set();
     component.view = 'all';
-    component.showIgnored = true;
     component.showFuture = false;
 
     component.applyFilter();
@@ -762,7 +1121,6 @@ describe('RecommendedComponent', () => {
       gap({ id: 2, name: 'The Matrix', groupName: 'Matrix Collection', owned: false }),
     ];
     component.view = 'all';
-    component.showIgnored = true;
     component.ignoredIds = new Set();
 
     component.searchFilter = 'alien';
@@ -988,6 +1346,22 @@ describe('RecommendedComponent', () => {
     expect(component.allGaps[0].externalUrl).toBe('https://thetvdb.com/dereferrer/series/123');
   });
 
+  it('formats TMDB recommendation groups through translations', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tmdb';
+    const i18n = TestBed.inject(I18nService);
+
+    const raw = [{
+      tmdbId: 10, name: 'Related', year: 2020, recommendationSource: 'Owned', owned: false,
+    }];
+
+    expect((component as any).normalizeGaps(raw)[0].groupName).toBe('Recommended from Owned');
+
+    i18n.use('fr');
+    expect((component as any).normalizeGaps(raw)[0].groupName).toBe('Recommandé à partir de Owned');
+    i18n.use('en');
+  });
+
   it('offers custom lists and checks the selected list using the current library context', () => {
     component.mediaType = 'tv';
     component.selectedLibraries = ['Anime', 'TV'];
@@ -1142,6 +1516,21 @@ describe('RecommendedComponent', () => {
     component.setMediaType('movie');
     expect(component.downloaderLibraries).toEqual([]);
   });
+
+  it('matches Sonarr status using the active TV provider ID', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tmdb';
+    sonarrService.getConfig.and.returnValue(of({ enabled: true } as any));
+    sonarrService.getLibraryTvdbIds.and.returnValue(of({ tvdb_ids: [200], tmdb_ids: [100] }));
+
+    component.refreshDownloaderStatus('sonarr');
+
+    expect(component.downloaderStatusOf(100)).toBe('sent');
+    expect(component.downloaderStatusOf(200)).toBeUndefined();
+    component.tvProvider = 'tvdb';
+    expect(component.downloaderStatusOf(100)).toBeUndefined();
+    expect(component.downloaderStatusOf(200)).toBe('sent');
+  });
   function dashboardLink(type: 'movie' | 'tv'): void {
     const router = TestBed.inject(Router);
     const url = router.parseUrl(`/recommended?latest=1&type=${type}`);
@@ -1150,6 +1539,27 @@ describe('RecommendedComponent', () => {
       { title: 'Movies', type: 'movie' }, { title: 'Shows', type: 'show' },
     ])));
   }
+
+  it('loads the configured ignored list and completed results once when switching tabs', () => {
+    const router = TestBed.inject(Router);
+    const events = new Subject<NavigationEnd>();
+    let url = '/recommended';
+    spyOnProperty(router, 'events').and.returnValue(events);
+    spyOnProperty(router, 'url').and.callFake(() => url);
+    activeServerService.getActive.and.returnValue(of(activeServer('plex', 'Plex', [
+      { title: 'Movies', type: 'movie' }, { title: 'Shows', type: 'show' },
+    ])));
+    fixture.detectChanges();
+    events.next(new NavigationEnd(1, url, url));
+
+    preferencesService.load.and.returnValue(of({ ...DEFAULT_PREFERENCES, tvMetadataProvider: 'tmdb' }));
+    url = '/recommended?type=tv';
+    events.next(new NavigationEnd(2, url, url));
+
+    expect(component.mediaType).toBe('tv');
+    expect(tvdbService.getIgnored).toHaveBeenCalledOnceWith('tmdb');
+    expect(tvdbService.getScanProgress).toHaveBeenCalledOnceWith('tmdb', true);
+  });
 
   it('opens the latest TV scan from the dashboard in the Missing filter', () => {
     dashboardLink('tv');

@@ -10,7 +10,11 @@ permissions:
   packages: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
   build-docker:
+    needs: verify
     runs-on: ubuntu-latest
     outputs:
       image-version: ${{ steps.meta.outputs.version }}
@@ -42,12 +46,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
-          push: true
+          load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
@@ -55,6 +59,10 @@ jobs:
             APP_VERSION=${{ github.ref_name }}
             APP_CHANNEL=${{ contains(github.ref_name, '-') && 'prerelease' || 'stable' }}
             APP_BUILD_SOURCE=github-actions
+
+      - uses: ./.github/actions/scan-and-push
+        with:
+          tags: ${{ steps.meta.outputs.tags }}
 
   release:
     needs: build-docker

@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
+import signal
 
 if os.environ.get('FAIL_START') == '1':
     Path('/app/data/config.enc').write_bytes(b'changed-by-broken-build')
@@ -15,4 +16,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b'{"version":"fixture"}')
 
 
+def stop(_signal, _frame):
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, stop)
 HTTPServer(('0.0.0.0', 4277), Handler).serve_forever()

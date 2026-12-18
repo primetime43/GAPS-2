@@ -13,9 +13,7 @@ def get_config():
     cfg = current_app.sonarr_service.get_config()
     # Reveal the real API key only when the UI explicitly asks (via the Show
     # button); otherwise echo a masked placeholder.
-    reveal = request.args.get('reveal', 'false').lower() == 'true'
-    if not reveal:
-        cfg['api_key'] = '••••••' if cfg.get('api_key') else ''
+    cfg['api_key'] = '••••••' if cfg.get('api_key') else ''
     return jsonify(cfg)
 
 
@@ -95,9 +93,9 @@ def get_libraries():
 
 @sonarr_bp.route('/series', methods=['GET'])
 def get_series():
-    """Return TheTVDB ids already in the Sonarr library, so the UI can flag them."""
+    """Return provider IDs already in the Sonarr library for UI status matching."""
     try:
-        return jsonify(tvdb_ids=current_app.sonarr_service.get_library_tvdb_ids())
+        return jsonify(current_app.sonarr_service.get_library_series_ids())
     except requests.exceptions.RequestException as e:
         return jsonify(error=str(e)), 502
 
@@ -106,8 +104,11 @@ def get_series():
 def add_series():
     data = request.get_json() or {}
     tvdb_id = data.get('tvdb_id')
+    tmdb_id = data.get('tmdb_id')
+    if (not isinstance(tvdb_id, int) or tvdb_id <= 0) and isinstance(tmdb_id, int) and tmdb_id > 0:
+        tvdb_id = current_app.tmdb_service.get_tv_external_ids(tmdb_id).get('tvdbId')
     if not isinstance(tvdb_id, int) or tvdb_id <= 0:
-        return jsonify(error='tvdb_id is required'), 400
+        return jsonify(error='This TMDB show has no TheTVDB ID available for Sonarr'), 400
 
     title = data.get('title', '')
     source = data.get('source', '')

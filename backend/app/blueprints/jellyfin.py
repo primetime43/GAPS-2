@@ -27,19 +27,16 @@ def connect():
     if not server_url or not api_key:
         return jsonify(error='Server URL and API key are required'), 400
 
-    ok, server_name, error = current_app.jellyfin_service.connect(server_url, api_key)
-    if not ok:
-        return jsonify(error=error), 400
-
-    libs, lib_err = current_app.jellyfin_service.fetch_libraries()
-    if lib_err:
-        return jsonify(connected=False, error=lib_err), 502
-    libraries = libs or []
+    server_name, libraries, error = current_app.jellyfin_service.preview_connection(server_url, api_key)
+    if error:
+        if not server_name:
+            return jsonify(error=error), 400
+        return jsonify(connected=False, error=error), 502
 
     return jsonify(
         connected=True,
         serverName=server_name,
-        libraries=libraries,
+        libraries=libraries or [],
     )
 
 

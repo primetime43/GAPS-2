@@ -30,23 +30,23 @@ def connect_manual():
 
 @plex_bp.route('/fetch-servers', methods=['POST'])
 def fetch_servers():
-    servers, token = current_app.plex_service.fetch_servers()
+    servers, _ = current_app.plex_service.fetch_servers()
     if not servers:
-        return jsonify({'message': 'User is not authenticated', 'servers': [], 'token': None})
+        return jsonify({'message': 'User is not authenticated', 'servers': []})
     # Include connection URLs for each server so the UI can show them immediately
     server_connections = {}
     for name in servers:
         server_connections[name] = current_app.plex_service.get_connections(name)
-    return jsonify(servers=servers, token=token, serverConnections=server_connections)
+    return jsonify(servers=servers, serverConnections=server_connections)
 
 
 @plex_bp.route('/libraries/<path:server_name>', methods=['GET'])
 def fetch_libraries(server_name):
-    libraries, token, error = current_app.plex_service.fetch_libraries(server_name, request.args.get('serverUrl'))
+    libraries, _, error = current_app.plex_service.fetch_libraries(server_name, request.args.get('serverUrl'))
     connections = current_app.plex_service.get_connections(server_name)
     if error:
         return jsonify(error=error, connections=connections), 404
-    return jsonify(libraries=libraries, token=token, connections=connections)
+    return jsonify(libraries=libraries, connections=connections)
 
 
 @plex_bp.route('/save-data', methods=['POST'])
@@ -84,13 +84,13 @@ def get_active_server():
     try:
         result = current_app.plex_service.get_active_server()
         if result:
-            return jsonify(**result)
+            return jsonify(server=result['server'], libraries=result.get('libraries', []), hasToken=bool(result.get('token')))
         # No server configured is a normal state, not an error — return 200 with
         # a null server so callers (the active-server probe, settings) don't log
         # a 404.
         return jsonify(server=None)
-    except Exception as e:
-        return jsonify(error=str(e)), 500
+    except Exception:
+        return jsonify(error='Could not read the active Plex server.'), 500
 
 
 @plex_bp.route('/active-server', methods=['DELETE'])

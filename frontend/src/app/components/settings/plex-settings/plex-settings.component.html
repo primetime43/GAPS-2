@@ -68,12 +68,6 @@
       </div>
 
       <!-- Token -->
-      <div class="token-row mt-2" *ngIf="plexToken">
-        <a class="text-muted token-toggle" (click)="togglePlexTokenVisibility(); $event.stopPropagation()">
-          {{ (tokenVisible ? 'plex.hideToken' : 'plex.showToken') | translate }}
-        </a>
-        <code *ngIf="tokenVisible" class="token-value">{{ plexToken }}</code>
-      </div>
 
       <!-- Actions -->
       <div class="active-server-actions mt-3">
@@ -201,12 +195,6 @@
       <ng-container *ngTemplateOutlet="availableLibraries"></ng-container>
 
       <!-- Token (collapsible) -->
-      <div class="token-row mb-3" *ngIf="plexToken">
-        <a class="text-muted token-toggle" (click)="togglePlexTokenVisibility()">
-          {{ (tokenVisible ? 'plex.hideToken' : 'plex.showToken') | translate }}
-        </a>
-        <code *ngIf="tokenVisible" class="token-value">{{ plexToken }}</code>
-      </div>
 
       <!-- Save -->
       <button *ngIf="librariesLoaded" class="btn btn-success" (click)="setAsActive()" [disabled]="isLoading">

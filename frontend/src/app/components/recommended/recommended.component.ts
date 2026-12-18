@@ -3,21 +3,24 @@ import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, map, skip, switchMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
-import { ActiveServerService } from '../../services/active-server.service';
+import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
 import { RecommendationService, ScanProgress } from '../../services/recommendation.service';
 import { TvdbService, TvdbScanProgress, TvdbCustomList } from '../../services/tvdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { MediaLibrary } from '../../models/media-server.model';
-import { PreferencesService, MissingFilters } from '../../services/preferences.service';
+import { PreferencesService, MissingFilters, MissingSortKey, UserPreferences } from '../../services/preferences.service';
 import { ExportService, ExportFormat } from '../../services/export.service';
 import { RadarrService } from '../../services/radarr.service';
 import { SonarrService } from '../../services/sonarr.service';
-import { GapViewService, GapSortKey, RatingSource, SortDirection } from '../../services/gap-view.service';
+import { GapViewService, RatingSource, SortDirection } from '../../services/gap-view.service';
 import { ImdbRatingsLoader } from '../../services/imdb-ratings-loader';
 import { ScanHistoryService } from '../../services/scan-history.service';
+import { ScanLibrarySelectionService } from '../../services/scan-library-selection.service';
 import { TmdbService, TmdbGenre } from '../../services/tmdb/tmdb.service';
 import { environment } from '../../../environments/environment';
+import { I18nService } from '../../services/i18n.service';
+import { DISCOVERY_SORT_OPTIONS } from '../discovery-header/discovery-header.component';
 
 type MediaType = 'movie' | 'tv';
 // "Downloaders" — the *arr integration a gap can be sent to. Movies → Radarr,
@@ -39,6 +42,15 @@ interface GapGroup {
   gaps: Gap[];
 }
 
+interface CompletedScan {
+  libraries: string[];
+  gaps: Gap[];
+  totalOwned: number;
+  routingLibraries: string[];
+  completedAt: string | null;
+  ratingFilterComplete: boolean;
+}
+
 interface UnifiedProgress {
   label: string;        // main status line ("Checking your shows... 120 / 658")
   percent: number;      // 0–100 for the current phase
@@ -47,14 +59,18 @@ interface UnifiedProgress {
   groupsLabel: string;  // "collections found" | "franchises found"
 }
 
-const RESULT_VIEW_KEY = 'gaps-missing-movies-result-view';
+const RESULT_VIEW_KEYS: Record<MediaType, string> = {
+  movie: 'gaps-missing-movies-result-view',
+  tv: 'gaps-missing-tv-result-view',
+};
+type ResultView = 'cards' | 'table';
 
 // Per-integration behavior for the generic "send to *arr" plumbing.
 interface DownloaderDef {
   label: string;
   addHint: string;
   getConfig: () => Observable<any>;
-  ownedIds: () => Observable<number[]>;
+  ownedKeys: () => Observable<string[]>;
   add: (gap: Gap) => Observable<any>;
   eligible: (gap: Gap) => boolean;
 }
@@ -81,8 +97,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   selectedLibraries: string[] = [];
   items: BrowseItem[] = [];
   itemFilter = '';
-  // Primary owned/missing selector plus the TV-only "show future" toggle.
-  // Movie scans discard unreleased gaps before results reach the UI.
+  // The saved future-release filter remains relevant to movie results.
   view: 'all' | 'owned' | 'missing' = 'all';
   showFuture = true;
   // Reversible movie result filters; zero means no minimum.
@@ -100,7 +115,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   currentPage = 1;
   searchFilter = '';
   resultLibrary = '';
-  resultView: 'cards' | 'table' = this.loadResultView();
+  private readonly resultViews: Record<MediaType, ResultView> = {
+    movie: this.loadResultView('movie'),
+    tv: this.loadResultView('tv'),
+  };
+  private readonly openGroups: Record<ResultView, Record<MediaType, Set<string>>> = {
+    cards: { movie: new Set(), tv: new Set() },
+    table: { movie: new Set(), tv: new Set() },
+  };
+  tvResultCount = 0;
   posterPrefetch = false;
   private posterPrefetchTimer?: ReturnType<typeof setTimeout>;
   private posterPrefetchGeneration = 0;
@@ -120,8 +143,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   get imdbRatingsLoaded(): boolean { return this.imdbRatings.loaded; }
   ratingSource: RatingSource = 'tmdb';
 
-  sortBy: GapSortKey = 'default';
+  readonly sortOptions = [
+    ...DISCOVERY_SORT_OPTIONS,
+    { value: 'missingCount', label: 'discovery.sort.missingCount' },
+  ];
+  sortBy: MissingSortKey = 'default';
   sortDirection?: SortDirection;
+  private readonly missingCountsByGroup = new Map<string, number>();
   genreFilter: number | null = null;
   // True once preferences have been loaded and applied; gates saveMissingFilters
   // so early/initial state changes don't clobber the persisted filters.
@@ -174,12 +202,26 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get resultLibraries(): string[] {
-    return [...new Set(this.allGaps.flatMap(gap => gap.libraries || []))].sort();
+    const names = new Set(this.allGaps.flatMap(gap => gap.libraries || []));
+    // Keep zero-result libraries selectable when the scan has library attribution.
+    if (this.mediaType === 'tv' && this.scanMode && names.size) {
+      for (const library of this.savedScanInfo?.libraries ?? this.lastCheckedLibraries) names.add(library);
+    }
+    return [...names].sort();
   }
 
-  setResultView(view: 'cards' | 'table'): void {
+  get resultView(): ResultView {
+    return this.resultViews[this.mediaType];
+  }
+
+  set resultView(view: ResultView) {
+    this.resultViews[this.mediaType] = view;
+  }
+
+  setResultView(view: ResultView): void {
     this.resultView = view;
-    try { localStorage.setItem(RESULT_VIEW_KEY, view); } catch { /* storage can be disabled */ }
+    this.tablePage = 1;
+    try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 
   onPosterError(event: Event, gap: Gap): void {
@@ -203,37 +245,38 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // skip recomputing the window every change-detection cycle.
   private _visibleRef: GapGroup[] | null = null;
   private _visibleLimit = -1;
+  private _visibleOffset = -1;
   private _visibleGroups: GapGroup[] = [];
   private _hasMore = false;
 
   get visibleGroups(): GapGroup[] {
-    if (this.filteredGroups !== this._visibleRef || this.renderLimit !== this._visibleLimit) {
+    const table = this.resultView === 'table';
+    const offset = table ? (this.tablePage - 1) * this.tablePageSize : 0;
+    const limit = offset + (table ? this.tablePageSize : this.renderLimit);
+    if (this.filteredGroups !== this._visibleRef || offset !== this._visibleOffset || limit !== this._visibleLimit) {
       this._visibleRef = this.filteredGroups;
-      this._visibleLimit = this.renderLimit;
+      this._visibleOffset = offset;
+      this._visibleLimit = limit;
       const out: GapGroup[] = [];
-      let shown = 0;
-      let total = 0;
-      for (const group of this.filteredGroups) total += group.gaps.length;
+      let start = 0;
       for (const group of this.filteredGroups) {
-        if (shown >= this.renderLimit) break;
-        const room = this.renderLimit - shown;
-        if (group.gaps.length <= room) {
-          out.push(group);
-          shown += group.gaps.length;
-        } else {
-          // Partially render this group; trackByGroupName keeps the DOM node so
-          // growing the window just appends cards to it.
-          out.push({ ...group, gaps: group.gaps.slice(0, room) });
-          shown += room;
+        if (start >= limit) break;
+        const end = start + group.gaps.length;
+        if (end > offset) {
+          const from = Math.max(0, offset - start);
+          const to = Math.min(group.gaps.length, limit - start);
+          out.push(from === 0 && to === group.gaps.length ? group : { ...group, gaps: group.gaps.slice(from, to) });
         }
+        start = end;
       }
       this._visibleGroups = out;
-      this._hasMore = shown < total;
+      this._hasMore = limit < this.resultEntryCount;
     }
     return this._visibleGroups;
   }
 
   get hasMoreToRender(): boolean {
+    if (this.resultView === 'table') return false;
     this.visibleGroups;  // ensure the window (and _hasMore) is current
     return this._hasMore;
   }
@@ -270,11 +313,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // applyFilter (new scan / filter change).
   private readonly RENDER_CHUNK = 60;
   renderLimit = this.RENDER_CHUNK;
+  readonly tablePageSize = 50;
+  tablePage = 1;
+  resultEntryCount = 0;
   private renderObserver?: IntersectionObserver;
   // Ignored items (TMDB ids for movies, TheTVDB ids for shows — reloaded on toggle)
   ignoredIds: Set<number> = new Set();
   pendingIgnoreGap: Gap | null = null;
-  showIgnored = false;
+  showExclusions = false;
+  exclusionCount = 0;
   selectedItem: BrowseItem | null = null;
   scanMode = false;
   crossCheckLibraries: string[] = [];
@@ -284,8 +331,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   activeServerName = '';
   downloaderLibraries: string[] = [];
 
-  // TheTVDB availability (TV mode)
+  // Selected metadata-provider availability (TV mode)
   tvdbEnabled = false;
+  tvProvider: 'tvdb' | 'tmdb' = 'tvdb';
+  private configuredTvProvider: 'tvdb' | 'tmdb' = 'tvdb';
+  private viewingSavedScan = false;
 
   // UI
   loading = true;
@@ -306,25 +356,68 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Radarr (movies) / Sonarr (TV) send state, keyed by downloader.
   private downloaders: Record<Downloader, {
     enabled: boolean;
-    status: Map<number, SendState>;
-    errors: Map<number, string>;
+    status: Map<string, SendState>;
+    errors: Map<string, string>;
   }> = {
     radarr: { enabled: false, status: new Map(), errors: new Map() },
     sonarr: { enabled: false, status: new Map(), errors: new Map() },
   };
 
-  private completedScans = new Map<string, { gaps: Gap[]; totalOwned: number; routingLibraries: string[]; completedAt: string | null; ratingFilterComplete: boolean }>();
+  private readonly completedScans = new Map<string, CompletedScan>();
+  private defaultLibrary = '';
+  private initializedScanContext = '';
+
+  private get completedScan(): CompletedScan | undefined {
+    return this.completedScans.get(this.scanContextKey());
+  }
 
   get hasCompletedScan(): boolean {
-    return this.completedScans.has(this.scanKey(this.selectedLibraries));
+    return !!this.completedScan;
   }
 
   get canQuickUpdate(): boolean {
-    return this.mediaType === 'movie' && this.hasCompletedScan;
+    const previous = this.completedScan;
+    return this.mediaType === 'movie' && !!previous
+      && this.scanKey(previous.libraries) === this.scanKey(this.selectedLibraries);
   }
 
   get lastCheckedAt(): string | null {
-    return this.completedScans.get(this.scanKey(this.selectedLibraries))?.completedAt ?? null;
+    return this.completedScan?.completedAt ?? null;
+  }
+
+  get lastCheckedLibraries(): string[] {
+    return this.completedScan?.libraries ?? [];
+  }
+
+  get freshScanMessage(): string {
+    const provider = this.mediaType === 'tv' && this.tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB';
+    return this.i18n.translate(
+      this.mediaType === 'tv' ? 'recommended.fullRescanTvMessage' : 'recommended.fullRescanMovieMessage',
+      { provider },
+    );
+  }
+
+  get resultsTitle(): string {
+    if (this.selectedItem) {
+      const key = this.mediaType === 'movie'
+        ? 'recommended.collectionFor'
+        : this.tvProvider === 'tmdb' ? 'recommended.recommendationsFor' : 'recommended.franchiseFor';
+      return this.i18n.translate(key, {
+        title: this.selectedItem.name,
+        year: this.selectedItem.year,
+      });
+    }
+    return this.i18n.translate(
+      this.mediaType === 'tv' ? 'recommended.foundMissingShows' : 'recommended.foundMissingMovies',
+      { count: this.missingCount },
+    );
+  }
+
+  browseItemAriaLabel(item: BrowseItem): string {
+    const key = this.mediaType === 'movie'
+      ? 'recommended.checkCollectionAria'
+      : this.tvProvider === 'tmdb' ? 'recommended.checkRecommendationsAria' : 'recommended.checkFranchiseAria';
+    return this.i18n.translate(key, { title: item.name });
   }
 
   get scanDisabled(): boolean {
@@ -339,14 +432,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   showScanResults(): void {
+    this.restoreConfiguredTvProvider();
     this.clearResults();
-    this.tryRestoreScanForCurrentSelection();
+    this.restoreCompletedScan();
   }
 
   browseLibrary(): void {
+    this.restoreConfiguredTvProvider();
     this.clearResults();
     // Dashboard and history links can open results without loading the library.
-    if (!this.items.length && !this.loadingItems) this.loadItems(false);
+    if (!this.items.length && !this.loadingItems) this.loadItems();
   }
   private pollSub: Subscription | null = null;
   private destroy$ = new Subject<void>();
@@ -385,8 +480,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     private gapView: GapViewService,
     private tmdbService: TmdbService,
     private scanHistoryService: ScanHistoryService,
+    private i18n: I18nService,
     private router: Router,
     private zone: NgZone,
+    private scanLibraries: ScanLibrarySelectionService,
   ) {}
 
   ngOnInit(): void {
@@ -443,24 +540,27 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       return;
     }
     const scanId = qp['scan'];
-    if (!scanId) return;
-    this.pendingSavedScanId = scanId;
     const type = qp['type'];
-    if (type === 'tv' || type === 'movie') this.mediaType = type;
+    if (scanId) {
+      this.pendingSavedScanId = scanId;
+      if (type === 'tv' || type === 'movie') this.mediaType = type;
+    } else if (type === 'tv' || type === 'movie') {
+      if (this.hasServer) this.setMediaType(type, false);
+      else this.mediaType = type;
+    }
   }
 
   private pendingLatestScan = false;
 
   private loadLatestScan(): void {
+    this.initializedScanContext = this.scanContextKey();
     this.loadingGaps = true;
     this.scanMode = true;
     this.view = 'missing';
     this.genreFilter = null;
-    const progress$: Observable<ScanProgress | TvdbScanProgress> = this.mediaType === 'tv'
-      ? this.tvdb.getScanProgress() : this.recommendationService.getScanProgress();
-    progress$.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
+    this.getScanProgress().pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       next: progress => {
-        this.selectedLibraries = (progress.libraries || []).filter(name => this.libraries.some(lib => lib.title === name));
+        this.restoreLibrarySelection(progress.libraries || []);
         // Progress has no server identity, so do not infer downloader mappings.
         this.downloaderLibraries = [];
         if (progress.status === 'scanning') {
@@ -470,14 +570,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         }
         this.loadingGaps = false;
         if (progress.status === 'done') {
-          this.allGaps = this.normalizeGaps(progress.gaps || []);
-          this.totalOwned = progress.total_owned;
-          this.applyFilter();
-          this.cacheCompletedScan(progress.libraries || [], this.allGaps, progress.total_owned, progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete);
+          this.rememberScanProgress(progress, progress.libraries || []);
+          this.restoreCompletedScan();
         } else {
           this.scanMode = false;
-          this.errorMessage = progress.status === 'error' ? (progress.error || 'Scan failed.')
+          const message = progress.status === 'error' ? (progress.error || 'Scan failed.')
             : progress.status === 'cancelled' ? 'The scan was cancelled.' : 'No scan results yet. Select libraries to run a scan.';
+          this.loadCompletedResults(message);
         }
       },
       error: () => {
@@ -497,20 +596,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  setMediaType(type: MediaType): void {
+  setMediaType(type: MediaType, loadResults = true): void {
     if (this.mediaType === type) return;
-    // Cancel any in-flight scan for the current media type so it doesn't keep
-    // running on the backend after we switch away from it.
-    if (this.loadingGaps && this.scanMode) {
-      const cancel$ = this.mediaType === 'tv'
-        ? this.tvdb.cancelScan()
-        : this.recommendationService.cancelScan();
-      cancel$.subscribe({ next: () => {}, error: () => {} });
-    }
+    this.viewingSavedScan = false;
+    this.tvProvider = this.configuredTvProvider;
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.mediaChanged$.next();
     this.mediaType = type;
+    this.showExclusions = false;
     this.showAdvanced = false;
     this.showFreshScanConfirm = false;
     this.downloaderLibraries = [];
@@ -537,8 +631,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.availableGenres = [];
     // Keep the remembered filters in step with the cleared genre.
     this.saveMissingFilters();
-    this.loadIgnored();
     this.applyLibraryFilter();
+    if (loadResults) {
+      this.loadIgnored();
+      if (this.hasServer) this.loadCompletedResults();
+    }
   }
 
   private isTvLibrary(lib: MediaLibrary): boolean {
@@ -547,17 +644,18 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   // -- Context / init --
 
-  private loadContext(autoSelectLibrary: boolean): void {
-    this.loadIgnored();
-    this.refreshDownloaderStatus('radarr');
-    this.refreshDownloaderStatus('sonarr');
-    this.tvdb.getConfig().pipe(catchError(() => of(null))).subscribe(cfg => {
-      this.tvdbEnabled = !!(cfg && cfg.enabled);
-    });
+  private contextLoad?: Subscription;
 
-    this.preferencesService.load().pipe(
-      catchError(() => of(null))
-    ).subscribe((prefs) => {
+  private loadContext(autoSelectLibrary: boolean): void {
+    this.contextLoad?.unsubscribe();
+    this.downloaderStatusRequested.clear();
+    this.contextLoad = forkJoin({
+      cfg: this.tvdb.getConfig().pipe(catchError(() => of(null))),
+      prefs: this.preferencesService.load().pipe(catchError(() => of(null))),
+      active: this.activeServerService.getActive(),
+    }).pipe(takeUntil(this.destroy$)).subscribe(({ cfg, prefs, active }) => {
+      this.tvdbEnabled = !!(cfg && (cfg.selected_enabled ?? cfg.enabled));
+      this.setConfiguredTvProvider(prefs?.tvMetadataProvider ?? cfg?.provider ?? this.configuredTvProvider);
       if (prefs) {
         this.itemsPerPage = prefs.moviesPerPage || 50;
         this.view = prefs.hideOwnedByDefault ? 'missing' : 'all';
@@ -586,38 +684,56 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       // Enable persistence only after the initial state is applied, so the
       // assignments above don't trigger a save that overwrites the saved value.
       this.filtersLoaded = true;
-      this.detectActiveServer(prefs, autoSelectLibrary);
+      this.loadIgnored();
+      this.applyActiveServer(active, prefs, autoSelectLibrary);
     });
   }
 
+  private ignoredRequest = 0;
+
   private loadIgnored(): void {
+    const request = ++this.ignoredRequest;
+    const mediaType = this.mediaType;
+    const provider = this.tvProvider;
     this.ignoredIds = new Set();
-    const src$ = this.mediaType === 'tv' ? this.tvdb.getIgnored() : this.recommendationService.getIgnored();
+    const src$ = mediaType === 'tv' ? this.tvdb.getIgnored(provider) : this.recommendationService.getIgnored();
     src$.pipe(catchError(() => of([])), takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe(ids => {
+      if (request !== this.ignoredRequest || this.mediaType !== mediaType
+          || (mediaType === 'tv' && this.tvProvider !== provider)) return;
       this.ignoredIds = new Set(ids);
       this.applyFilter();
     });
   }
 
+  private setConfiguredTvProvider(provider: 'tvdb' | 'tmdb'): void {
+    this.configuredTvProvider = provider;
+    if (!this.viewingSavedScan) this.tvProvider = provider;
+  }
+
+  private restoreConfiguredTvProvider(): void {
+    this.viewingSavedScan = false;
+    if (this.tvProvider === this.configuredTvProvider) return;
+    this.tvProvider = this.configuredTvProvider;
+    if (this.mediaType === 'tv') this.loadIgnored();
+  }
+
   private allServerLibraries: MediaLibrary[] = [];
 
-  private detectActiveServer(prefs: any, autoSelectLibrary: boolean): void {
-    this.activeServerService.getActive().subscribe((active) => {
-      if (active) {
-        this.hasServer = true;
-        this.activeSource = active.source;
-        this.activeServerName = active.server;
-        this.allServerLibraries = active.libraries;
-        this.applyLibraryFilter();
-        this.finishInitialization(prefs, autoSelectLibrary);
-      } else {
-        this.hasServer = false;
-        this.activeServerName = '';
-        this.allServerLibraries = [];
-        this.libraries = [];
-        this.loading = false;
-      }
-    });
+  private applyActiveServer(active: ActiveServer | null, prefs: UserPreferences | null, autoSelectLibrary: boolean): void {
+    if (active) {
+      this.hasServer = true;
+      this.activeSource = active.source;
+      this.activeServerName = active.server;
+      this.allServerLibraries = active.libraries;
+      this.applyLibraryFilter();
+      this.finishInitialization(prefs, autoSelectLibrary);
+    } else {
+      this.hasServer = false;
+      this.activeServerName = '';
+      this.allServerLibraries = [];
+      this.libraries = [];
+      this.loading = false;
+    }
   }
 
   private applyLibraryFilter(): void {
@@ -627,6 +743,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private finishInitialization(prefs: any, autoSelectLibrary: boolean): void {
+    this.defaultLibrary = prefs?.defaultLibrary ?? '';
     if (this.pendingLatestScan) {
       this.pendingLatestScan = false;
       this.loading = false;
@@ -644,55 +761,63 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     }
 
     if (this.scanProgress || this.selectedItem) {
-      if (autoSelectLibrary) this.applyDefaultLibrary(prefs);
       this.loading = false;
       return;
     }
 
-    if (!autoSelectLibrary) {
+    if (!autoSelectLibrary && this.initializedScanContext === this.scanContextKey()) {
       this.loading = false;
       return;
     }
+    this.clearResults();
+    this.itemsChanged$.next();
+    this.items = [];
+    this.loadCompletedResults();
+  }
 
-    // Restore the last movie scan on first load (movies only — TV re-scans are cheap).
-    if (this.mediaType !== 'movie') {
-      this.applyDefaultLibrary(prefs);
-      this.loading = false;
-      return;
-    }
-
-    this.recommendationService.getScanProgress().pipe(
-      catchError(() => of(null))
-    ).subscribe((progress) => {
-      const validScan = !!(progress && progress.status === 'done');
-      const scanLibs = validScan ? (progress!.libraries || []) : [];
-
-      if (scanLibs.length && this.libraries.some(l => scanLibs.includes(l.title))) {
-        this.selectedLibraries = scanLibs.filter((l: string) => this.libraries.some(x => x.title === l));
+  private loadCompletedResults(noResultsMessage = ''): void {
+    this.initializedScanContext = this.scanContextKey();
+    this.restoreLibrarySelection(this.lastCheckedLibraries);
+    if (this.hasCompletedScan) this.restoreCompletedScan();
+    this.getScanProgress(true).pipe(
+      catchError(() => of(null)),
+      takeUntil(this.resultsChanged$),
+      takeUntil(this.destroy$),
+    ).subscribe(progress => {
+      if (progress?.status === 'done') {
+        if (!this.hasCompletedScan || progress.completed_at !== this.lastCheckedAt) {
+          // Restored scans lack server identity. Keep downloader auto-routing off.
+          this.downloaderLibraries = [];
+          this.rememberScanProgress(progress, progress.libraries || []);
+        }
+        this.restoreLibrarySelection(this.lastCheckedLibraries);
+        this.restoreCompletedScan();
+      } else if (!this.hasCompletedScan) {
         this.loadItems();
-      } else {
-        this.applyDefaultLibrary(prefs);
-      }
-
-      if (validScan) {
-        // Persisted progress has no server identity, so do not infer a mapping
-        // from a different server that happens to have the same library names.
-        this.downloaderLibraries = [];
-        this.allGaps = this.normalizeGaps(progress!.gaps);
-        this.totalOwned = progress!.total_owned;
-        this.scanMode = true;
-        this.applyFilter();
-        this.cacheCompletedScan(scanLibs, this.allGaps, progress!.total_owned, progress!.completed_at, !!progress!.rating_filter_complete);
+        this.errorMessage = noResultsMessage;
       }
       this.loading = false;
     });
   }
 
-  private applyDefaultLibrary(prefs: any): void {
-    if (prefs?.defaultLibrary && this.libraries.some(l => l.title === prefs.defaultLibrary)) {
-      this.selectedLibraries = [prefs.defaultLibrary];
-      this.loadItems();
-    }
+  private restoreLibrarySelection(fallback: string[]): void {
+    const available = new Set(this.libraries.map(library => library.title));
+    const draft = this.scanLibraries.read(this.mediaType, this.activeSource, this.activeServerName);
+    const previous = fallback.filter(library => available.has(library));
+    this.selectedLibraries = draft === null
+      ? (previous.length ? previous : (available.has(this.defaultLibrary) ? [this.defaultLibrary] : []))
+      : draft.filter(library => available.has(library));
+  }
+
+  private getScanProgress(completed = false): Observable<ScanProgress | TvdbScanProgress> {
+    return this.mediaType === 'tv'
+      ? this.tvdb.getScanProgress(this.tvProvider, completed)
+      : this.recommendationService.getScanProgress(completed);
+  }
+
+  private rememberScanProgress(progress: ScanProgress | TvdbScanProgress, libraries: string[]): void {
+    this.cacheCompletedScan(libraries, this.normalizeGaps(progress.gaps || []), progress.total_owned,
+      progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete);
   }
 
   /**
@@ -703,6 +828,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
    * aren't stored), so the Owned toggle reads 0.
    */
   private loadSavedScan(id: string): void {
+    this.viewingSavedScan = true;
+    this.stopPolling();
+    this.scanProgress = null;
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.items = [];
@@ -717,18 +845,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     this.scanHistoryService.getGaps(id).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       next: (resp) => {
+        let reloadIgnored = false;
         if ((resp.mediaType === 'tv' || resp.mediaType === 'movie') && resp.mediaType !== this.mediaType) {
           this.mediaType = resp.mediaType;
           this.mediaChanged$.next();
           this.pendingIgnoreGap = null;
           this.applyLibraryFilter();
-          this.loadIgnored();
+          reloadIgnored = true;
         }
-        // Reflect the scan's libraries in the toolbar (browse list stays empty
-        // until a library is (re)selected — this is a read-only view of results).
-        this.selectedLibraries = (resp.libraries || []).filter(
-          l => this.libraries.some(x => x.title === l),
-        );
+        if (resp.mediaType === 'tv' && resp.provider && resp.provider !== this.tvProvider) {
+          this.tvProvider = resp.provider;
+          reloadIgnored = true;
+        }
+        if (reloadIgnored) this.loadIgnored();
+        this.initializedScanContext = this.scanContextKey();
+        this.restoreLibrarySelection(this.hasCompletedScan ? this.lastCheckedLibraries : resp.libraries || []);
         this.savedScanInfo = { timestamp: resp.timestamp, libraries: resp.libraries || [] };
         this.ratingFilterComplete = this.mediaType === 'tv' || !!resp.rating_filter_complete;
         this.downloaderLibraries = [];
@@ -743,6 +874,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.loadingGaps = false;
         this.scanMode = false;
         this.savedScanInfo = null;
+        this.restoreConfiguredTvProvider();
       },
     });
   }
@@ -750,18 +882,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // -- Library selection / browse --
 
   /** Load the browse list for the selected libraries, merged and de-duplicated. */
-  loadItems(restoreScan = true): void {
-    this.downloaderLibraries = [...this.selectedLibraries];
+  loadItems(): void {
     this.itemsChanged$.next();
-    this.cancelResultRequests();
     this.items = [];
     this.itemFilter = '';
-    this.allGaps = [];
-    this.collectionGroups = [];
-    this.filteredGroups = [];
-    this.selectedItem = null;
-    this.scanMode = false;
-    this.savedScanInfo = null;
     this.errorMessage = '';
     this.currentPage = 1;
 
@@ -770,9 +894,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (restoreScan) this.tryRestoreScanForCurrentSelection();
-
-    this.loadingItems = !this.scanMode;
+    this.loadingItems = true;
     const loads = this.selectedLibraries.map(lib => this.mediaType === 'tv'
       ? this.libraryService.getShows(lib, this.activeSource)
       : this.libraryService.getMovies(lib, this.activeSource));
@@ -810,12 +932,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return out;
   }
 
-  private tryRestoreScanForCurrentSelection(): void {
-    const key = this.scanKey(this.selectedLibraries);
-    if (!key) return;
-    const cached = this.completedScans.get(key);
+  private restoreCompletedScan(): void {
+    const cached = this.completedScan;
     if (!cached) return;
     this.allGaps = cached.gaps;
+    this.savedScanInfo = null;
     this.ratingFilterComplete = cached.ratingFilterComplete;
     this.downloaderLibraries = [...cached.routingLibraries];
     this.totalOwned = cached.totalOwned;
@@ -824,15 +945,24 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private cacheCompletedScan(libraries: string[], gaps: Gap[], totalOwned: number, completedAt: string | null = null, ratingFilterComplete = true): void {
-    const key = this.scanKey(libraries);
-    if (!key) return;
-    this.ratingFilterComplete = ratingFilterComplete;
-    this.completedScans.set(key, { gaps, totalOwned, routingLibraries: [...this.downloaderLibraries], completedAt, ratingFilterComplete });
+    this.completedScans.set(this.scanContextKey(), {
+      libraries: [...libraries], gaps, totalOwned, routingLibraries: [...this.downloaderLibraries],
+      completedAt, ratingFilterComplete,
+    });
+  }
+
+  private scanContext(): string[] {
+    const identity: string[] = [this.activeSource, this.activeServerName, this.mediaType];
+    if (this.mediaType === 'tv') identity.push(this.tvProvider);
+    return identity;
+  }
+
+  private scanContextKey(): string {
+    return JSON.stringify(this.scanContext());
   }
 
   private scanKey(libraries: string[]): string {
-    if (!libraries?.length) return '';
-    return JSON.stringify([this.activeSource, this.activeServerName, this.mediaType, [...libraries].sort()]);
+    return JSON.stringify([...this.scanContext(), [...libraries].sort()]);
   }
 
   toggleLibrarySelection(libTitle: string): void {
@@ -843,7 +973,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     } else {
       this.selectedLibraries.push(libTitle);
     }
-    // The browse list, scan set, and ownership all follow the selection.
+    this.scanLibraries.save(this.mediaType, this.activeSource, this.activeServerName, this.selectedLibraries);
+    if (this.scanMode || this.selectedItem) {
+      this.itemsChanged$.next();
+      this.items = [];
+      this.loadingItems = false;
+      return;
+    }
     this.loadItems();
   }
 
@@ -876,6 +1012,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private startScan(freshScan: boolean, incremental = false): void {
+    this.restoreConfiguredTvProvider();
     this.showAdvanced = false;
     this.cancelResultRequests();
     this.freshScanActive = freshScan;
@@ -884,8 +1021,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.savedScanInfo = null;
     this.selectedItem = null;
     this.loadingGaps = true;
-    this.allGaps = [];
-    this.collectionGroups = [];
     this.scanProgress = null;
     this.errorMessage = '';
 
@@ -894,6 +1029,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     if (this.mediaType === 'tv') {
       this.tvdb.startScan({
+        provider: this.tvProvider,
         source: this.activeSource,
         libraryNames: scanLibraries,
         showExisting: true,
@@ -901,8 +1037,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       }).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: () => this.startPolling(scanLibraries),
         error: (err) => {
-          this.errorMessage = err.error?.error || 'Failed to start scan.';
-          this.loadingGaps = false;
+          this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
         }
       });
       return;
@@ -917,8 +1052,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.startPolling(scanLibraries);
       },
       error: err => {
-        this.errorMessage = err.error?.error || 'Failed to start scan.';
-        this.loadingGaps = false;
+        this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
       },
     });
   }
@@ -928,7 +1062,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.pollSub = timer(0, this.mediaType === 'tv' ? 1500 : 1000).pipe(
       takeUntil(this.destroy$),
       switchMap(() => this.mediaType === 'tv'
-        ? this.tvdb.getScanProgress()
+        ? this.tvdb.getScanProgress(this.tvProvider)
         : this.recommendationService.getScanProgress()),
     ).subscribe({
         next: (progress: any) => {
@@ -936,42 +1070,39 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
           if (progress.status === 'done') {
             this.stopPolling();
-            this.allGaps = this.normalizeGaps(progress.gaps);
-            this.totalOwned = progress.total_owned;
-            this.applyFilter();
             this.loadingGaps = false;
             this.scanProgress = null;
             const scanLibs = progress.libraries?.length ? progress.libraries : [...scanLibraries];
-            this.cacheCompletedScan(scanLibs, this.allGaps, progress.total_owned, progress.completed_at, this.mediaType === 'tv' || !!progress.rating_filter_complete);
+            this.rememberScanProgress(progress, scanLibs);
+            this.restoreCompletedScan();
           } else if (progress.status === 'error') {
-            this.stopPolling();
-            this.errorMessage = progress.error || 'Scan failed.';
-            this.loadingGaps = false;
-            this.scanProgress = null;
+            this.finishUnsuccessfulScan(progress.error || 'Scan failed.');
           } else if (progress.status === 'cancelled' || progress.status === 'idle') {
-            this.stopPolling();
-            this.loadingGaps = false;
-            this.scanProgress = null;
-            this.scanMode = false;
+            this.finishUnsuccessfulScan('');
           }
         },
         error: () => {
-          this.stopPolling();
-          this.loadingGaps = false;
-          this.scanProgress = null;
-          this.errorMessage = 'Lost connection while checking scan progress. The scan may still be running.';
+          this.finishUnsuccessfulScan('Lost connection while checking scan progress. The scan may still be running.');
         }
       });
   }
 
   stopScan(): void {
     this.cancelResultRequests();
-    const cancel$ = this.mediaType === 'tv' ? this.tvdb.cancelScan() : this.recommendationService.cancelScan();
+    const cancel$ = this.mediaType === 'tv'
+      ? this.tvdb.cancelScan(this.tvProvider)
+      : this.recommendationService.cancelScan();
     cancel$.subscribe({ next: () => {}, error: () => {} });
+    this.finishUnsuccessfulScan('');
+  }
+
+  private finishUnsuccessfulScan(message: string): void {
     this.stopPolling();
     this.loadingGaps = false;
     this.scanProgress = null;
     this.scanMode = false;
+    this.restoreCompletedScan();
+    this.errorMessage = message;
   }
 
   private stopPolling(): void {
@@ -996,7 +1127,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         percent,
         currentLabel: phase === 'shows' ? (p.current_show || '') : '',
         groupsFound: p.franchises_found || 0,
-        groupsLabel: 'franchises found',
+        groupsLabel: this.i18n.translate(this.tvProvider === 'tmdb'
+          ? 'recommended.recommendationGroupsChecked'
+          : 'recommended.franchisesFound'),
       };
     }
 
@@ -1057,14 +1190,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.downloaderLibraries = [...this.selectedLibraries];
 
     if (this.mediaType === 'tv') {
-      const tvdbId = this.selectedItem.tvdbId;
-      if (typeof tvdbId !== 'number') {
-        this.errorMessage = `"${this.selectedItem.name}" has no TheTVDB ID, so its franchise can't be looked up.`;
+      const providerId = this.tvProvider === 'tmdb' ? this.selectedItem.tmdbId : this.selectedItem.tvdbId;
+      if (typeof providerId !== 'number') {
+        const providerName = this.tvProvider === 'tmdb' ? 'TMDB' : 'TheTVDB';
+        this.errorMessage = this.i18n.translate('recommended.missingProviderId', {
+          title: this.selectedItem.name,
+          provider: providerName,
+        });
         this.loadingGaps = false;
         return;
       }
       const libs = [...this.selectedLibraries];
-      this.tvdb.getShowGaps(tvdbId, libs, true, this.activeSource, this.selectedTvListId)
+      const request = this.tvProvider === 'tmdb'
+        ? this.tvdb.getShowGaps(providerId, libs, true, this.activeSource, null, 'tmdb')
+        : this.tvdb.getShowGaps(providerId, libs, true, this.activeSource, this.selectedTvListId);
+      request
         .pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: (result) => {
           this.customTvLists = result.customLists;
@@ -1111,17 +1251,25 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (!Array.isArray(raw)) return [];
     if (this.mediaType === 'tv') {
       return raw.map(g => ({
-        id: g.tvdbId,
+        id: this.tvProvider === 'tmdb' ? g.tmdbId : g.tvdbId,
         name: g.name,
         year: g.year,
         releaseDate: g.releaseDate,
         posterUrl: g.posterUrl ?? null,
         overview: g.overview || '',
-        groupName: g.franchiseName || 'Unknown franchise',
+        groupName: this.tvProvider === 'tmdb'
+          ? this.tmdbRecommendationGroup(g)
+          : (g.franchiseName || 'Unknown franchise'),
         owned: !!g.owned,
-        externalUrl: g.slug ? `https://thetvdb.com/series/${g.slug}` : `https://thetvdb.com/dereferrer/series/${g.tvdbId}`,
+        externalUrl: this.tvProvider === 'tmdb'
+          ? `https://www.themoviedb.org/tv/${g.tmdbId}`
+          : g.slug ? `https://thetvdb.com/series/${g.slug}` : `https://thetvdb.com/dereferrer/series/${g.tvdbId}`,
         radarrEligible: false,
-        sonarrEligible: !!g.tvdbId,
+        sonarrEligible: !!g.tvdbId || (this.tvProvider === 'tmdb' && !!g.tmdbId),
+        tmdbId: g.tmdbId,
+        tvdbId: g.tvdbId,
+        imdbId: g.imdbId,
+        libraries: Array.isArray(g.libraries) ? g.libraries : [],
       }));
     }
     return raw.map(g => ({
@@ -1142,6 +1290,18 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       popularity: g.popularity || 0,
       libraries: Array.isArray(g.libraries) ? g.libraries : [],
     }));
+  }
+
+  private tmdbRecommendationGroup(gap: any): string {
+    let source = gap.recommendationSource;
+    // Preserve grouping for scans saved before recommendationSource was added.
+    if (!source && typeof gap.franchiseName === 'string'
+        && gap.franchiseName.startsWith('Recommended from ')) {
+      source = gap.franchiseName.slice('Recommended from '.length);
+    }
+    return source
+      ? this.i18n.translate('recommended.recommendedFrom', { title: source })
+      : this.i18n.translate('recommended.tmdbRecommendations');
   }
 
   /** Build the poster/title link for a movie, honoring the IMDb preference. */
@@ -1185,12 +1345,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   // -- Filters --
 
-  onFilterChange(): void {
-    this.applyFilter();
-    this.saveMissingFilters();
+  /** Sort/genre dropdown change: re-filter and remember the choice. */
+  setResultSort(sort: MissingSortKey): void {
+    if (sort === 'missingCount' && this.sortBy !== sort) this.sortDirection = undefined;
+    this.sortBy = sort;
+    this.onResultFilterChange();
   }
 
-  /** Sort/genre dropdown change: re-filter and remember the choice. */
   onResultFilterChange(): void {
     this.applyFilter();
     this.saveMissingFilters();
@@ -1223,6 +1384,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   setView(view: 'all' | 'owned' | 'missing'): void {
+    this.showExclusions = false;
     this.view = view;
     this.applyFilter();
     this.saveMissingFilters();
@@ -1330,8 +1492,25 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // handed to a per-group action may hold only the visible slice of cards. These
   // resolve the full group by name so "Ignore All" etc. act on the whole group.
   private groupByName = new Map<string, GapGroup>();
-  private fullGroupOf(group: GapGroup): GapGroup {
+  fullGroupOf(group: GapGroup): GapGroup {
     return this.groupByName.get(group.name) ?? group;
+  }
+
+  groupPosterUrl(group: GapGroup): string | null {
+    return group.gaps.find(gap => gap.posterUrl)?.posterUrl ?? null;
+  }
+
+  missingTitlesInGroup(group: GapGroup): number {
+    return this.missingCountsByGroup.get(group.name) ?? 0;
+  }
+
+  isGroupOpen(group: GapGroup): boolean {
+    return this.openGroups[this.resultView][this.mediaType].has(group.name);
+  }
+
+  toggleGroup(group: GapGroup): void {
+    const open = this.openGroups[this.resultView][this.mediaType];
+    if (!open.delete(group.name)) open.add(group.name);
   }
 
   ignoreCollection(group: GapGroup, event: Event): void {
@@ -1369,16 +1548,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private ignoreAdd(id: number) {
-    return this.mediaType === 'tv' ? this.tvdb.addIgnored(id) : this.recommendationService.addIgnored(id);
+    return this.mediaType === 'tv' ? this.tvdb.addIgnored(id, this.tvProvider) : this.recommendationService.addIgnored(id);
   }
   private ignoreAddBulk(ids: number[]) {
-    return this.mediaType === 'tv' ? this.tvdb.addIgnoredBulk(ids) : this.recommendationService.addIgnoredBulk(ids);
+    return this.mediaType === 'tv' ? this.tvdb.addIgnoredBulk(ids, this.tvProvider) : this.recommendationService.addIgnoredBulk(ids);
   }
   private ignoreRemove(id: number) {
-    return this.mediaType === 'tv' ? this.tvdb.removeIgnored(id) : this.recommendationService.removeIgnored(id);
+    return this.mediaType === 'tv' ? this.tvdb.removeIgnored(id, this.tvProvider) : this.recommendationService.removeIgnored(id);
   }
   private ignoreRemoveBulk(ids: number[]) {
-    return this.mediaType === 'tv' ? this.tvdb.removeIgnoredBulk(ids) : this.recommendationService.removeIgnoredBulk(ids);
+    return this.mediaType === 'tv' ? this.tvdb.removeIgnoredBulk(ids, this.tvProvider) : this.recommendationService.removeIgnoredBulk(ids);
   }
 
   clearResults(): void {
@@ -1463,22 +1642,44 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   applyFilter(): void {
     this.syncImdbResults();
     if (this.resultLibrary && !this.resultLibraries.includes(this.resultLibrary)) this.resultLibrary = '';
-    let filtered = this.allGaps;
-    if (this.mediaType === 'movie' && this.resultLibrary) {
-      filtered = filtered.filter(g => (g.libraries || []).includes(this.resultLibrary));
+    const isTv = this.mediaType === 'tv';
+    const today = new Date().toISOString().slice(0, 10);
+    const matchesLibrary = (g: Gap) => !this.resultLibrary || (g.libraries || []).includes(this.resultLibrary);
+    const matchesDate = (g: Gap) => {
+      if (g.owned) return true;
+      if (!isTv) return this.showFuture || !this.isFutureRelease(g);
+      const firstAired = g.releaseDate?.slice(0, 10) || '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(firstAired)) return firstAired <= today;
+      const year = String(g.year).slice(0, 4);
+      return !/^\d{4}$/.test(year) || year <= today.slice(0, 4);
+    };
+    const query = this.searchFilter.trim().toLowerCase();
+    const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
+      || g.groupName.toLowerCase().includes(query);
+    const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
+    const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id));
+    const represented = new Set(exclusions.map(entry => entry.id));
+    const useTvdb = isTv && this.tvProvider === 'tvdb';
+    const provider = useTvdb ? 'TheTVDB' : 'TMDB';
+    const fallbackGroup = this.i18n.translate('discovery.exclusionsOutsideResults');
+    for (const id of this.ignoredIds) {
+      if (represented.has(id)) continue;
+      exclusions.push({
+        id, name: `${provider} #${id}`, groupName: fallbackGroup, year: '', posterUrl: null, overview: '',
+        owned: false, radarrEligible: false, sonarrEligible: false,
+        externalUrl: useTvdb ? `https://thetvdb.com/dereferrer/series/${id}`
+          : `https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/${id}`,
+      });
     }
-    if (this.view === 'owned') {
+    this.exclusionCount = exclusions.filter(matchesSearch).length;
+    let filtered = scoped.filter(g => !this.ignoredIds.has(g.id));
+    this.tvResultCount = filtered.filter(matchesSearch).length;
+    if (this.showExclusions) {
+      filtered = exclusions;
+    } else if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
       filtered = filtered.filter(g => !g.owned);
-    }
-
-    if (!this.showIgnored) {
-      filtered = filtered.filter(g => !this.ignoredIds.has(g.id));
-    }
-
-    if (!this.showFuture) {
-      filtered = filtered.filter(g => g.owned || !this.isFutureRelease(g));
     }
 
     // Counts respect the genre filter so the headline / view-toggle badges match
@@ -1486,27 +1687,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // while "Missing (N)" still reports the unfiltered total.
     const matchesGenre = (g: Gap) =>
       this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
-    const matchesLibrary = (g: Gap) =>
-      this.mediaType !== 'movie' || !this.resultLibrary || (g.libraries || []).includes(this.resultLibrary);
-    const query = this.searchFilter.trim().toLowerCase();
-    const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
-      || g.groupName.toLowerCase().includes(query);
-
-    this.ownedCount = this.allGaps.filter(g => g.owned && matchesGenre(g) && matchesLibrary(g) && matchesSearch(g)).length;
-    this.missingCount = this.allGaps.filter(g =>
+    this.ownedCount = scoped.filter(g => g.owned && !this.ignoredIds.has(g.id) && matchesGenre(g) && matchesSearch(g)).length;
+    const missing = scoped.filter(g =>
       !g.owned
       && !this.ignoredIds.has(g.id)
-      && (this.showFuture || !this.isFutureRelease(g))
       && matchesGenre(g)
-      && matchesLibrary(g)
       && matchesSearch(g)
       && this.passesRatingFilter(g)
-    ).length;
+    );
+    this.missingCount = missing.length;
 
-    if (this.genreFilter != null) {
+    if (!this.showExclusions && this.genreFilter != null) {
       filtered = filtered.filter(matchesGenre);
     }
-    filtered = this.gapView.sortGaps(filtered, this.sortBy, this.ratingSource, this.sortDirection);
+    const titleSort = this.sortBy === 'missingCount' ? 'default' : this.sortBy;
+    filtered = this.gapView.sortGaps(filtered, titleSort, this.ratingSource, this.sortDirection);
 
     const groups = new Map<string, Gap[]>();
     for (const gap of filtered) {
@@ -1522,35 +1717,48 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.filteredGroups = this.collectionGroups
         .map(group => ({
           name: group.name,
-          gaps: group.gaps.filter(g =>
-            g.name.toLowerCase().includes(query) ||
-            g.groupName.toLowerCase().includes(query)
-          )
+          gaps: group.gaps.filter(matchesSearch)
         }))
         .filter(group => group.gaps.length > 0);
     }
-    this.ratingHiddenCount = this.filteredGroups.reduce((count, group) =>
-      count + group.gaps.filter(g => !this.passesRatingFilter(g)).length, 0);
-    this.filteredGroups = this.filteredGroups
-      .map(group => ({ ...group, gaps: group.gaps.filter(g => this.passesRatingFilter(g)) }))
-      .filter(group => group.gaps.length > 0);
+    this.ratingHiddenCount = 0;
+    if (!this.showExclusions) {
+      this.ratingHiddenCount = this.filteredGroups.reduce((count, group) =>
+        count + group.gaps.filter(g => !this.passesRatingFilter(g)).length, 0);
+      this.filteredGroups = this.filteredGroups
+        .map(group => ({ ...group, gaps: group.gaps.filter(g => this.passesRatingFilter(g)) }))
+        .filter(group => group.gaps.length > 0);
+    }
     // Index full groups by name for per-group actions (windowed rendering may
     // hand a partial group to the template), and reset the render window.
     this.groupByName = new Map(this.filteredGroups.map(g => [g.name, g]));
-    if (this.sortBy !== 'default') {
+    if (this.sortBy === 'missingCount') {
+      this.missingCountsByGroup.clear();
+      for (const gap of missing) {
+        const count = this.missingCountsByGroup.get(gap.groupName) ?? 0;
+        this.missingCountsByGroup.set(gap.groupName, count + 1);
+      }
+      const direction = this.sortDirection === 'asc' ? 1 : -1;
+      this.filteredGroups.sort((a, b) =>
+        direction * (this.missingTitlesInGroup(a) - this.missingTitlesInGroup(b)) || a.name.localeCompare(b.name)
+      );
+    } else if (titleSort !== 'default') {
       // Each group's remaining titles are already sorted. Reorder the groups
       // by their first visible title so hidden titles cannot set their position.
       this.filteredGroups = this.gapView.sortGaps(
-        this.filteredGroups.map(group => group.gaps[0]), this.sortBy, this.ratingSource, this.sortDirection,
+        this.filteredGroups.map(group => group.gaps[0]), titleSort, this.ratingSource, this.sortDirection,
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
     this.renderLimit = this.RENDER_CHUNK;
+    this.tablePage = 1;
+    this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
+    this.loadDownloaderStatusForResults();
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();
   }
 
-  private loadResultView(): 'cards' | 'table' {
-    try { return localStorage.getItem(RESULT_VIEW_KEY) === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
+  private loadResultView(type: MediaType): ResultView {
+    try { return localStorage.getItem(RESULT_VIEW_KEYS[type]) === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
   }
 
   // -- Radarr (movies) / Sonarr (TV) --
@@ -1562,18 +1770,31 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.mediaType === 'tv' ? 'sonarr' : 'radarr';
   }
 
+  private downloaderKey(downloader: Downloader, id: number): string {
+    return downloader === 'sonarr' ? `${this.tvProvider}:${id}` : String(id);
+  }
+
   private downloaderDef(d: Downloader): DownloaderDef {
     if (d === 'sonarr') {
       return {
         label: 'Sonarr',
         addHint: 'Add this show to Sonarr',
         getConfig: () => this.sonarrService.getConfig(),
-        ownedIds: () => this.sonarrService.getLibraryTvdbIds().pipe(
-          map(res => res.tvdb_ids || []), catchError(() => of([] as number[]))),
-        add: (gap: Gap) => this.sonarrService.addSeries(gap.id, gap.name, {
-          source: this.activeSource, server: this.activeServerName,
-          library_names: this.downloaderLibraries,
-        }),
+        ownedKeys: () => this.sonarrService.getLibraryTvdbIds().pipe(
+          map(res => [
+            ...(res.tvdb_ids || []).map(id => `tvdb:${id}`),
+            ...(res.tmdb_ids || []).map(id => `tmdb:${id}`),
+          ]),
+          catchError(() => of([] as string[]))),
+        add: (gap: Gap) => {
+          const context = {
+            source: this.activeSource, server: this.activeServerName,
+            library_names: this.downloaderLibraries,
+          };
+          return this.tvProvider === 'tmdb'
+            ? this.sonarrService.addSeries(gap.tvdbId || 0, gap.name, context, gap.tmdbId)
+            : this.sonarrService.addSeries(gap.tvdbId || gap.id, gap.name, context);
+        },
         eligible: (gap: Gap) => gap.sonarrEligible,
       };
     }
@@ -1581,8 +1802,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       label: 'Radarr',
       addHint: 'Add this movie to Radarr',
       getConfig: () => this.radarrService.getConfig(),
-      ownedIds: () => this.radarrService.getLibraryTmdbIds().pipe(
-        map(res => res.tmdb_ids || []), catchError(() => of([] as number[]))),
+      ownedKeys: () => this.radarrService.getLibraryTmdbIds().pipe(
+        map(res => (res.tmdb_ids || []).map(String)), catchError(() => of([] as string[]))),
       add: (gap: Gap) => this.radarrService.addMovie(gap.id, gap.name, parseInt(String(gap.year), 10) || 0, {
         source: this.activeSource, server: this.activeServerName,
         library_names: this.downloaderLibraries,
@@ -1591,16 +1812,27 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     };
   }
 
+  private readonly downloaderStatusRequested = new Set<Downloader>();
+
+  private loadDownloaderStatusForResults(): void {
+    const downloader = this.activeDownloader;
+    if (this.showExclusions || this.downloaderStatusRequested.has(downloader)) return;
+    const { eligible } = this.downloaderDef(downloader);
+    if (!this.filteredGroups.some(group => group.gaps.some(gap => !gap.owned && eligible(gap)))) return;
+    this.downloaderStatusRequested.add(downloader);
+    this.refreshDownloaderStatus(downloader);
+  }
+
   refreshDownloaderStatus(d: Downloader): void {
     const def = this.downloaderDef(d);
     def.getConfig().pipe(catchError(() => of(null))).subscribe((cfg: any) => {
       const enabled = !!(cfg && cfg.enabled);
       this.downloaders[d].enabled = enabled;
       if (!enabled) return;
-      def.ownedIds().subscribe(ids => {
+      def.ownedKeys().subscribe(keys => {
         const status = this.downloaders[d].status;
-        for (const id of ids) {
-          if (status.get(id) !== 'sending') status.set(id, 'sent');
+        for (const key of keys) {
+          if (status.get(key) !== 'sending') status.set(key, 'sent');
         }
       });
     });
@@ -1613,14 +1845,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const def = this.downloaderDef(d);
     const state = this.downloaders[d];
     if (!gap.id || !state.enabled || !def.eligible(gap)) return;
-    if (state.status.get(gap.id) === 'sending') return;
-    state.status.set(gap.id, 'sending');
-    state.errors.delete(gap.id);
+    const key = this.downloaderKey(d, gap.id);
+    if (state.status.get(key) === 'sending') return;
+    state.status.set(key, 'sending');
+    state.errors.delete(key);
     def.add(gap).subscribe({
-      next: () => state.status.set(gap.id, 'sent'),
+      next: () => state.status.set(key, 'sent'),
       error: (err: any) => {
-        state.status.set(gap.id, 'error');
-        state.errors.set(gap.id, err.error?.error || `Failed to add to ${def.label}`);
+        state.status.set(key, 'error');
+        state.errors.set(key, err.error?.error || `Failed to add to ${def.label}`);
       },
     });
   }
@@ -1640,11 +1873,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   downloaderStatusOf(id: number | undefined): SendState | undefined {
-    return id ? this.downloaders[this.activeDownloader].status.get(id) : undefined;
+    const downloader = this.activeDownloader;
+    return id ? this.downloaders[downloader].status.get(this.downloaderKey(downloader, id)) : undefined;
   }
 
   downloaderErrorOf(id: number | undefined): string | undefined {
-    return id ? this.downloaders[this.activeDownloader].errors.get(id) : undefined;
+    const downloader = this.activeDownloader;
+    return id ? this.downloaders[downloader].errors.get(this.downloaderKey(downloader, id)) : undefined;
   }
 
   downloaderButtonLabel(id: number | undefined): string {

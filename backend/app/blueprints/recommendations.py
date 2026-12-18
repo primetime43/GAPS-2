@@ -1,5 +1,5 @@
 from flask import Blueprint, jsonify, request, current_app
-from app.services.media_servers import media_service_for, load_library_cache
+from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
 
 recommendations_bp = Blueprint('recommendations', __name__)
@@ -171,11 +171,9 @@ def scan_library_gaps():
     if tmdb.scan_progress.get('status') == 'scanning':
         return jsonify(error='A scan is already in progress'), 409
 
-    service = _get_service(source)
-
     if fresh_scan:
         tmdb.clear_cache()
-    cache, error = load_library_cache(service, names, 'movie', refresh=True)
+    cache, error = load_scan_library_cache(current_app, source, names, 'movie')
     if error:
         return jsonify(error=error), 502
 
@@ -217,7 +215,8 @@ def scan_library_gaps():
 @recommendations_bp.route('/scan/progress', methods=['GET'])
 def scan_progress():
     """Poll for scan progress."""
-    progress = current_app.tmdb_service.scan_progress
+    service = current_app.tmdb_service
+    progress = service.last_completed_scan if request.args.get('completed') == 'true' else service.scan_progress
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
     return jsonify(progress)

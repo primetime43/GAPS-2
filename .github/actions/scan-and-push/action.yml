@@ -1,0 +1,25 @@
+name: Scan and publish image
+description: Validate the locally built image before pushing its tags.
+inputs:
+  tags:
+    description: Newline-delimited image tags
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE_TAGS: ${{ inputs.tags }}
+      run: |
+        set -euo pipefail
+        mapfile -t tags < <(printf '%s\n' "$IMAGE_TAGS" | sed '/^$/d')
+        test "${#tags[@]}" -gt 0
+        bash backend/tests/integration/check_docker_updates.sh "${tags[0]}"
+        archive="$(mktemp "$RUNNER_TEMP/gaps-image.XXXXXX")"
+        trap 'rm -f "$archive"' EXIT
+        chmod 0644 "$archive"
+        docker save "${tags[0]}" -o "$archive"
+        docker run --rm -v "$archive:/image.tar:ro" \
+          aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e \
+          image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+        for tag in "${tags[@]}"; do docker push "$tag"; done

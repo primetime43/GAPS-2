@@ -21,15 +21,22 @@ it cannot change the manual scan's progress. A real (int) generation is guarded
 import threading
 
 from app.services import config_store
+from app.services.media_servers import scan_scope
 
 
 class ScanProgressTracker:
-    def __init__(self, *, extra_fields: dict, seed_key: str):
+    def __init__(
+        self, *, extra_fields: dict, seed_key: str, seed_provider: str | None = None,
+    ):
         self._extra_fields = dict(extra_fields)
         self._seed_key = seed_key
+        self._seed_provider = seed_provider
         self._lock = threading.Lock()
         self._generation = 0
+        self._scope = scan_scope.get()
         self._progress = self._initial_progress()
+        self._completed = dict(self._progress)
+        self._completed_scope = self._scope
 
     def _base_progress(self) -> dict:
         """A fresh idle progress dict with the media-specific fields reset."""
@@ -48,6 +55,14 @@ class ScanProgressTracker:
     def _initial_progress(self) -> dict:
         progress = self._base_progress()
         last = config_store.get(self._seed_key)
+        if last is None and self._seed_provider and self._seed_key != 'last_tv_scan':
+            last = config_store.get('last_tv_scan')
+        if last and self._seed_provider:
+            # Provider-less TV scan records predate the provider selector and
+            # were always produced by TheTVDB.
+            stored_provider = last.get('provider') or 'tvdb'
+            if stored_provider != self._seed_provider:
+                last = None
         if last:
             progress['status'] = 'done'
             progress['gaps'] = last.get('gaps', [])
@@ -62,13 +77,28 @@ class ScanProgressTracker:
     def snapshot(self) -> dict:
         """A copy of the current progress dict, safe to hand to a request."""
         with self._lock:
-            return dict(self._progress)
+            if self._scope == scan_scope.get():
+                return dict(self._progress)
+        return self.completed_snapshot
+
+    @property
+    def completed_snapshot(self) -> dict:
+        """Return the latest successful scan independently of current progress."""
+        persisted = self._initial_progress()
+        with self._lock:
+            if self._completed_scope == scan_scope.get() and self._completed['status'] == 'done' and (
+                persisted['status'] != 'done'
+                or (self._completed['completed_at'] or '') >= (persisted['completed_at'] or '')
+            ):
+                return dict(self._completed)
+        return persisted
 
     def begin(self, *, total: int, total_owned: int, libraries: list[str]) -> int:
         """Start a new scan generation and return its token. Bumps the token
         first so any still-winding-down previous scan stops and is ignored."""
         with self._lock:
             self._generation += 1
+            self._scope = scan_scope.get()
             self._progress = self._base_progress()
             self._progress.update({
                 'status': 'scanning',
@@ -81,7 +111,7 @@ class ScanProgressTracker:
     def cancel(self) -> bool:
         """Stop the running scan. Returns True if one was running."""
         with self._lock:
-            if self._progress['status'] != 'scanning':
+            if self._scope != scan_scope.get() or self._progress['status'] != 'scanning':
                 return False
             self._generation += 1
             self._progress = self._base_progress()
@@ -113,6 +143,8 @@ class ScanProgressTracker:
             self._progress['total_owned'] = total_owned
             self._progress['completed_at'] = completed_at
             self._progress['status'] = 'done'
+            self._completed = dict(self._progress)
+            self._completed_scope = self._scope
             return True
 
     def fail(self, generation: int, error: str) -> bool:

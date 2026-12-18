@@ -80,7 +80,8 @@ export class ActorsComponent implements OnInit, OnDestroy {
   view: 'all' | 'owned' | 'missing' = 'all';
   // Secondary "Filters" menu toggles (checked = include that category).
   showFuture = true;
-  showIgnored = false;
+  showExclusions = false;
+  exclusionCount = 0;
   // Bonus content (featurettes, making-of, "as themselves", undated) is hidden
   // by default; toggling this re-fetches with everything included.
   showMinor = false;
@@ -224,6 +225,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.gapsChanged$.next();
     this.pendingIgnoreGap = null;
     this.mediaType = type;
+    this.showExclusions = false;
     this.downloaderLibraries = [];
     this.genreFilter = null;
     this.resultFilter = '';
@@ -357,6 +359,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.pendingIgnoreGap = null;
     this.loadingGaps = false;
     this.selectedActor = null;
+    this.showExclusions = false;
     this.actorDetails = null;
     this.allGaps = [];
     this.collectionGroups = [];
@@ -496,6 +499,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
   }
 
   setView(view: 'all' | 'owned' | 'missing'): void {
+    this.showExclusions = false;
     this.view = view;
     this.applyFilter();
   }
@@ -587,17 +591,17 @@ export class ActorsComponent implements OnInit, OnDestroy {
   }
 
   applyFilter(): void {
-    let filtered = this.allGaps;
-    if (this.view === 'owned') {
+    const query = this.resultFilter.trim().toLowerCase();
+    const exclusions = this.allGaps.filter(gap => this.isIgnored(gap) && gap.name.toLowerCase().includes(query));
+    this.exclusionCount = exclusions.length;
+    let filtered = this.showExclusions ? exclusions : this.allGaps.filter(g => !this.isIgnored(g));
+    if (!this.showExclusions && this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
-    } else if (this.view === 'missing') {
+    } else if (!this.showExclusions && this.view === 'missing') {
       filtered = filtered.filter(g => !g.owned);
     }
 
-    if (!this.showIgnored) {
-      filtered = filtered.filter(g => !this.isIgnored(g));
-    }
-    if (!this.showFuture) {
+    if (!this.showExclusions && !this.showFuture) {
       filtered = filtered.filter(g => g.owned || !this.isFutureRelease(g));
     }
 
@@ -610,7 +614,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
       && matchesGenre(g)
     ).length;
 
-    if (this.genreFilter != null) {
+    if (!this.showExclusions && this.genreFilter != null) {
       filtered = filtered.filter(g => (g.genreIds || []).includes(this.genreFilter as number));
     }
     filtered = this.gapView.sortGaps(filtered, this.sortBy, this.effectiveRatingSource, this.sortDirection);
@@ -623,7 +627,6 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.collectionGroups = Array.from(groups.entries()).map(([name, gaps]) => ({ name, gaps }));
     this.availableGenres = this.gapView.availableGenres(this.allGaps, this.genres);
 
-    const query = this.resultFilter.trim().toLowerCase();
     this.filteredGroups = !query
       ? this.collectionGroups
       : this.collectionGroups

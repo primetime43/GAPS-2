@@ -154,20 +154,28 @@ class SonarrService:
         resp.raise_for_status()
         return [{'id': tag['id'], 'label': tag['label']} for tag in resp.json()]
 
-    def get_library_tvdb_ids(self) -> list[int]:
-        """Return the TheTVDB ids of every series already in the Sonarr library."""
+    def get_library_series_ids(self) -> dict[str, list[int]]:
+        """Return provider IDs for every series already in the Sonarr library."""
         creds = self._get_url_key()
         if not creds:
-            return []
+            return {'tvdb_ids': [], 'tmdb_ids': []}
         url, api_key = creds
         resp = self._request('GET', f'{url}/api/v3/series', api_key)
         resp.raise_for_status()
-        ids = []
+        tvdb_ids: set[int] = set()
+        tmdb_ids: set[int] = set()
         for s in resp.json():
             tvdb_id = s.get('tvdbId')
             if isinstance(tvdb_id, int) and tvdb_id > 0:
-                ids.append(tvdb_id)
-        return ids
+                tvdb_ids.add(tvdb_id)
+            tmdb_id = s.get('tmdbId')
+            if isinstance(tmdb_id, int) and tmdb_id > 0:
+                tmdb_ids.add(tmdb_id)
+        return {'tvdb_ids': sorted(tvdb_ids), 'tmdb_ids': sorted(tmdb_ids)}
+
+    def get_library_tvdb_ids(self) -> list[int]:
+        """Return the TheTVDB ids of every series already in the Sonarr library."""
+        return self.get_library_series_ids()['tvdb_ids']
 
     def _series_in_library(self, tvdb_id: int) -> bool:
         """Quick library probe used to confirm an add after a POST timeout."""

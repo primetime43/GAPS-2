@@ -32,6 +32,7 @@ class PlexService:
         self._resources: dict = {}          # server_name -> connection info for dropdown
         self._server_conn: PlexServer | None = None
         self._server_conn_name: str | None = None
+        self._preview: tuple[str, str, str] | None = None
         self._active_server: dict | None = None
         self._movies_cache: dict[str, dict] = {}
         self._movies_cache_lock = threading.Lock()
@@ -48,6 +49,7 @@ class PlexService:
     # -- Auth --
 
     def authenticate(self) -> str:
+        self._preview = None
         self._pin = MyPlexPinLogin(oauth=True, headers=PLEX_CLIENT_HEADERS)
         return self._pin.oauthUrl()
 
@@ -78,8 +80,8 @@ class PlexService:
             self._server_conn_name = server.friendlyName
             self._token = token
             return True, server.friendlyName, libraries, None
-        except Exception as e:
-            return False, None, None, str(e)
+        except Exception:
+            return False, None, None, 'Could not connect to the Plex server with these credentials.'
 
     # -- Servers --
 
@@ -94,9 +96,7 @@ class PlexService:
         self._server_conn = None
         self._server_conn_name = None
 
-        # Update active server token if it exists so _get_server uses the new token
-        if self._active_server:
-            self._active_server['token'] = self._token
+        self._preview = None
 
         try:
             account = MyPlexAccount(token=self._token)
@@ -119,16 +119,20 @@ class PlexService:
 
     # -- Server connection (cached) --
 
-    def _get_server(self, server_name: str) -> PlexServer | None:
+    def _get_server(self, server_name: str, *, preview: bool = False) -> PlexServer | None:
         """Get a cached server connection, or connect if needed."""
-        if self._server_conn and self._server_conn_name == server_name:
-            return self._server_conn
+        active = self._active_server
+        if active and active['server'] != server_name:
+            active = None
+        token = (active or {}).get('token', self._token) if not preview else self._token
+        cached = self._server_conn
+        if cached and self._server_conn_name == server_name and cached._token == token:
+            return cached
 
         # Try direct URL from active server (manual connection)
-        if self._active_server and self._active_server.get('server') == server_name and self._active_server.get('serverUrl'):
-            token = self._active_server.get('token', self._token)
+        if active and active.get('serverUrl') and (not preview or active.get('token') == token):
             try:
-                server = PlexServer(self._active_server['serverUrl'], token, timeout=self._timeout())
+                server = PlexServer(active['serverUrl'], token, timeout=self._timeout())
                 self._server_conn = server
                 self._server_conn_name = server_name
                 return server
@@ -139,20 +143,21 @@ class PlexService:
         # in parallel, so a short per-URI timeout caps the total wait — important
         # when running in environments (e.g. Docker) where plex.direct DNS names
         # don't resolve and several URIs are unreachable.
-        if self._token:
+        if token:
             try:
-                account = MyPlexAccount(token=self._token)
+                account = MyPlexAccount(token=token)
                 server = account.resource(server_name).connect(timeout=8)
                 self._server_conn = server
                 self._server_conn_name = server_name
                 working_url = getattr(server, '_baseurl', None)
                 logger.info("Connected to Plex server '%s' via MyPlexAccount (%s)", server_name, working_url)
                 # Cache the URL that actually worked so future connects skip discovery.
-                if working_url and self._active_server and self._active_server.get('server') == server_name and self._active_server.get('serverUrl') != working_url:
-                    self._active_server['serverUrl'] = working_url
+                if (not preview and working_url and active and self._active_server is active
+                        and active.get('serverUrl') != working_url):
+                    active['serverUrl'] = working_url
                     config_store.put('plex', {
-                        'token': self._token,
-                        'active_server': self._active_server,
+                        'token': token,
+                        'active_server': active,
                     })
                 return server
             except Exception as e:
@@ -226,13 +231,14 @@ class PlexService:
         # connection or report saved libraries as a successful live connection.
         self._server_conn = None
         self._server_conn_name = None
+        self._preview = None
         try:
             if server_url:
                 if server_url not in {c['url'] for c in self.get_connections(server_name)}:
                     return None, None, 'Choose a connection listed for this server.'
                 server = PlexServer(server_url, self._token, timeout=self._timeout())
             else:
-                server = self._get_server(server_name)
+                server = self._get_server(server_name, preview=True)
             if server is None:
                 return None, None, 'Server not found'
             libraries = [
@@ -241,6 +247,7 @@ class PlexService:
             ]
             self._server_conn = server
             self._server_conn_name = server_name
+            self._preview = (server_name, self._token, server._baseurl)
             return libraries, self._token, None
         except Exception as e:
             self._server_conn = None
@@ -251,6 +258,8 @@ class PlexService:
     # -- Active Server --
 
     def save_active_server(self, server: str, token: str, libraries: list | None = None, server_url: str | None = None) -> tuple[bool, str | None]:
+        if not token and self._preview and self._preview[0] == server:
+            _, token, server_url = self._preview
         if not server or not token:
             return False, 'Connect to a Plex server before saving.'
         if not server_url and self._server_conn_name == server and self._server_conn:
@@ -259,6 +268,7 @@ class PlexService:
         self.clear_shows_cache()
         self._server_conn = None
         self._server_conn_name = None
+        self._preview = None
         self._active_server = {
             'server': server,
             'token': token,
@@ -293,6 +303,7 @@ class PlexService:
             self._movies_cache = {}
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
+        connection = self._active_server
         with self._movies_cache_lock:
             cached = self._movies_cache.get(library_name)
         if cached is not None:
@@ -349,6 +360,8 @@ class PlexService:
                     tmdb_ids.append(tmdb_id)
 
             with self._movies_cache_lock:
+                if self._active_server is not connection:
+                    return None, "Media connection changed."
                 self._movies_cache[library_name] = {
                     'movies': movie_data,
                     'tmdbIds': tmdb_ids,
@@ -372,6 +385,7 @@ class PlexService:
 
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
+        connection = self._active_server
         with self._shows_cache_lock:
             cached = self._shows_cache.get(library_name)
         if cached is not None and not fresh:
@@ -391,6 +405,7 @@ class PlexService:
 
             show_data = []
             tvdb_ids = []
+            tmdb_ids = []
 
             for show in shows:
                 imdb_id = None
@@ -430,12 +445,19 @@ class PlexService:
                 })
                 if tvdb_id:
                     tvdb_ids.append(tvdb_id)
+                if tmdb_id:
+                    tmdb_ids.append(tmdb_id)
 
+            if self._active_server is not connection:
+                return None, "Media connection changed."
             if not fresh:
                 with self._shows_cache_lock:
+                    if self._active_server is not connection:
+                        return None, "Media connection changed."
                     self._shows_cache[library_name] = {
                         'shows': show_data,
                         'tvdbIds': tvdb_ids,
+                        'tmdbIds': tmdb_ids,
                     }
 
             return show_data, None

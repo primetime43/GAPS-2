@@ -13,7 +13,6 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
   // State
   servers: string[] = [];
   selectedServer = '';
-  plexToken = '';
   libraries: PlexLibrary[] = [];
   librariesLoaded = false;
   oauthUrl = '';
@@ -96,7 +95,6 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
     this.plexService.fetchServers().pipe(takeUntil(this.cancelRequests)).subscribe({
       next: (res) => {
         this.servers = res.servers || [];
-        this.plexToken = res.token || '';
         this.serverConnections = res.serverConnections || {};
         if (this.servers.length > 0) {
           this.step = 'selecting';
@@ -142,9 +140,6 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
         if (res.libraries && Array.isArray(res.libraries)) {
           this.libraries = res.libraries;
         }
-        if (res.token) {
-          this.plexToken = res.token;
-        }
         this.librariesLoaded = true;
         this.showMessage(`Connected to ${this.selectedServer}. Review the available libraries below.`, 'success');
         this.step = 'selecting';
@@ -187,7 +182,9 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
     if (!this.librariesLoaded || this.isLoading) return;
     this.step = 'saving';
     this.clearMessage();
-    this.plexService.saveData(this.manualServerName, this.manualToken.trim(), this.libraries, this.manualServerUrl.trim())
+    this.plexService.saveData({
+      server: this.manualServerName, token: this.manualToken.trim(), libraries: this.libraries, serverUrl: this.manualServerUrl.trim(),
+    })
       .pipe(takeUntil(this.cancelRequests)).subscribe({
       next: () => {
         this.showMessage('Server saved successfully!', 'success');
@@ -208,10 +205,10 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
   }
 
   setAsActive(): void {
-    if (!this.selectedServer || !this.plexToken || !this.librariesLoaded || this.isLoading) return;
+    if (!this.selectedServer || !this.librariesLoaded || this.isLoading) return;
     this.step = 'saving';
     this.clearMessage();
-    this.plexService.saveData(this.selectedServer, this.plexToken, this.libraries, this.selectedConnectionUrl || undefined)
+    this.plexService.saveData({ server: this.selectedServer, libraries: this.libraries, serverUrl: this.selectedConnectionUrl || undefined })
       .pipe(takeUntil(this.cancelRequests)).subscribe({
       next: () => {
         this.showMessage('Server saved successfully!', 'success');
@@ -395,9 +392,6 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
           this.activeServer = res.server;
           this.activeLibraries = Array.isArray(res.libraries) ? res.libraries : [];
           this.activeLibraryCount = this.activeLibraries.length;
-          if (res.token) {
-            this.plexToken = res.token;
-          }
         } else {
           this.hasActiveServer = false;
           this.activeServer = '';

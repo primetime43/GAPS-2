@@ -1,6 +1,6 @@
 import { ScheduleHistoryComponent } from './components/schedule-history/schedule-history.component';
 import { DiscoveryHeaderComponent } from './components/discovery-header/discovery-header.component';
-import { NgModule } from '@angular/core';
+import { NgModule, provideZoneChangeDetection } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { ReactiveFormsModule } from '@angular/forms';
 import { FormsModule } from '@angular/forms';
@@ -15,9 +15,10 @@ import { RouteReuseStrategy } from '@angular/router';
 import { ReusableRouteStrategy } from './reusable-route.strategy';
 import { HeaderComponent } from './components/header/header.component';
 import { RecommendedComponent } from './components/recommended/recommended.component';
+import { MissingTabsComponent } from './components/missing-tabs/missing-tabs.component';
+import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
-import { AboutComponent } from './components/about/about.component';
 import { IndexComponent } from './index/index.component';
 import { PlexSettingsComponent } from './components/settings/plex-settings/plex-settings.component';
 import { JellyfinSettingsComponent } from './components/settings/jellyfin-settings/jellyfin-settings.component';
@@ -46,7 +47,6 @@ import { TranslatePipe } from './pipes/translate.pipe';
         RecommendedComponent,
         ActorsComponent,
         SimilarComponent,
-        AboutComponent,
         IndexComponent,
         PlexSettingsComponent,
         JellyfinSettingsComponent,
@@ -64,10 +64,13 @@ import { TranslatePipe } from './pipes/translate.pipe';
         CompactNumberPipe,
         UpdateSettingsComponent
     ],
-    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
+    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
+        ResultPaginationComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [
+        // Existing views update their bindings from HTTP subscriptions and timers.
+        provideZoneChangeDetection(),
         provideHttpClient(withInterceptorsFromDi()),
         { provide: RouteReuseStrategy, useClass: ReusableRouteStrategy },
     ] })

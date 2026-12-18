@@ -35,7 +35,7 @@ describe('PlexSettingsComponent', () => {
     const req = httpMock.expectOne(`${environment.apiUrl}/plex/active-server`);
     req.flush({
       server: 'My Plex',
-      token: 'tok123',
+      hasToken: true,
       libraries: [{ title: 'Movies', type: 'movie' }, { title: 'TV', type: 'show' }],
     });
     tick();
@@ -43,7 +43,6 @@ describe('PlexSettingsComponent', () => {
     expect(component.hasActiveServer).toBeTrue();
     expect(component.activeServer).toBe('My Plex');
     expect(component.activeLibraries.length).toBe(2);
-    expect(component.plexToken).toBe('tok123');
   }));
 
   it('should start with idle step and choose connection mode', () => {
@@ -182,20 +181,19 @@ describe('PlexSettingsComponent', () => {
     const connect = httpMock.expectOne(req => req.url.endsWith('/plex/libraries/NAS'));
     expect(connect.request.params.get('serverUrl')).toBe('http://nas:32400');
     const libraries = [{ title: 'Series', type: 'show' }];
-    connect.flush({ libraries, token: 'token', connections: [] });
+    connect.flush({ libraries, connections: [] });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.lib-tag-tv').textContent).toContain('Series');
     expect(fixture.nativeElement.querySelector('.btn-success')).toBeTruthy();
     component.setAsActive();
     const save = httpMock.expectOne(`${environment.apiUrl}/plex/save-data`);
-    expect(save.request.body).toEqual({ server: 'NAS', token: 'token', libraries, serverUrl: 'http://nas:32400' });
+    expect(save.request.body).toEqual({ server: 'NAS', libraries, serverUrl: 'http://nas:32400' });
     save.flush({ result: 'Success' });
     httpMock.expectOne(`${environment.apiUrl}/plex/active-server`).flush({ server: 'NAS', libraries });
   });
 
   it('clears the preview and blocks saving after changing connection or a failed retry', () => {
     component.selectedServer = 'NAS';
-    component.plexToken = 'token';
     component.libraries = [{ title: 'Old TV', type: 'show' }];
     component.librariesLoaded = true;
     component.onConnectionChange();

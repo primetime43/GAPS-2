@@ -48,24 +48,32 @@ def get_scan_entry_gaps(entry_id: str):
     if not entry:
         return jsonify(error='Scan history entry not found'), 404
     media_type = 'tv' if entry.get('mediaType') == 'tv' else 'movie'
+    provider = entry.get('provider') or ('tvdb' if media_type == 'tv' else 'tmdb')
     stored = entry.get('gaps') or []
-    service = current_app.tvdb_service if media_type == 'tv' else current_app.tmdb_service
-    gaps = service.hydrate_gaps(stored)
-    id_key = 'tvdbId' if media_type == 'tv' else 'tmdbId'
+    if media_type == 'tv' and provider == 'tmdb':
+        service = current_app.tmdb_service
+        gaps = service.hydrate_tv_gaps(stored)
+        poster_loader = service.get_tv_history_posters
+    else:
+        service = current_app.tvdb_service if media_type == 'tv' else current_app.tmdb_service
+        gaps = service.hydrate_gaps(stored)
+        poster_loader = service.get_history_posters
+    id_key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
     missing_ids = list(dict.fromkeys(
         g[id_key] for g in gaps if 'posterUrl' not in g and g.get(id_key)
     ))
     if missing_ids:
-        posters = service.get_history_posters(missing_ids)
+        posters = poster_loader(missing_ids)
         gaps = [
             {**g, 'posterUrl': posters[g[id_key]]} if g.get(id_key) in posters else g
             for g in gaps
         ]
     if any('posterUrl' not in g for g in stored):
-        scan_history.save_posters(entry_id, media_type, gaps)
+        scan_history.save_posters(entry_id, media_type, gaps, provider)
     return jsonify(
         gaps=gaps,
         mediaType=media_type,
+        provider=provider,
         libraries=entry.get('libraries') or [],
         totalOwned=entry.get('totalOwned') or 0,
         timestamp=entry.get('timestamp'),

@@ -1,0 +1,782 @@
+<main class="container top-margin pb-5">
+  <h1 class="h3">{{ 'audio.title' | translate }}</h1>
+  @if (error) {
+    <p class="alert alert-danger" role="alert">{{ error | translate }}</p>
+  }
+  @if (loading && !initialized) {
+    <p role="status">{{ 'audio.loadingProfiles' | translate }}</p>
+  } @else if (!server) {
+    <p class="alert alert-info">{{ 'audio.connectServer' | translate }} <a routerLink="/settings">{{ 'audio.openSettings' | translate }}</a></p>
+  } @else if (initialized) {
+    @if (recoverableCount) {
+      <div class="alert alert-info">
+        <p>{{ 'audio.recoveryDescription' | translate }}</p>
+        <button type="button" class="btn btn-outline-primary btn-sm" [disabled]="busy" (click)="recoverProfiles()">
+          {{ 'audio.recoverProfiles' | translate }} ({{ recoverableCount }})
+        </button>
+      </div>
+    }
+    <section class="audio-panel mb-3" aria-labelledby="audio-configuration">
+      <div class="audio-profile-bar">
+        <div class="profile-picker">
+          <label class="form-label mb-1" id="audio-configuration" for="audio-profile">{{ 'audio.configuration' | translate }}</label>
+          <select id="audio-profile" class="form-select dark-select" data-bs-theme="dark" [ngModel]="id" (ngModelChange)="select($event)" [disabled]="busy">
+            <option value="">{{ 'audio.newConfiguration' | translate }}</option>
+            @for (profile of profiles; track profile.id) {
+              <option [value]="profile.id">{{ profile.name }}</option>
+            }
+          </select>
+        </div>
+        @if (id) {
+          <div class="audio-profile-actions">
+            <button type="button" class="btn btn-outline-light" aria-controls="audio-editor" [attr.aria-expanded]="editing"
+                    [disabled]="busy || loading" (click)="editing = !editing; confirmDelete = false">
+              {{ (editing ? 'audio.closeSettings' : 'audio.editSettings') | translate }}
+            </button>
+            @if (!editing) {
+              <button type="button" class="btn btn-primary" [disabled]="busy || loading || !!progress" (click)="runSavedScan()">
+                {{ (progress ? 'audio.scanning' : 'audio.runScan') | translate }}
+              </button>
+            }
+          </div>
+        }
+      </div>
+      <div id="audio-editor" class="audio-editor" [hidden]="!editing">
+        @if (editing) {
+          @if (!id && libraries.length) {
+            <p class="text-muted small mb-3">{{ 'audio.starterHint' | translate }}</p>
+          }
+          <div class="audio-form">
+            <div class="audio-setting">
+              <div class="audio-setting-label">
+                <label for="audio-kind">{{ 'audio.mediaType' | translate }}</label>
+                <app-audio-setting-help label="audio.mediaType" message="audio.helpMediaType" helpId="audio-kind-help"></app-audio-setting-help>
+              </div>
+              <select id="audio-kind" aria-describedby="audio-kind-help" class="form-select dark-select" data-bs-theme="dark" [ngModel]="draft.kind" (ngModelChange)="setKind($event)" [disabled]="!!id || busy">
+                <option value="movie">{{ 'discovery.movies' | translate }}</option>
+                <option value="tv">{{ 'discovery.tvShows' | translate }}</option>
+              </select>
+            </div>
+            <div class="audio-setting">
+              <div class="audio-setting-label">
+                <label for="audio-profile-name">{{ 'audio.configurationName' | translate }}</label>
+                <app-audio-setting-help label="audio.configurationName" message="audio.helpName" helpId="audio-profile-name-help"></app-audio-setting-help>
+              </div>
+              <input id="audio-profile-name" aria-describedby="audio-profile-name-help" class="form-control dark-input" [(ngModel)]="draft.name" maxlength="80" [placeholder]="'audio.nameExample' | translate">
+            </div>
+            <div class="audio-setting">
+              <div class="audio-setting-label">
+                <label for="audio-preferred">{{ 'audio.preferred' | translate }}</label>
+                <app-audio-setting-help label="audio.preferred" message="audio.helpPreferred" helpId="audio-preferred-help"></app-audio-setting-help>
+              </div>
+              <select id="audio-preferred" aria-describedby="audio-preferred-help" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="draft.preferred">
+                <option [ngValue]="null">{{ 'audio.anyLanguage' | translate }}</option>
+                @for (language of languageChoices; track language.code) {
+                  <option [ngValue]="language.code">{{ languageName(language.code) }}</option>
+                }
+              </select>
+            </div>
+            <div class="audio-setting">
+              <div class="audio-setting-label">
+                <label for="audio-required">{{ 'audio.required' | translate }}</label>
+                <app-audio-setting-help label="audio.required" message="audio.helpRequired" helpId="audio-required-help"></app-audio-setting-help>
+              </div>
+              <select id="audio-required" aria-describedby="audio-required-help" class="form-select dark-select" data-bs-theme="dark" #requiredPicker
+                      (change)="addRequired(requiredPicker.value); requiredPicker.value = ''">
+                <option value="">{{ 'audio.addLanguage' | translate }}</option>
+                @for (language of languageChoices; track language.code) {
+                  @if (!draft.required.includes(language.code)) {
+                    <option [value]="language.code">{{ languageName(language.code) }}</option>
+                  }
+                }
+              </select>
+            </div>
+            <div class="audio-setting">
+              <div class="audio-setting-label">
+                <label for="audio-minimum">{{ 'audio.minimum' | translate }}</label>
+                <app-audio-setting-help label="audio.minimum" message="audio.helpMinimum" helpId="audio-minimum-help"></app-audio-setting-help>
+              </div>
+              <input id="audio-minimum" aria-describedby="audio-minimum-help" class="form-control dark-input" type="number" min="1" max="100" step="1" [(ngModel)]="draft.minimum">
+            </div>
+          </div>
+          <details class="audio-schedule mt-2" #languageFinder (toggle)="!languageFinder.open && findLanguages('')">
+            <summary>{{ 'audio.anotherLanguage' | translate }}</summary>
+            <label class="visually-hidden" for="audio-language-search">{{ 'audio.searchAll' | translate }}</label>
+            <input id="audio-language-search" class="form-control dark-input mt-2" type="search" maxlength="80" [placeholder]="'audio.languageSearchPlaceholder' | translate"
+                   [ngModel]="languageSearch" (ngModelChange)="findLanguages($event)" aria-controls="audio-preferred audio-required">
+            <span class="small text-muted" role="status">{{ (languageSearchStatus || 'audio.searchResultsHint') | translate }}</span>
+          </details>
+          @if (draft.required.length) {
+            <div class="audio-tags mt-2" [attr.aria-label]="'audio.required' | translate">
+              @for (code of draft.required; track code) {
+                <button type="button" class="btn btn-sm btn-outline-secondary" (click)="removeRequired(code)"
+                        [attr.aria-label]="'audio.removeLanguage' | translate:{ name: languageName(code) }">{{ languageName(code) }} ×</button>
+              }
+            </div>
+          }
+          <fieldset class="audio-setting my-3" aria-describedby="audio-libraries-help">
+            <legend class="form-label audio-setting-label">
+              {{ 'audio.libraries' | translate }}
+              <app-audio-setting-help label="audio.libraries" message="audio.helpLibraries" helpId="audio-libraries-help"></app-audio-setting-help>
+            </legend>
+            @if (!libraries.length) {
+              <p class="text-muted mb-0">{{ 'audio.noLibraries' | translate:{ server: server.server } }}</p>
+            }
+            <div class="audio-tags">
+              @for (library of libraries; track library.title) {
+                <label class="form-check-label">
+                  <input type="checkbox" class="form-check-input me-1" [checked]="draft.libraries.includes(library.title)"
+                         (change)="toggleLibrary(library.title)">
+                  {{ library.title }}
+                </label>
+              }
+            </div>
+          </fieldset>
+          <div class="audio-setting audio-setting-label">
+            <label class="form-check-label">
+              <input type="checkbox" class="form-check-input me-1" [(ngModel)]="draft.multilingual" aria-describedby="audio-multilingual-help">
+              {{ 'audio.requireMultilingual' | translate }}
+            </label>
+            <app-audio-setting-help label="audio.requireMultilingual" message="audio.helpMultilingual" helpId="audio-multilingual-help"></app-audio-setting-help>
+          </div>
+          <details class="audio-schedule mt-3" [open]="!!draft.schedule">
+            <summary>{{ 'audio.schedule' | translate }}</summary>
+            <div class="audio-form mt-2">
+              <div class="audio-setting">
+                <div class="audio-setting-label">
+                  <label for="audio-schedule">{{ 'audio.frequency' | translate }}</label>
+                  <app-audio-setting-help label="audio.frequency" message="audio.helpSchedule" helpId="audio-schedule-help"></app-audio-setting-help>
+                </div>
+                <select id="audio-schedule" aria-describedby="audio-schedule-help" class="form-select dark-select" data-bs-theme="dark" [ngModel]="draft.schedule?.preset || ''" (ngModelChange)="setSchedule($event)">
+                  <option value="">{{ 'audio.manual' | translate }}</option>
+                  <option value="hourly">{{ 'audio.hourly' | translate }}</option>
+                  <option value="daily">{{ 'audio.daily' | translate }}</option>
+                  <option value="weekly">{{ 'audio.weekly' | translate }}</option>
+                  <option value="biweekly">{{ 'audio.biweekly' | translate }}</option>
+                  <option value="monthly">{{ 'audio.monthly' | translate }}</option>
+                </select>
+              </div>
+              @if (draft.schedule; as schedule) {
+                @if (schedule.preset !== 'hourly') {
+                  <label for="audio-schedule-hour">{{ 'audio.hour' | translate }}
+                    <input id="audio-schedule-hour" class="form-control dark-input" type="number" min="0" max="23" [(ngModel)]="schedule.hour">
+                  </label>
+                  <label for="audio-schedule-minute">{{ 'audio.minute' | translate }}
+                    <input id="audio-schedule-minute" class="form-control dark-input" type="number" min="0" max="59" [(ngModel)]="schedule.minute">
+                  </label>
+                }
+                @if (schedule.preset === 'weekly') {
+                  <label for="audio-schedule-day">{{ 'audio.day' | translate }}
+                    <select id="audio-schedule-day" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="schedule.day">
+                      <option value="mon">{{ 'audio.mon' | translate }}</option><option value="tue">{{ 'audio.tue' | translate }}</option><option value="wed">{{ 'audio.wed' | translate }}</option>
+                      <option value="thu">{{ 'audio.thu' | translate }}</option><option value="fri">{{ 'audio.fri' | translate }}</option><option value="sat">{{ 'audio.sat' | translate }}</option>
+                      <option value="sun">{{ 'audio.sun' | translate }}</option>
+                    </select>
+                  </label>
+                }
+                <div class="audio-setting">
+                  <div class="audio-setting-label">
+                    <label for="audio-schedule-zone">{{ 'audio.timezone' | translate }}</label>
+                    <app-audio-setting-help label="audio.timezone" message="audio.helpTimezone" helpId="audio-schedule-zone-help"></app-audio-setting-help>
+                  </div>
+                  <input id="audio-schedule-zone" aria-describedby="audio-schedule-zone-help" class="form-control dark-input" [(ngModel)]="schedule.zone" [placeholder]="'audio.timezoneExample' | translate">
+                </div>
+              }
+            </div>
+          </details>
+          <div class="audio-tags mt-3">
+            <button type="button" class="btn btn-primary" [disabled]="!canSave || busy || loading || !!progress"
+                    (click)="save(true)">{{ 'audio.saveAndRun' | translate }}</button>
+            <button type="button" class="btn btn-outline-light" [disabled]="!canSave || busy || loading"
+                    (click)="save()">{{ 'audio.save' | translate }}</button>
+            @if (id && !confirmDelete) {
+              <button type="button" class="btn btn-outline-danger" [disabled]="busy || !!progress"
+                      (click)="confirmDelete = true">{{ 'audio.delete' | translate }}</button>
+            }
+          </div>
+          @if (confirmDelete) {
+            <div class="alert alert-warning mt-3 mb-0">
+              <p>{{ 'audio.confirmDelete' | translate }}</p>
+              <div class="audio-tags">
+                <button type="button" class="btn btn-sm btn-danger" [disabled]="busy || !!progress" (click)="deleteProfile()">{{ 'audio.delete' | translate }}</button>
+                <button type="button" class="btn btn-sm btn-outline-light" (click)="confirmDelete = false">{{ 'common.cancel' | translate }}</button>
+              </div>
+            </div>
+          }
+        }
+      </div>
+      @if (selectedProfile?.nextRunAt; as nextRun) {
+        <p class="text-muted small mt-2 mb-0">{{ 'audio.nextRun' | translate:{ date: scanDate(nextRun) } }}</p>
+      }
+      @if (lastRun; as run) {
+        <p class="text-muted small mt-2 mb-0">
+          {{ (run.trigger === 'scheduled' ? 'audio.lastScheduledRun' : 'audio.lastManualRun') | translate:{
+            date: scanDate(run.completedAt), status: ('audio.run.' + run.status | translate)
+          } }}
+          @if (run.errorKey) { · {{ run.errorKey | translate }} }
+        </p>
+      }
+      @if (progress; as scan) {
+        <div class="audio-results-toolbar mt-3">
+          <div class="audio-scan-progress" role="status">
+            @if (scan.cancelling) {
+              <p class="mb-1">{{ 'audio.cancelling' | translate }}</p>
+            } @else {
+              <p class="mb-1">
+                @if (scan.phase === 'queued') {
+                  {{ 'audio.queued' | translate }}
+                } @else if (scan.phase === 'collections') {
+                  {{ 'audio.checkingCollections' | translate }}
+                } @else {
+                  {{ 'audio.scanProgress' | translate:{ library: scan.library || ('audio.selectedLibraries' | translate), processed: scan.processed, total: scan.total } }}
+                }
+              </p>
+              <p class="text-muted small mb-1">
+                {{ 'audio.itemsProcessed' | translate:{ count: scan.itemsProcessed } }}
+                @if (scan.phase === 'library' && scan.libraryItemsTotal !== null) {
+                  · {{ 'audio.itemsInLibrary' | translate:{ count: scan.libraryItemsProcessed, total: scan.libraryItemsTotal } }}
+                }
+              </p>
+            }
+            <progress class="w-100" [attr.max]="scan.libraryItemsTotal || null"
+                      [attr.value]="scan.phase === 'library' && scan.libraryItemsTotal ? scan.libraryItemsProcessed : null"
+                      [attr.aria-label]="'audio.itemsScanned' | translate"></progress>
+          </div>
+          <button type="button" class="btn btn-outline-light btn-sm" [disabled]="busy || scan.cancelling"
+                  (click)="cancelScan()">{{ 'audio.cancelScan' | translate }}</button>
+        </div>
+      }
+    </section>
+
+    @let previous = result;
+    @if (loading) {
+      <p role="status">{{ 'audio.loadingResults' | translate }}</p>
+    } @else if (previous) {
+      <section aria-labelledby="audio-results" #resultsTop>
+        <div class="audio-section-heading">
+          <h2 class="h5 mb-0" id="audio-results">{{ 'audio.lastResults' | translate }}</h2>
+          @if (!showExclusions) {
+            <div class="audio-toolbar-actions">
+              <div class="dropdown">
+                <button type="button" class="btn btn-sm btn-outline-info dropdown-toggle" data-bs-toggle="dropdown"
+                        aria-expanded="false" [disabled]="!results.count">{{ 'actors.export' | translate }}</button>
+                <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
+                  <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
+                  <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
+                </ul>
+              </div>
+              <div class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'audio.display' | translate">
+                <button type="button" class="btn" [class.btn-primary]="display === 'cards'"
+                        [class.btn-outline-secondary]="display !== 'cards'" [attr.aria-pressed]="display === 'cards'"
+                        (click)="setDisplay('cards')">{{ 'recommended.cards' | translate }}</button>
+                <button type="button" class="btn" [class.btn-primary]="display === 'table'"
+                        [class.btn-outline-secondary]="display !== 'table'" [attr.aria-pressed]="display === 'table'"
+                        (click)="setDisplay('table')">{{ 'recommended.table' | translate }}</button>
+              </div>
+            </div>
+          }
+        </div>
+        <details class="audio-schedule audio-scan-details mb-3">
+          <summary class="text-muted small">
+            <span class="visually-hidden">{{ 'audio.scanDetails' | translate }}</span>
+            {{ scanDate(previous.completedAt) }} · {{ previous.settings.libraries.join(', ') }}
+          </summary>
+          <p class="text-muted small mt-2 mb-0">
+            {{ 'audio.previousCriteria' | translate:{
+              preferred: previous.settings.preferred ? languageName(previous.settings.preferred) : ('audio.anyLanguage' | translate),
+              required: languageNames(previous.settings.required) || ('audio.none' | translate), minimum: previous.settings.minimum
+            } }}
+            @if (previous.settings.multilingual) { · {{ 'audio.multilingualRequired' | translate }} }
+          </p>
+        </details>
+        @if (!previous.versionAware) {
+          <p class="text-muted small">{{ 'audio.legacyVersions' | translate }}</p>
+        }
+        @if (previous.collectionWarning) {
+          <p class="alert alert-warning">{{ 'audio.collectionWarning' | translate }}</p>
+        }
+        <div class="btn-group btn-group-sm segmented-control mb-3" role="group" [attr.aria-label]="'audio.lastResults' | translate">
+          <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-secondary]="showExclusions"
+                  [attr.aria-pressed]="!showExclusions" (click)="showExclusions = false">{{ 'tvCompleteness.results' | translate }}</button>
+          <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-secondary]="!showExclusions"
+                  [attr.aria-pressed]="showExclusions" (click)="showExclusions = true">
+            {{ 'tvCompleteness.exclusions' | translate }} ({{ exclusionEntries.length }})
+          </button>
+        </div>
+        @if (showExclusions) {
+          @if (exclusionEntries.length) {
+            <div class="audio-table-wrap">
+              <table class="table table-dark mb-0 align-middle audio-exclusion-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{{ 'audio.titleColumn' | translate }}</th>
+                    <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (entry of exclusionPageEntries; track entry[0]) {
+                    <tr>
+                      <td>{{ exclusionLabel(entry) }}</td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy"
+                                (click)="setExclusion(entry[0], false)" [attr.aria-label]="'audio.unignoreItem' | translate:{ name: exclusionLabel(entry) }">
+                          {{ 'audio.unignore' | translate }}
+                        </button>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <div class="mt-3">
+              <app-result-pagination [total]="exclusionEntries.length" [pageSize]="pageSize" [page]="exclusionPage"
+                                     (pageChange)="exclusionPage = $event; resultsTop.scrollIntoView({ block: 'start' })"></app-result-pagination>
+            </div>
+          } @else {
+            <p class="text-muted">{{ 'audio.noIgnoredItems' | translate }}</p>
+          }
+        } @else {
+          <ng-container [ngTemplateOutlet]="resultsPanel"></ng-container>
+        }
+        <ng-template #resultsPanel>
+        <div class="audio-results-toolbar mb-3">
+          <label for="audio-query" class="visually-hidden">{{ (previous.settings.kind === 'tv' ? 'audio.searchShows' : 'audio.searchMovies') | translate }}</label>
+          <input id="audio-query" class="form-control dark-input" type="search" [(ngModel)]="filters.query" (ngModelChange)="changeFilters()"
+                 [placeholder]="(previous.settings.kind === 'tv' ? 'audio.searchShows' : 'audio.searchMovies') | translate">
+          <div class="audio-toolbar-actions">
+            <label for="audio-view" class="visually-hidden">{{ 'audio.showResults' | translate }}</label>
+            <select id="audio-view" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="filters.view" (ngModelChange)="changeFilters()">
+              <option value="matching">{{ 'audio.matching' | translate }}</option>
+              <option value="issues">{{ 'audio.issuesOnly' | translate }}</option>
+              <option value="undetermined">{{ 'audio.needsReview' | translate }}</option>
+              <option value="compliant">{{ 'audio.compliantOnly' | translate }}</option>
+              <option value="all">{{ 'audio.completeGroups' | translate }}</option>
+            </select>
+            <label for="audio-sort" class="visually-hidden">{{ 'audio.sortBy' | translate }}</label>
+            <select id="audio-sort" class="form-select dark-select" data-bs-theme="dark" [ngModel]="sort" (ngModelChange)="setSort($event)">
+              <option value="title">{{ 'audio.titleColumn' | translate }}</option>
+              <option value="year">{{ 'common.year' | translate }}</option>
+              <option value="library">{{ 'common.library' | translate }}</option>
+              <option value="issues">{{ 'audio.issueSort' | translate }}</option>
+            </select>
+            <button type="button" class="btn btn-outline-light audio-sort-direction"
+                    [attr.aria-label]="(sortDirection === 'asc' ? 'audio.sortDescending' : 'audio.sortAscending') | translate"
+                    [title]="(sortDirection === 'asc' ? 'audio.sortDescending' : 'audio.sortAscending') | translate"
+                    (click)="toggleSortDirection()">{{ sortDirection === 'asc' ? '↑' : '↓' }}</button>
+            <button type="button" class="btn btn-outline-light" aria-controls="audio-advanced-filters"
+                    [attr.aria-expanded]="showFilters" (click)="showFilters = !showFilters">
+              {{ 'audio.filters' | translate }} @if (advancedFilterCount) { ({{ advancedFilterCount }}) }
+            </button>
+            @if (hasFilters) {
+              <button type="button" class="btn btn-outline-secondary" (click)="resetFilters()">{{ 'audio.clearFilters' | translate }}</button>
+            }
+          </div>
+        </div>
+        <div class="audio-panel mb-3" id="audio-advanced-filters" [hidden]="!showFilters">
+          @if (showFilters) {
+            <div class="audio-form">
+              <label for="audio-result-library">{{ 'common.library' | translate }}
+                <select id="audio-result-library" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="filters.library" (ngModelChange)="changeFilters()">
+                  <option value="">{{ 'audio.allLibraries' | translate }}</option>
+                  @for (library of previous.settings.libraries; track library) {
+                    <option [value]="library">{{ library }}</option>
+                  }
+                </select>
+              </label>
+              <label for="audio-available">{{ 'audio.availableLanguage' | translate }}
+                <select id="audio-available" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="filters.available" (ngModelChange)="changeFilters()">
+                  <option value="">{{ 'audio.any' | translate }}</option>
+                  @for (language of resultLanguages; track language.code) {
+                    <option [value]="language.code">{{ languageName(language.code) }}</option>
+                  }
+                </select>
+              </label>
+              <label for="audio-missing">{{ 'audio.missingLanguage' | translate }}
+                <select id="audio-missing" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="filters.missing" (ngModelChange)="changeFilters()">
+                  <option value="">{{ 'audio.any' | translate }}</option>
+                  @for (language of languages; track language.code) {
+                    <option [value]="language.code">{{ languageName(language.code) }}</option>
+                  }
+                </select>
+              </label>
+              <div class="audio-setting">
+                <label for="audio-count">{{ 'audio.languageCount' | translate }}</label>
+                <div class="input-group audio-count-control">
+                  <input #languageCount id="audio-count" class="form-control dark-input" type="number" min="0" step="1"
+                         [placeholder]="'audio.any' | translate" [(ngModel)]="filters.languageCount" (ngModelChange)="changeFilters()">
+                  @if (filters.languageCount !== null) {
+                    <button type="button" class="btn btn-outline-secondary" [attr.aria-label]="'audio.clearLanguageCount' | translate"
+                            (click)="clearLanguageCount(languageCount)">×</button>
+                  }
+                </div>
+              </div>
+            </div>
+            <fieldset class="audio-tags mt-3">
+              <legend class="visually-hidden">{{ 'audio.additionalFilters' | translate }}</legend>
+              <label><input class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.missingPreferred" (ngModelChange)="changeFilters()"> {{ 'audio.missingPreferred' | translate }}</label>
+              <label><input class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.monolingual" (ngModelChange)="changeFilters()"> {{ 'audio.singleLanguage' | translate }}</label>
+              <label><input class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.multilingualWithoutPreferred" (ngModelChange)="changeFilters()"> {{ 'audio.multilingualWithoutPreferred' | translate }}</label>
+              <label><input id="audio-unknown" class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.unknown" (ngModelChange)="changeFilters()">
+                {{ 'audio.unknownOrUnspecified' | translate }}
+              </label>
+              <label><input class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.inconsistent" (ngModelChange)="changeFilters()">
+                {{ (previous.settings.kind === 'tv' ? 'audio.inconsistentEpisodes' : 'audio.inconsistentCollections') | translate }}
+              </label>
+              @if (previous.settings.kind === 'movie') {
+                <label><input class="form-check-input me-1" type="checkbox" [(ngModel)]="filters.grouped" (ngModelChange)="changeFilters()"
+                              [disabled]="filters.inconsistent"> {{ 'audio.groupByCollection' | translate }}</label>
+              }
+            </fieldset>
+          }
+        </div>
+        <ng-template #pager>
+          <app-result-pagination [total]="results.groups.length" [pageSize]="pageSize" [page]="page"
+                                 (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
+        </ng-template>
+        <div class="audio-result-summary">
+          <p class="audio-counter mb-0" aria-live="polite">
+            {{ resultCountKey(previous.settings.kind, results.count) | translate:{ count: results.count } }}
+            · {{ 'audio.issueCount' | translate:{ count: results.issues } }}
+            · {{ 'audio.undeterminedCount' | translate:{ count: results.undetermined } }}
+          </p>
+          <ng-container [ngTemplateOutlet]="pager"></ng-container>
+        </div>
+
+        <ng-template #poster let-url>
+          <span class="audio-poster" aria-hidden="true">
+            @if (url) { <img [src]="url" alt="" loading="lazy" width="72" height="108" (error)="$any($event.target).hidden = true"> }
+          </span>
+        </ng-template>
+
+        <ng-template #versionAudio let-item>
+          @if (item.languages.length === 1 && !item.unknown) {
+            {{ 'audio.reportedAudioOnly' | translate:{ language: languageName(item.languages[0]) } }}
+          } @else {
+            {{ 'audio.reportedAudio' | translate:{ languages: languageNames(item.languages) || ('audio.noKnownLanguage' | translate) } }}
+            @if (item.languages.length) {
+              · {{ (item.languages.length === 1 ? 'audio.oneLanguage' : 'audio.languageTotal') | translate:{ count: item.languages.length } }}
+            }
+          }
+        </ng-template>
+
+        <ng-template #itemTitle let-item let-episode="episode">
+          <strong>
+            @if (episode && item.episode !== null) {
+              <span class="text-muted me-1">{{ 'audio.episodeNumber' | translate:{ number: item.episode } }}</span>
+            }
+            {{ item.title || ('audio.untitled' | translate) }}
+          </strong>
+        </ng-template>
+
+        <ng-template #itemAudio let-item>
+          @if (item.versions?.length) {
+            <details class="audio-schedule audio-versions">
+              <summary>{{ 'audio.versions' | translate:{ count: item.versions.length } }}</summary>
+              <ul class="mb-1 mt-2 ps-3">
+                @for (version of item.versions; track $index) {
+                  <li>
+                    <strong>{{ 'audio.version' | translate:{ number: $index + 1 } }}</strong>
+                    @if (version.height) { · {{ 'audio.versionResolution' | translate:{ height: version.height } }} }
+                    · <ng-container [ngTemplateOutlet]="versionAudio" [ngTemplateOutletContext]="{ $implicit: version }"></ng-container>
+                    <div class="text-muted small">
+                      {{ ('audio.' + version.status) | translate }}
+                      @if (detail(version); as versionDetail) { · {{ versionDetail }} }
+                    </div>
+                  </li>
+                }
+              </ul>
+            </details>
+          } @else {
+            <ng-container [ngTemplateOutlet]="versionAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+          }
+        </ng-template>
+
+        <ng-template #statusLabel let-status>
+          <span class="audio-compliance audio-status-badge" [class.audio-issue]="status === 'issues'"
+                [class.audio-status-unknown]="status === 'undetermined'">
+            {{ ('audio.' + status) | translate }}
+          </span>
+        </ng-template>
+
+        <ng-template #statusDetail let-item>
+          @if (item.versions?.length) {
+            <div class="small text-muted">
+              {{ (item.status === 'issues' ? 'audio.noVersionPasses' : item.status === 'compliant' ? 'audio.oneVersionPasses' : 'audio.versionsNeedReview') | translate }}
+            </div>
+          } @else {
+            @if (detail(item); as itemDetail) { <div class="small text-muted">{{ itemDetail }}</div> }
+          }
+        </ng-template>
+
+        <ng-template #serverLink let-url>
+          @if (url) {
+            <a class="btn btn-sm btn-outline-info" [href]="url" target="_blank" rel="noopener noreferrer"
+               [attr.aria-label]="'audio.openOnServer' | translate:{ server: server.typeLabel }">
+              {{ server.typeLabel }} <span aria-hidden="true">↗</span>
+            </a>
+          }
+        </ng-template>
+
+        <ng-template #itemAction let-item>
+          <ng-container [ngTemplateOutlet]="serverLink" [ngTemplateOutletContext]="{ $implicit: item.webUrl }"></ng-container>
+          <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy" (click)="setExclusion(itemKey(item), true)"
+                  [attr.aria-label]="'audio.ignoreItem' | translate:{ name: item.title || ('audio.untitled' | translate) }">{{ 'audio.ignore' | translate }}</button>
+        </ng-template>
+
+        <ng-template #itemCard let-item>
+          <article class="audio-item audio-card">
+            <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: item.posterUrl }"></ng-container>
+            <div class="audio-item-info audio-card-info">
+              <ng-container [ngTemplateOutlet]="itemTitle" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+              <div class="text-muted small">{{ item.year || ('audio.unknownYear' | translate) }} · {{ item.library }}</div>
+              <div class="small"><ng-container [ngTemplateOutlet]="itemAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
+              <ng-container [ngTemplateOutlet]="statusDetail" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+            </div>
+            <div class="audio-card-action">
+              <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: item.status }"></ng-container>
+              <ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+            </div>
+          </article>
+        </ng-template>
+
+        <ng-template #tableColumns let-episode="episode">
+          <thead>
+            <tr>
+              <th scope="col">{{ (episode ? 'audio.episodeColumn' : 'audio.titleColumn') | translate }}</th>
+              <th scope="col" class="audio-library-cell">{{ 'common.library' | translate }}</th>
+              <th scope="col">{{ 'audio.audioColumn' | translate }}</th>
+              <th scope="col">{{ 'common.status' | translate }}</th>
+              <th scope="col" class="audio-action-cell"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
+            </tr>
+          </thead>
+        </ng-template>
+
+        <ng-template #itemTableRow let-item let-episode="episode">
+          <tr class="audio-item">
+            <td class="audio-title-cell">
+              <div class="audio-table-title">
+                @if (!episode) { <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: item.posterUrl }"></ng-container> }
+                <div class="audio-item-info">
+                  <ng-container [ngTemplateOutlet]="itemTitle" [ngTemplateOutletContext]="{ $implicit: item, episode: episode }"></ng-container>
+                  @if (!episode && item.year) { <div class="text-muted small">{{ item.year }}</div> }
+                </div>
+              </div>
+            </td>
+            <td class="text-muted small audio-library-cell">{{ item.library }}</td>
+            <td class="audio-language-cell"><ng-container [ngTemplateOutlet]="itemAudio" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></td>
+            <td class="audio-status-cell">
+              <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: item.status }"></ng-container>
+              <ng-container [ngTemplateOutlet]="statusDetail" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+            </td>
+            <td class="audio-action-cell">
+              <div class="audio-row-actions"><ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container></div>
+            </td>
+          </tr>
+        </ng-template>
+
+        <ng-template #collectionItemsView let-items>
+          @if (display === 'cards') {
+            <div class="audio-card-grid">
+              @for (item of items; track audioKey(item)) {
+                <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+              }
+            </div>
+          } @else {
+            <table class="table table-dark mb-0 audio-table audio-child-table">
+              <ng-container [ngTemplateOutlet]="tableColumns"></ng-container>
+              <tbody>
+                @for (item of items; track audioKey(item)) {
+                  <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+                }
+              </tbody>
+            </table>
+          }
+        </ng-template>
+
+        <ng-template #groupToggle let-group let-index="index" let-collection="collection">
+          <button type="button" class="audio-group-toggle" [attr.aria-expanded]="openGroups.has(group.key)"
+                  [attr.aria-controls]="'audio-group-' + index" (click)="toggleGroup(group.key)">
+            @if (display === 'cards' && !openGroups.has(group.key)) {
+              @if (collection && !group.posterUrl) {
+                <span class="audio-cover-stack" aria-hidden="true">
+                  @for (movie of group.rows.slice(0, 3); track audioKey(movie)) {
+                    <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: movie.posterUrl }"></ng-container>
+                  }
+                </span>
+              } @else {
+                <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: group.posterUrl }"></ng-container>
+              }
+            } @else if (display === 'table') {
+              <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: group.posterUrl }"></ng-container>
+            }
+            <span class="audio-item-info">
+              <span class="text-muted small">
+                {{ (collection ? 'audio.collection' : 'audio.show') | translate }}
+                @if (display === 'cards') { · {{ group.library }} }
+                @if (group.year) { · {{ group.year }} }
+              </span>
+              <strong>{{ groupTitle(group) }} <span aria-hidden="true">{{ openGroups.has(group.key) ? '▾' : '▸' }}</span></strong>
+            </span>
+          </button>
+        </ng-template>
+
+        <ng-template #groupAudio let-group let-collection="collection">
+          <div>{{ languageNames(group.languages) || ('audio.noKnownLanguage' | translate) }}</div>
+          @if (group.inconsistent) {
+            <div class="audio-issue small">{{ (collection ? 'audio.collectionAudioVaries' : 'audio.showAudioVaries') | translate }}</div>
+          }
+        </ng-template>
+
+        <ng-template #groupCounts let-group let-collection="collection">
+          <div class="text-muted small">
+            @if (collection && completeCollections.has(group.key)) {
+              {{ 'audio.showingAllMovies' | translate:{ count: group.count } }}
+            } @else if (collection && group.rows.length === group.count) {
+              {{ (group.count === 1 ? 'audio.movieScanned' : 'audio.moviesScanned') | translate:{ total: group.count } }}
+            } @else {
+              {{ (collection ? 'audio.shownMovies' : 'audio.shownEpisodes') | translate:{ shown: group.rows.length, total: group.count } }}
+            }
+            @if (group.issues) { · {{ 'audio.shownIssues' | translate:{ count: group.issues } }} }
+            @if (group.undetermined) { · {{ 'audio.undeterminedCount' | translate:{ count: group.undetermined } }} }
+          </div>
+        </ng-template>
+
+        <ng-template #groupAction let-group let-collection="collection">
+          <ng-container [ngTemplateOutlet]="serverLink" [ngTemplateOutletContext]="{ $implicit: group.webUrl }"></ng-container>
+          @if (collection || group.exclusion.startsWith('show/')) {
+            <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy" (click)="setExclusion(group.exclusion, true)"
+                    [attr.aria-label]="(collection ? 'audio.ignoreCollectionNamed' : 'audio.ignoreShowNamed') | translate:{ name: groupTitle(group) }">
+              {{ (collection ? 'audio.ignoreCollection' : 'audio.ignoreShow') | translate }}
+            </button>
+          } @else {
+            <ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: group.rows[0] }"></ng-container>
+          }
+        </ng-template>
+
+        <ng-template #groupDetails let-group let-index="index" let-collection="collection">
+          <div class="audio-group-details" [id]="'audio-group-' + index" [hidden]="!openGroups.has(group.key)">
+            @if (openGroups.has(group.key)) {
+              @if (collection) {
+                @if (group.collectionRows.length > group.rows.length) {
+                  <button type="button" class="btn btn-sm btn-outline-light mb-2"
+                          [attr.aria-pressed]="completeCollections.has(group.key)" (click)="toggle(completeCollections, group.key)">
+                    {{ completeCollections.has(group.key) ? ('audio.showMatchingMovies' | translate)
+                      : ('audio.showAllCollectionMovies' | translate:{ count: group.collectionRows.length }) }}
+                  </button>
+                }
+                <ng-container [ngTemplateOutlet]="collectionItemsView" [ngTemplateOutletContext]="{ $implicit: collectionItems(group) }"></ng-container>
+              } @else {
+                <table class="table table-dark mb-0 audio-table audio-child-table">
+                  <caption class="visually-hidden">{{ groupTitle(group) }} · {{ 'audio.episodeColumn' | translate }}</caption>
+                  <ng-container [ngTemplateOutlet]="tableColumns" [ngTemplateOutletContext]="{ episode: true }"></ng-container>
+                  @for (season of group.seasons; track season.key; let seasonIndex = $index) {
+                    @let seasonOpen = openSeasons.has(group.key + season.key);
+                    @let seasonId = 'audio-season-' + index + '-' + seasonIndex;
+                    <tbody>
+                      <tr class="audio-season-row" [class.audio-season-open]="seasonOpen">
+                        <th scope="row" colspan="4">
+                          <button type="button" class="audio-season-toggle" [attr.aria-expanded]="seasonOpen" [attr.aria-controls]="seasonId"
+                                  (click)="toggle(openSeasons, group.key + season.key)">
+                            <span class="audio-season-chevron" aria-hidden="true"></span>
+                            {{ seasonName(season.number) }}
+                            <span class="text-muted small fw-normal">{{ resultCountKey('tv', season.rows.length) | translate:{ count: season.rows.length } }}</span>
+                          </button>
+                        </th>
+                        <td class="audio-action-cell">
+                          <div class="audio-row-actions">
+                            <ng-container [ngTemplateOutlet]="serverLink" [ngTemplateOutletContext]="{ $implicit: season.webUrl }"></ng-container>
+                            @if (group.exclusion.startsWith('show/')) {
+                              <button type="button" class="btn btn-sm btn-outline-light" [disabled]="busy"
+                                      (click)="setExclusion(season.key, true)">{{ 'audio.ignoreSeason' | translate }}</button>
+                            }
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                    <tbody [id]="seasonId" [hidden]="!seasonOpen">
+                      @if (seasonOpen) {
+                        @for (item of season.rows; track audioKey(item)) {
+                          <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item, episode: true }"></ng-container>
+                        }
+                      }
+                    </tbody>
+                  }
+                </table>
+              }
+            }
+          </div>
+        </ng-template>
+
+        @let collection = previous.settings.kind === 'movie';
+        @if (!pageGroups.length) {
+          <p class="text-muted">{{ 'audio.noMatches' | translate }}</p>
+        } @else if (display === 'cards') {
+          <div class="audio-result-list audio-card-grid">
+            @for (group of pageGroups; track group.key; let groupIndex = $index) {
+              @if (collection && !group.exclusion.startsWith('collection/')) {
+                <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: group.rows[0] }"></ng-container>
+              } @else {
+                <article class="audio-group audio-group-card" [class.audio-group-expanded]="openGroups.has(group.key)">
+                  <div class="audio-group-heading">
+                    <ng-container [ngTemplateOutlet]="groupToggle" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
+                    <div class="audio-card-info small">
+                      <ng-container [ngTemplateOutlet]="groupAudio" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                      <ng-container [ngTemplateOutlet]="groupCounts" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                    </div>
+                    <div class="audio-card-action">
+                      <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: group.status }"></ng-container>
+                      <ng-container [ngTemplateOutlet]="groupAction" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                    </div>
+                  </div>
+                  <ng-container [ngTemplateOutlet]="groupDetails" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
+                </article>
+              }
+            }
+          </div>
+        } @else {
+          <div class="audio-result-list audio-table-wrap">
+            <table class="table table-dark mb-0 audio-table">
+              <ng-container [ngTemplateOutlet]="tableColumns"></ng-container>
+              <tbody>
+                @for (group of pageGroups; track group.key; let groupIndex = $index) {
+                  @if (collection && !group.exclusion.startsWith('collection/')) {
+                    <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: group.rows[0] }"></ng-container>
+                  } @else {
+                    <tr class="audio-group-table-row">
+                      <td class="audio-title-cell">
+                        <ng-container [ngTemplateOutlet]="groupToggle" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
+                      </td>
+                      <td class="text-muted small audio-library-cell">{{ group.library }}</td>
+                      <td class="audio-language-cell">
+                        <ng-container [ngTemplateOutlet]="groupAudio" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                      </td>
+                      <td class="audio-status-cell">
+                        <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: group.status }"></ng-container>
+                        <ng-container [ngTemplateOutlet]="groupCounts" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                      </td>
+                      <td class="audio-action-cell">
+                        <div class="audio-row-actions">
+                          <ng-container [ngTemplateOutlet]="groupAction" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr class="audio-group-table-details" [hidden]="!openGroups.has(group.key)">
+                      <td colspan="5">
+                        <ng-container [ngTemplateOutlet]="groupDetails" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
+                      </td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+        </ng-template>
+      </section>
+    } @else if (id && !progress) {
+      <p class="text-muted">{{ 'audio.runFirstScan' | translate }}</p>
+    }
+  }
+</main>
+
