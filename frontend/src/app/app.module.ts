@@ -1,6 +1,6 @@
 import { ScheduleHistoryComponent } from './components/schedule-history/schedule-history.component';
 import { DiscoveryHeaderComponent } from './components/discovery-header/discovery-header.component';
-import { NgModule } from '@angular/core';
+import { NgModule, provideZoneChangeDetection } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { ReactiveFormsModule } from '@angular/forms';
 import { FormsModule } from '@angular/forms';
@@ -69,6 +69,8 @@ import { TranslatePipe } from './pipes/translate.pipe';
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [
+        // Existing views update their bindings from HTTP subscriptions and timers.
+        provideZoneChangeDetection(),
         provideHttpClient(withInterceptorsFromDi()),
         { provide: RouteReuseStrategy, useClass: ReusableRouteStrategy },
     ] })
