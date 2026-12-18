@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 
-VERSION = '2.18.0'
+VERSION = '2.19.0'
 
 
 def _git(*args):
