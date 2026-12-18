@@ -28,10 +28,10 @@ def profiles():
     service = current_app.audio_analysis_service
     if request.method == 'POST':
         return jsonify(service.save(source, active, request.get_json(silent=True))), 201
-    saved = service.list_profiles(scope)
+    saved, recoverable_count = service.list_profiles(source, active, scope)
     codes = {code for profile in saved for code in [profile['preferred'], *profile['required']] if code}
     return jsonify(profiles=saved, languages=language_options(codes),
-                   recoverableCount=service.recoverable_count(source, active, scope))
+                   recoverableCount=recoverable_count)
 
 
 @audio_analysis_bp.route('/recover', methods=['POST'])

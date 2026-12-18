@@ -4,6 +4,8 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextlib import ExitStack
+from itertools import chain
 from urllib.parse import urlencode, urlsplit
 
 import requests as http_requests
@@ -74,7 +76,18 @@ def _image_type(data):
     return None
 
 
-def _read_image(response):
+def _bounded_image_chunks(response):
+    size = 0
+    deadline = time.monotonic() + 15
+    for chunk in response.iter_content(chunk_size=65536):
+        size += len(chunk)
+        if size > _IMAGE_MAX_BYTES or time.monotonic() > deadline:
+            raise ValueError('Poster exceeds the download limit')
+        if chunk:
+            yield chunk
+
+
+def _image_parts(response):
     declared = response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
     declared = 'image/jpeg' if declared == 'image/jpg' else declared
     length = response.headers.get('Content-Length', '')
@@ -82,23 +95,46 @@ def _read_image(response):
         return None
     if declared not in ('', 'application/octet-stream', 'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'):
         return None
-    data = bytearray()
-    deadline = time.monotonic() + 15
-    for chunk in response.iter_content(chunk_size=65536):
-        if len(data) + len(chunk) > _IMAGE_MAX_BYTES or time.monotonic() > deadline:
-            return None
-        data.extend(chunk)
-        if len(data) >= 12 and not _image_type(data):
-            return None
-    content_type = _image_type(data)
+    chunks = _bounded_image_chunks(response)
+    prefix = bytearray()
+    for chunk in chunks:
+        prefix.extend(chunk)
+        if len(prefix) >= 12:
+            break
+    content_type = _image_type(prefix)
     if not content_type or declared not in ('', 'application/octet-stream', content_type):
         return None
-    return bytes(data), content_type
+    return chain((bytes(prefix),), chunks), content_type
 
 
 def _poster_response(data, content_type, cache_control):
     return Response(data, content_type=content_type,
                     headers={'Cache-Control': cache_control, 'X-Content-Type-Options': 'nosniff'})
+
+
+def _proxy_poster_response(upstream, cache_control, cache_key):
+    with ExitStack() as cleanup:
+        cleanup.callback(upstream.close)
+        image = _image_parts(upstream) if upstream.status_code == 200 else None
+        if image is None:
+            return Response('Image not found', status=404, headers={'Cache-Control': 'no-store'})
+        chunks, content_type = image
+        encoding = upstream.headers.get('Content-Encoding', '').strip().lower()
+        if cache_key is not None or encoding not in ('', 'identity'):
+            data = b''.join(chunks)
+            if cache_key is not None:
+                _cache_put(cache_key, data, content_type)
+            return _poster_response(data, content_type, cache_control)
+
+        body_cleanup = cleanup.pop_all()
+
+        def stream():
+            with body_cleanup:
+                yield from chunks
+
+        response = _poster_response(stream(), content_type, cache_control)
+        response.call_on_close(body_cleanup.close)
+        return response
 
 
 def _get_service(source: str):
@@ -213,8 +249,9 @@ def image_proxy():
 
         # Item IDs are only unique within a server. Scope cached artwork to the
         # connection/credentials as well, without keeping credentials in keys.
-        cache_key = hashlib.sha256(f'{source}:{url}:{headers}'.encode()).hexdigest()
+        cache_key = None
         if use_cache:
+            cache_key = hashlib.sha256(f'{source}:{url}:{headers}'.encode()).hexdigest()
             cached = _cache_get(cache_key)
             if cached:
                 return _poster_response(*cached, cache_control)
@@ -226,16 +263,7 @@ def image_proxy():
         if resp.status_code in (400, 404, 405, 501) and fallback_url:
             resp.close()
             resp = session.get(fallback_url, headers=headers, timeout=10, stream=True, allow_redirects=False)
-        try:
-            image = _read_image(resp) if resp.status_code == 200 else None
-        finally:
-            resp.close()
-        if image is None:
-            return Response('Image not found', status=404, headers={'Cache-Control': 'no-store'})
-        image_data, content_type = image
-        if use_cache:
-            _cache_put(cache_key, image_data, content_type)
-        return _poster_response(image_data, content_type, cache_control)
+        return _proxy_poster_response(resp, cache_control, cache_key)
     except (http_requests.RequestException, ValueError) as error:
         logger.warning("Image proxy failed for source=%s (%s)", source, type(error).__name__)
         return Response('Image not found', status=404, headers={'Cache-Control': 'no-store'})

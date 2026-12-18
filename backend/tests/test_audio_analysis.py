@@ -145,7 +145,7 @@ class AudioProfileTests(TestCase):
         self.addCleanup(get.stop)
         self.addCleanup(put.stop)
         self.addCleanup(remove.stop)
-        get.start()
+        self.get_config = get.start()
         put.start()
         remove.start()
         self.app = Flask(__name__)
@@ -163,6 +163,17 @@ class AudioProfileTests(TestCase):
         response = self.client.post(self.path, json=CONFIG | (changes or {}))
         self.assertEqual(response.status_code, 201, response.json)
         return response.json
+
+    def test_profile_list_and_recovery_count_share_one_storage_read(self):
+        profile = self.create()
+        self.get_config.reset_mock()
+
+        response = self.client.get(self.path)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['id'] for item in response.json['profiles']], [profile['id']])
+        self.assertEqual(response.json['recoverableCount'], 0)
+        self.get_config.assert_called_once_with(PROFILES_KEY, {})
 
     def test_configuration_names_are_unique_per_server_across_media_types(self):
         first = self.create()

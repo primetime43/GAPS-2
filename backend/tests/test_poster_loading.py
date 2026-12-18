@@ -73,6 +73,48 @@ class PosterLoadingTests(unittest.TestCase):
         self.assertEqual(response.data, data)
         upstream.close.assert_called_once()
 
+    def test_uncached_poster_sends_first_chunk_before_reading_the_rest(self):
+        first = b'\xff\xd8\xfffirst chunk'
+        rest = Mock(return_value=b'second chunk')
+
+        def chunks():
+            yield first
+            yield rest()
+
+        upstream = self.upstream()
+        upstream.iter_content.return_value = chunks()
+        self.session.get.return_value = upstream
+        with self.client.get(self.url, buffered=False) as response:
+            data = iter(response.response)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')
+            self.assertEqual(next(data), first)
+            rest.assert_not_called()
+            self.assertEqual(list(data), [b'second chunk'])
+        upstream.close.assert_called_once()
+
+    def test_stream_aborts_if_a_later_chunk_exceeds_the_limit(self):
+        first = b'\xff\xd8\xfffirst chunk'
+        upstream = self.upstream()
+        upstream.iter_content.return_value = iter([first, b'too big'])
+        self.session.get.return_value = upstream
+        with patch('app.blueprints.libraries._IMAGE_MAX_BYTES', len(first)):
+            with self.client.get(self.url, buffered=False) as response:
+                data = iter(response.response)
+                self.assertEqual(next(data), first)
+                with self.assertRaisesRegex(ValueError, 'download limit'):
+                    next(data)
+        upstream.close.assert_called_once()
+
+    def test_closing_a_partial_stream_releases_the_upstream_response(self):
+        upstream = self.upstream()
+        upstream.iter_content.return_value = iter([b'\xff\xd8\xfffirst chunk', b'second chunk'])
+        self.session.get.return_value = upstream
+        with self.client.get(self.url, buffered=False) as response:
+            self.assertEqual(response.status_code, 200)
+            upstream.close.assert_not_called()
+        upstream.close.assert_called_once()
+
     def test_stale_connection_version_does_not_fetch_or_cache_another_servers_art(self):
         self.active['token'] = 'new-token'
         response = self.client.get(self.url)

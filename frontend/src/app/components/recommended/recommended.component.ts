@@ -3,13 +3,13 @@ import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, map, skip, switchMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
-import { ActiveServerService } from '../../services/active-server.service';
+import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
 import { RecommendationService, ScanProgress } from '../../services/recommendation.service';
 import { TvdbService, TvdbScanProgress, TvdbCustomList } from '../../services/tvdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { MediaLibrary } from '../../models/media-server.model';
-import { PreferencesService, MissingFilters, MissingSortKey } from '../../services/preferences.service';
+import { PreferencesService, MissingFilters, MissingSortKey, UserPreferences } from '../../services/preferences.service';
 import { ExportService, ExportFormat } from '../../services/export.service';
 import { RadarrService } from '../../services/radarr.service';
 import { SonarrService } from '../../services/sonarr.service';
@@ -545,7 +545,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.pendingSavedScanId = scanId;
       if (type === 'tv' || type === 'movie') this.mediaType = type;
     } else if (type === 'tv' || type === 'movie') {
-      if (this.hasServer) this.setMediaType(type);
+      if (this.hasServer) this.setMediaType(type, false);
       else this.mediaType = type;
     }
   }
@@ -596,9 +596,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  setMediaType(type: MediaType): void {
+  setMediaType(type: MediaType, loadResults = true): void {
     if (this.mediaType === type) return;
-    this.restoreConfiguredTvProvider();
+    this.viewingSavedScan = false;
+    this.tvProvider = this.configuredTvProvider;
     this.cancelResultRequests();
     this.itemsChanged$.next();
     this.mediaChanged$.next();
@@ -630,9 +631,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.availableGenres = [];
     // Keep the remembered filters in step with the cleared genre.
     this.saveMissingFilters();
-    this.loadIgnored();
     this.applyLibraryFilter();
-    if (this.hasServer) this.loadCompletedResults();
+    if (loadResults) {
+      this.loadIgnored();
+      if (this.hasServer) this.loadCompletedResults();
+    }
   }
 
   private isTvLibrary(lib: MediaLibrary): boolean {
@@ -641,21 +644,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   // -- Context / init --
 
+  private contextLoad?: Subscription;
+
   private loadContext(autoSelectLibrary: boolean): void {
-    this.loadIgnored();
+    this.contextLoad?.unsubscribe();
     this.refreshDownloaderStatus('radarr');
     this.refreshDownloaderStatus('sonarr');
-    this.tvdb.getConfig().pipe(catchError(() => of(null))).subscribe(cfg => {
+    this.contextLoad = forkJoin({
+      cfg: this.tvdb.getConfig().pipe(catchError(() => of(null))),
+      prefs: this.preferencesService.load().pipe(catchError(() => of(null))),
+      active: this.activeServerService.getActive(),
+    }).pipe(takeUntil(this.destroy$)).subscribe(({ cfg, prefs, active }) => {
       this.tvdbEnabled = !!(cfg && (cfg.selected_enabled ?? cfg.enabled));
-      if (cfg) this.setConfiguredTvProvider(cfg.provider || 'tvdb');
-    });
-
-    this.preferencesService.load().pipe(
-      catchError(() => of(null))
-    ).subscribe((prefs) => {
+      this.setConfiguredTvProvider(prefs?.tvMetadataProvider ?? cfg?.provider ?? this.configuredTvProvider);
       if (prefs) {
-        this.setConfiguredTvProvider(prefs.tvMetadataProvider || 'tvdb');
-        if (this.mediaType === 'tv') this.loadIgnored();
         this.itemsPerPage = prefs.moviesPerPage || 50;
         this.view = prefs.hideOwnedByDefault ? 'missing' : 'all';
         this.showFuture = !prefs.hideFutureReleasesByDefault;
@@ -683,7 +685,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       // Enable persistence only after the initial state is applied, so the
       // assignments above don't trigger a save that overwrites the saved value.
       this.filtersLoaded = true;
-      this.detectActiveServer(prefs, autoSelectLibrary);
+      this.loadIgnored();
+      this.applyActiveServer(active, prefs, autoSelectLibrary);
     });
   }
 
@@ -717,23 +720,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private allServerLibraries: MediaLibrary[] = [];
 
-  private detectActiveServer(prefs: any, autoSelectLibrary: boolean): void {
-    this.activeServerService.getActive().subscribe((active) => {
-      if (active) {
-        this.hasServer = true;
-        this.activeSource = active.source;
-        this.activeServerName = active.server;
-        this.allServerLibraries = active.libraries;
-        this.applyLibraryFilter();
-        this.finishInitialization(prefs, autoSelectLibrary);
-      } else {
-        this.hasServer = false;
-        this.activeServerName = '';
-        this.allServerLibraries = [];
-        this.libraries = [];
-        this.loading = false;
-      }
-    });
+  private applyActiveServer(active: ActiveServer | null, prefs: UserPreferences | null, autoSelectLibrary: boolean): void {
+    if (active) {
+      this.hasServer = true;
+      this.activeSource = active.source;
+      this.activeServerName = active.server;
+      this.allServerLibraries = active.libraries;
+      this.applyLibraryFilter();
+      this.finishInitialization(prefs, autoSelectLibrary);
+    } else {
+      this.hasServer = false;
+      this.activeServerName = '';
+      this.allServerLibraries = [];
+      this.libraries = [];
+      this.loading = false;
+    }
   }
 
   private applyLibraryFilter(): void {

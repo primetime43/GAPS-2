@@ -4,7 +4,7 @@ import { ResultPaginationComponent } from '../result-pagination/result-paginatio
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { RouterTestingModule } from '@angular/router/testing';
-import { Router } from '@angular/router';
+import { NavigationEnd, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
@@ -1523,6 +1523,27 @@ describe('RecommendedComponent', () => {
       { title: 'Movies', type: 'movie' }, { title: 'Shows', type: 'show' },
     ])));
   }
+
+  it('loads the configured ignored list and completed results once when switching tabs', () => {
+    const router = TestBed.inject(Router);
+    const events = new Subject<NavigationEnd>();
+    let url = '/recommended';
+    spyOnProperty(router, 'events').and.returnValue(events);
+    spyOnProperty(router, 'url').and.callFake(() => url);
+    activeServerService.getActive.and.returnValue(of(activeServer('plex', 'Plex', [
+      { title: 'Movies', type: 'movie' }, { title: 'Shows', type: 'show' },
+    ])));
+    fixture.detectChanges();
+    events.next(new NavigationEnd(1, url, url));
+
+    preferencesService.load.and.returnValue(of({ ...DEFAULT_PREFERENCES, tvMetadataProvider: 'tmdb' }));
+    url = '/recommended?type=tv';
+    events.next(new NavigationEnd(2, url, url));
+
+    expect(component.mediaType).toBe('tv');
+    expect(tvdbService.getIgnored).toHaveBeenCalledOnceWith('tmdb');
+    expect(tvdbService.getScanProgress).toHaveBeenCalledOnceWith('tmdb', true);
+  });
 
   it('opens the latest TV scan from the dashboard in the Missing filter', () => {
     dashboardLink('tv');

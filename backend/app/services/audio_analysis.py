@@ -173,8 +173,10 @@ class AudioAnalysisService:
     def _profiles(self):
         return config_store.get(PROFILES_KEY, {})
 
-    def list_profiles(self, scope):
-        return [self._public(profile) for profile in self._profiles().values() if profile['scope'] == scope]
+    def list_profiles(self, source, active, scope):
+        profiles = self._profiles()
+        saved = [self._public(profile) for profile in profiles.values() if profile['scope'] == scope]
+        return saved, len(self._recoverable(profiles, source, active, scope))
 
     def _public(self, profile):
         private = ('scope', 'source', 'serverIdentity', 'recoveryRoot', 'recovered')
@@ -220,9 +222,6 @@ class AudioAnalysisService:
                 for profile in scoped:
                     profile['serverIdentity'] = identity
                 config_store.put(PROFILES_KEY, profiles)
-
-    def recoverable_count(self, source, active, scope):
-        return len(self._recoverable(self._profiles(), source, active, scope))
 
     def recover(self, source, active, scope):
         with self._lock:
