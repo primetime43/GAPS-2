@@ -77,9 +77,11 @@ docker pull primetime43/gaps-2:develop
 docker pull ghcr.io/primetime43/gaps-2:develop
 ```
 
-> **Persist `/app/data`.** GAPS encrypts saved settings (API keys, tokens, server URLs) in `backend/data/config.enc`. The encryption key lives next to it as `.config.key`, so both files must be on a persistent volume — otherwise every container recreation generates a fresh key and the old config becomes unreadable. The `docker run` example above and the Compose file already mount `/app/data`; if you write your own command (e.g. an unRAID template), make sure the mount is there. To override the key explicitly — for moving between hosts or sharing a config across replicas — set the `GAPS2_CONFIG_KEY` environment variable to a Fernet key (output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
+> **Persist `/app/data`.** GAPS encrypts saved settings (API keys, tokens, server URLs) in `backend/data/config.enc`. The local encryption key lives next to it as `.config.key`. Keep both files on a persistent volume so GAPS can load your settings after a container recreation. The `docker run` example above and the Compose file already mount `/app/data`. To override the key explicitly when moving between hosts or sharing a config across replicas, set the `GAPS2_CONFIG_KEY` environment variable to a Fernet key (output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
 
 To keep the encryption key outside the data volume, mount a readable key file or Docker secret and set `GAPS2_CONFIG_KEY_FILE` to its path, such as `/run/secrets/gaps_config_key`. `GAPS2_CONFIG_KEY` takes precedence when both are set. For existing installations, use the contents of the current `.config.key` in the external file so the existing `config.enc` still decrypts.
+
+If GAPS cannot read or decrypt `config.enc`, it stops startup and preserves the file. Restore access, restore the original key, or restore a valid backup as indicated by the startup error, then restart GAPS.
 
 Production logs default to `INFO`. Set `GAPS2_LOG_LEVEL` to a Python logging level such as `WARNING` or `DEBUG` to override it. Credential redaction applies at every level.
 
