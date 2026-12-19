@@ -10,13 +10,15 @@ from app.services.tmdb_service import TmdbService
 
 class _MediaService:
     def get_active_server(self):
-        return {'server': 'Test server', 'token': 'test-token'}
+        return self.active_server
 
     def __init__(self):
+        self.active_server = {'server': 'Test server', 'token': 'test-token'}
         self.shows_cache = {}
 
-    def clear_shows_cache(self):
-        self.shows_cache = {}
+    def get_show_inventory(self, name, *, refresh):
+        self.get_shows(name)
+        return self.shows_cache[name], None
 
     def get_shows(self, name):
         self.shows_cache[name] = {

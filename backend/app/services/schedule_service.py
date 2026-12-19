@@ -11,6 +11,7 @@ from app.services.media_servers import (
     DISCONNECTED_SCAN_SCOPE, active_scan_scope, collect_tv_inventory,
     load_scan_library_cache, media_service_for, scan_scope,
 )
+from app.services.redaction import redact_sensitive_text, redact_text_field
 from app.services.tv_completeness import CompletenessError
 
 logger = logging.getLogger(__name__)
@@ -404,6 +405,7 @@ class ScheduleService:
         provider: str | None = None,
     ) -> None:
         timestamp = datetime.now(timezone.utc).isoformat()
+        message = redact_sensitive_text(message)
         entry = {
             'timestamp': timestamp,
             'status': status,
@@ -468,7 +470,7 @@ class ScheduleService:
             history = ScheduleService._load_history()[:limit]
             config_store.put(HISTORY_LIMIT_KEY, limit)
             config_store.put(HISTORY_KEY, history)
-            return {'historyLimit': limit, 'run_history': history}
+            return {'historyLimit': limit, 'run_history': [redact_text_field(entry, 'message') for entry in history]}
 
     # -- Job management --
 
@@ -560,7 +562,7 @@ class ScheduleService:
         tv = cfg.get('tv', {})
         movie_job = self._scheduler.get_job(MOVIE_JOB_ID)
         tv_job = self._scheduler.get_job(TV_JOB_ID)
-        history = ScheduleService._load_history()
+        history = [redact_text_field(entry, 'message') for entry in ScheduleService._load_history()]
 
         movie_block = self._block_view(movie, movie_job)
         tv_block = self._block_view(tv, tv_job)

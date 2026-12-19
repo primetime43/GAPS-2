@@ -87,6 +87,110 @@ class PlexLinkingTests(unittest.TestCase):
         self.assertEqual(libraries, self.persist.call_args.args[1]['active_server']['libraries'])
         self.assertIn({'title': 'TV Shows', 'type': 'show'}, libraries)
 
+    @patch('app.services.plex_service.config_store.remove')
+    @patch('app.services.plex_service.MyPlexPinLogin')
+    def test_explicit_removal_clears_login_and_allows_fresh_oauth(self, pin_login, remove):
+        self.service._active_server = {'server': 'NAS', 'token': 'test-token'}
+        self.service._pin = Mock(token='test-token')
+        self.service._preview = ('NAS', 'test-token', 'http://nas:32400')
+        self.service._server_conn = self.server
+        self.service._server_conn_name = 'NAS'
+        self.service._movies_cache = {'Movies': {'movies': []}}
+        self.service._shows_cache = {'TV Shows': {'shows': []}}
+        app = Flask(__name__)
+        app.plex_service = self.service
+        app.register_blueprint(plex_bp, url_prefix='/api/plex')
+        client = app.test_client()
+
+        self.assertEqual(client.delete('/api/plex/active-server').json, {'result': 'Success'})
+        remove.assert_called_once_with('plex')
+        self.persist.assert_not_called()
+        self.assertIsNone(self.service.get_active_server())
+        self.assertIsNone(self.service._pin)
+        self.assertIsNone(self.service._token)
+        self.assertIsNone(self.service._preview)
+        self.assertIsNone(self.service._server_conn)
+        self.assertIsNone(self.service._server_conn_name)
+        self.assertEqual(self.service._resources, {})
+        self.assertEqual(self.service.movies_cache, {})
+        self.assertEqual(self.service.shows_cache, {})
+        self.assertEqual(client.get('/api/plex/check-login').json, {'authenticated': False})
+        self.assertEqual(client.post('/api/plex/save-data', json={'server': 'NAS'}).status_code, 400)
+
+        pin_login.return_value.oauthUrl.return_value = 'https://plex.tv/link'
+        pin_login.return_value.token = 'new-fixture-token'
+        self.assertEqual(client.post('/api/plex/authenticate').json, {'oauth_url': 'https://plex.tv/link'})
+        self.assertEqual(client.get('/api/plex/check-login').json, {'authenticated': True})
+
+        resource = Mock(owned=True, provides=['server'], connections=[Mock(uri='http://new-nas:32400', local=True)])
+        resource.name = 'New NAS'
+        with patch('app.services.plex_service.MyPlexAccount') as account:
+            account.return_value.resources.return_value = [resource]
+            self.assertEqual(client.post('/api/plex/fetch-servers').json['servers'], ['New NAS'])
+            account.assert_called_once_with(token='new-fixture-token')
+        self.server._baseurl = 'http://new-nas:32400'
+        with patch('app.services.plex_service.PlexServer', return_value=self.server) as direct:
+            response = client.get('/api/plex/libraries/New%20NAS', query_string={'serverUrl': self.server._baseurl})
+            direct.assert_called_once_with(self.server._baseurl, 'new-fixture-token', timeout=30)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(client.post('/api/plex/save-data', json={
+            'server': 'New NAS', 'libraries': response.json['libraries'],
+        }).status_code, 200)
+        self.assertEqual(self.service.get_active_server()['token'], 'new-fixture-token')
+
+    @patch('app.services.plex_service.config_store.remove', side_effect=OSError('disk unavailable'))
+    def test_failed_removal_keeps_the_current_connection(self, remove):
+        active = {'server': 'NAS', 'token': 'test-token'}
+        self.service._active_server = active
+        self.service._pin = Mock(token='test-token')
+        with self.assertRaises(OSError):
+            self.service.remove_active_server()
+        remove.assert_called_once_with('plex')
+        self.assertIs(self.service.get_active_server(), active)
+        self.assertTrue(self.service.check_login())
+
+    @patch('app.services.plex_service.config_store.remove')
+    @patch('app.services.plex_service.MyPlexAccount')
+    def test_discovery_finishing_after_removal_cannot_restore_cached_resources(self, account, remove):
+        resource = Mock(owned=True, provides=['server'], connections=[Mock(uri='http://nas:32400', local=True)])
+        resource.name = 'NAS'
+
+        def finish_discovery():
+            self.service.remove_active_server()
+            return [resource]
+
+        account.return_value.resources.side_effect = finish_discovery
+        self.assertEqual(self.service.fetch_servers(), ([], None))
+        self.assertEqual(self.service.get_connections('NAS'), [])
+        self.assertIsNone(self.service._token)
+        remove.assert_called_once_with('plex')
+
+    @patch('app.services.plex_service.config_store.remove')
+    @patch('app.services.plex_service.PlexServer')
+    def test_preview_and_refresh_finishing_after_removal_discard_their_results(self, direct, remove):
+        direct.return_value = self.server
+        for refresh in (False, True):
+            with self.subTest(refresh=refresh):
+                self.service._active_server = {'server': 'NAS', 'token': 'test-token', 'serverUrl': self.server._baseurl}
+                self.service._token = 'test-token'
+                self.service._resources = {'NAS': {'connections': [{'uri': self.server._baseurl, 'local': True}]}}
+
+                def finish_loading():
+                    self.service.remove_active_server()
+                    return []
+
+                self.server.library.sections.side_effect = finish_loading
+                if refresh:
+                    self.assertEqual(self.service.refresh_connection(), (False, 'Media connection changed.', None))
+                else:
+                    self.assertEqual(self.service.fetch_libraries('NAS', self.server._baseurl),
+                                     (None, None, 'Media connection changed.'))
+                self.assertIsNone(self.service._preview)
+                self.assertIsNone(self.service._server_conn)
+                self.assertIsNone(self.service.get_active_server())
+        self.persist.assert_not_called()
+        self.assertEqual(remove.call_count, 2)
+
     def test_route_passes_selected_connection_and_rejects_empty_save(self):
         app = Flask(__name__)
         app.plex_service = self.service

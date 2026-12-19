@@ -1,12 +1,14 @@
 import os
 from flask import Flask, g, request
 
+from app.api_json import ApiJsonProvider
 from app.frontend import serve_frontend
 from app.web_access import configure_web_access
 
 
 def create_app(config_name=None):
     app = Flask(__name__, static_folder=None)
+    app.json = ApiJsonProvider(app)
 
     if config_name == 'production':
         app.config.from_object('app.config.ProductionConfig')
