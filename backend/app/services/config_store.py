@@ -11,7 +11,7 @@ import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
 from app.services.media_servers import scan_scope
-from app.services.log_handler import remember_configured_secrets
+from app.services.redaction import remember_configured_secrets
 
 logger = logging.getLogger(__name__)
 

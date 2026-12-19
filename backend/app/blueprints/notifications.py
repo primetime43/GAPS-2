@@ -1,5 +1,5 @@
 from flask import Blueprint, jsonify, request, current_app
-from app.services.log_handler import redact_log_text
+from app.services.redaction import redact_sensitive_text
 from app.services.secret_fields import keep_stored_secret, mask_secret
 
 notifications_bp = Blueprint('notifications', __name__)
@@ -45,4 +45,4 @@ def test_notification(service):
     success, msg = current_app.notification_service.test(service)
     if success:
         return jsonify(message='Test notification sent!')
-    return jsonify(error=redact_log_text(msg)), 400
+    return jsonify(error=redact_sensitive_text(msg)), 400
