@@ -159,6 +159,12 @@ See the [development guide](docs/development.md) for prerequisites and local set
 6. *(Optional)* Configure **Radarr** and/or **Sonarr** in Settings to send missing titles straight to your downloaders
 7. *(Optional)* Configure **scheduled scans** (separate cadences for movies and TV) and **notifications** in Settings
 
+### Email notifications
+
+In **Settings > Notifications**, choose **STARTTLS** (commonly port 587), **Implicit TLS** (commonly port 465), or **No encryption** for an unauthenticated relay. Set the port separately to match your server. Save the settings before sending a test. Both tests and scheduled notifications verify the SMTP certificate and hostname when TLS is enabled. For a private CA, add its certificate to the trust store used by GAPS.
+
+Existing settings without a security mode use STARTTLS, except unauthenticated port 25 relays, which keep their plaintext connection. If your existing port 25 server uses authentication, it now needs STARTTLS. Switch to a TLS-capable endpoint or clear both credentials for an unauthenticated relay. Re-enter credentials after changing the host or port, and re-enter the password after changing the username.
+
 ### Custom TV franchise lists
 
 In **Missing > TV Shows**, click a show in your library. If TheTVDB has no official franchise list for it, choose from up to 25 custom lists associated with the show, ranked by TheTVDB popularity. Selecting a list finds its missing TV shows across your selected libraries; **View list on TheTVDB** lets you inspect the list. Movies in mixed lists are excluded. The selection applies to that lookup and resets when you leave it. Library and scheduled scans continue to use official franchise lists.

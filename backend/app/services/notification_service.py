@@ -1,13 +1,77 @@
 import logging
 import smtplib
+import ssl
+import threading
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import requests
 from app.services import config_store
+from app.services.secret_fields import MASKED_SECRET, keep_stored_secret
 
 logger = logging.getLogger(__name__)
 
 CONFIG_KEY = 'notifications'
+_CONFIG_LOCK = threading.Lock()
+_SMTP_CREDENTIALS = ('username', 'password')
+_EMAIL_DEFAULTS = {
+    'enabled': False,
+    'smtp_host': '',
+    'smtp_port': 587,
+    'username': '',
+    'password': '',
+    'from_addr': '',
+    'to_addr': '',
+}
+
+
+def _email_settings(saved: dict) -> dict:
+    settings = {key: saved.get(key, default) for key, default in _EMAIL_DEFAULTS.items()}
+    port = settings['smtp_port']
+    try:
+        settings['smtp_port'] = int(port) if isinstance(port, str) else port
+    except ValueError:
+        pass  # Keep invalid legacy settings visible so they can be corrected.
+    relay = settings['smtp_port'] == 25 and not any(settings[key] for key in _SMTP_CREDENTIALS)
+    settings['smtp_security'] = saved.get('smtp_security', 'none' if relay else 'starttls')
+    return settings
+
+
+def _validate_smtp_transport(settings: dict) -> None:
+    port = settings['smtp_port']
+    mode = settings['smtp_security']
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError('SMTP port must be an integer from 1 to 65535.')
+    if mode not in ('none', 'starttls', 'tls'):
+        raise ValueError('Select a valid SMTP security mode.')
+    username, password = (settings[key] for key in _SMTP_CREDENTIALS)
+    if not isinstance(username, str) or not isinstance(password, str):
+        raise ValueError('SMTP username and password must be text.')
+    if mode == 'none' and (username or password):
+        raise ValueError('SMTP authentication requires TLS. Select STARTTLS or implicit TLS, or clear both credentials.')
+    if bool(username) != bool(password):
+        raise ValueError('Enter both the SMTP username and password, or leave both empty.')
+
+
+def _email_update(saved: dict, update: dict) -> dict:
+    previous = _email_settings(saved)
+    email = _email_settings({**saved, **update})
+    if not isinstance(email['smtp_host'], str):
+        raise ValueError('SMTP host must be text.')
+    email['smtp_host'] = email['smtp_host'].strip()
+    for key in _SMTP_CREDENTIALS:
+        email[key] = keep_stored_secret(email[key], previous[key])
+
+    reused = {key for key in _SMTP_CREDENTIALS if previous[key] and update.get(key, MASKED_SECRET) == MASKED_SECRET}
+    destination_changed = (
+        email['smtp_host'].lower() != str(previous['smtp_host']).strip().lower()
+        or email['smtp_port'] != previous['smtp_port']
+    )
+    if destination_changed and reused:
+        raise ValueError('Re-enter the SMTP username and password after changing the host or port.')
+    if email['username'] != previous['username'] and 'password' in reused:
+        raise ValueError('Re-enter the SMTP password after changing the username.')
+    _validate_smtp_transport(email)
+    return email
 
 
 class NotificationService:
@@ -26,21 +90,17 @@ class NotificationService:
                 'bot_token': saved.get('telegram', {}).get('bot_token', ''),
                 'chat_id': saved.get('telegram', {}).get('chat_id', ''),
             },
-            'email': {
-                'enabled': saved.get('email', {}).get('enabled', False),
-                'smtp_host': saved.get('email', {}).get('smtp_host', ''),
-                'smtp_port': saved.get('email', {}).get('smtp_port', 587),
-                'username': saved.get('email', {}).get('username', ''),
-                'password': saved.get('email', {}).get('password', ''),
-                'from_addr': saved.get('email', {}).get('from_addr', ''),
-                'to_addr': saved.get('email', {}).get('to_addr', ''),
-            },
+            'email': _email_settings(saved.get('email', {})),
         }
 
-    def save_config(self, service: str, config: dict) -> None:
-        saved = config_store.get(CONFIG_KEY, {})
-        saved[service] = config
-        config_store.put(CONFIG_KEY, saved)
+    def save_config(self, service: str, config: dict) -> dict:
+        with _CONFIG_LOCK:
+            saved = config_store.get(CONFIG_KEY, {})
+            if service == 'email':
+                config = _email_update(saved.get('email', {}), config)
+            saved[service] = config
+            config_store.put(CONFIG_KEY, saved)
+        return config
 
     def test(self, service: str) -> tuple[bool, str]:
         """Send a test notification."""
@@ -136,30 +196,50 @@ class NotificationService:
             return False, str(e)
 
     def _send_email(self, config: dict, title: str, message: str) -> tuple[bool, str]:
-        host = config.get('smtp_host', '')
-        port = config.get('smtp_port', 587)
-        username = config.get('username', '')
-        password = config.get('password', '')
-        from_addr = config.get('from_addr', '')
-        to_addr = config.get('to_addr', '')
+        try:
+            _validate_smtp_transport(config)
+        except ValueError as error:
+            return False, str(error)
+
+        host, port, mode = config['smtp_host'], config['smtp_port'], config['smtp_security']
+        username, password = (config[key] for key in _SMTP_CREDENTIALS)
+        from_addr, to_addr = config['from_addr'], config['to_addr']
 
         if not all([host, from_addr, to_addr]):
             return False, 'SMTP host, from address, and to address are required'
 
-        msg = MIMEMultipart()
-        msg['From'] = from_addr
-        msg['To'] = to_addr
-        msg['Subject'] = title
-        msg.attach(MIMEText(message, 'plain'))
-
         try:
-            with smtplib.SMTP(host, port, timeout=10) as server:
-                server.ehlo()
-                if port != 25:
-                    server.starttls()
-                if username and password:
+            msg = MIMEMultipart()
+            msg['From'] = from_addr
+            msg['To'] = to_addr
+            msg['Subject'] = title
+            msg.attach(MIMEText(message, 'plain'))
+
+            context = ssl.create_default_context() if mode != 'none' else None
+            connection = (smtplib.SMTP_SSL(host, port, timeout=10, context=context) if mode == 'tls'
+                          else smtplib.SMTP(host, port, timeout=10))
+            with connection as server:
+                if mode == 'starttls':
+                    server.starttls(context=context)
+                if username:
                     server.login(username, password)
                 server.sendmail(from_addr, to_addr, msg.as_string())
             return True, 'Sent'
-        except Exception as e:
-            return False, str(e)
+        except ssl.SSLCertVerificationError:
+            return False, 'SMTP certificate verification failed. Check the hostname and certificate trust.'
+        except ssl.SSLError:
+            return False, 'SMTP TLS negotiation failed. Check the security mode and port.'
+        except smtplib.SMTPNotSupportedError:
+            return False, 'The SMTP server does not support the requested security mode or authentication.'
+        except smtplib.SMTPAuthenticationError as error:
+            return False, f'SMTP authentication failed (code {error.smtp_code}).'
+        except smtplib.SMTPRecipientsRefused:
+            return False, 'The SMTP server rejected the recipient address.'
+        except smtplib.SMTPResponseException as error:
+            return False, f'The SMTP server rejected the request (code {error.smtp_code}).'
+        except TimeoutError:
+            return False, 'The SMTP connection timed out. Check the host and port.'
+        except (OSError, smtplib.SMTPException):
+            return False, 'Could not connect to the SMTP server or deliver the message. Check the email settings.'
+        except (TypeError, ValueError):
+            return False, 'Invalid SMTP settings or email address.'
