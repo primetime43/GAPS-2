@@ -303,17 +303,20 @@ class PlexService:
             self._movies_cache = {}
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
-        connection = self._active_server
-        with self._movies_cache_lock:
-            cached = self._movies_cache.get(library_name)
-        if cached is not None:
-            return cached['movies'], None
+        inventory, error = self.get_movie_inventory(library_name)
+        return (inventory['movies'] if inventory is not None else None), error
 
-        if not self._active_server:
+    def get_movie_inventory(self, library_name: str, *, refresh: bool = False) -> tuple[dict | None, str | None]:
+        with self._movies_cache_lock:
+            connection = self._active_server
+            cached = self._movies_cache.get(library_name)
+        if cached is not None and not refresh:
+            return cached, None
+
+        if not connection:
             return None, 'No active server'
 
-        server_name = self._active_server['server']
-        server = self._get_server(server_name)
+        server = self._get_server(connection['server'])
         if server is None:
             return None, 'Server not found'
 
@@ -344,8 +347,8 @@ class PlexService:
 
                 image_url = None
                 if movie.thumb:
-                    image_url = poster_url('plex', self._active_server.get('serverUrl') or server._baseurl,
-                                           self._active_server.get('token', ''), thumb=movie.thumb)
+                    image_url = poster_url('plex', connection.get('serverUrl') or server._baseurl,
+                                            connection.get('token', ''), thumb=movie.thumb)
 
                 movie_data.append({
                     'name': movie.title,
@@ -362,12 +365,13 @@ class PlexService:
             with self._movies_cache_lock:
                 if self._active_server is not connection:
                     return None, "Media connection changed."
-                self._movies_cache[library_name] = {
+                inventory = {
                     'movies': movie_data,
                     'tmdbIds': tmdb_ids,
                 }
+                self._movies_cache[library_name] = inventory
 
-            return movie_data, None
+            return inventory, None
 
         except Exception as e:
             return None, str(e)
@@ -385,17 +389,21 @@ class PlexService:
 
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
-        connection = self._active_server
-        with self._shows_cache_lock:
-            cached = self._shows_cache.get(library_name)
-        if cached is not None and not fresh:
-            return cached['shows'], None
+        inventory, error = self.get_show_inventory(library_name, refresh=fresh, cache_result=not fresh)
+        return (inventory['shows'] if inventory is not None else None), error
 
-        if not self._active_server:
+    def get_show_inventory(self, library_name: str, *, refresh: bool = False,
+                           cache_result: bool = True) -> tuple[dict | None, str | None]:
+        with self._shows_cache_lock:
+            connection = self._active_server
+            cached = self._shows_cache.get(library_name)
+        if cached is not None and not refresh:
+            return cached, None
+
+        if not connection:
             return None, 'No active server'
 
-        server_name = self._active_server['server']
-        server = self._get_server(server_name)
+        server = self._get_server(connection['server'])
         if server is None:
             return None, 'Server not found'
 
@@ -430,8 +438,8 @@ class PlexService:
 
                 image_url = None
                 if show.thumb:
-                    image_url = poster_url('plex', self._active_server.get('serverUrl') or server._baseurl,
-                                           self._active_server.get('token', ''), thumb=show.thumb)
+                    image_url = poster_url('plex', connection.get('serverUrl') or server._baseurl,
+                                            connection.get('token', ''), thumb=show.thumb)
 
                 show_data.append({
                     'serverId': str(show.ratingKey),
@@ -448,19 +456,14 @@ class PlexService:
                 if tmdb_id:
                     tmdb_ids.append(tmdb_id)
 
-            if self._active_server is not connection:
-                return None, "Media connection changed."
-            if not fresh:
-                with self._shows_cache_lock:
-                    if self._active_server is not connection:
-                        return None, "Media connection changed."
-                    self._shows_cache[library_name] = {
-                        'shows': show_data,
-                        'tvdbIds': tvdb_ids,
-                        'tmdbIds': tmdb_ids,
-                    }
+            inventory = {'shows': show_data, 'tvdbIds': tvdb_ids, 'tmdbIds': tmdb_ids}
+            with self._shows_cache_lock:
+                if self._active_server is not connection:
+                    return None, "Media connection changed."
+                if cache_result:
+                    self._shows_cache[library_name] = inventory
 
-            return show_data, None
+            return inventory, None
 
         except Exception as e:
             return None, str(e)
