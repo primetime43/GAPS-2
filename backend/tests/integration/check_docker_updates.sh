@@ -31,6 +31,8 @@ done
 
 docker build -t "$prefix-old" --build-arg BUILD_NAME=old backend/tests/integration
 docker build -t "$prefix-broken" --build-arg BUILD_NAME=broken --build-arg FAIL_START=1 backend/tests/integration
+docker run --rm -v "$prefix-data:/app/data" "$candidate" python -c \
+  'from app.services import config_store; config_store.put("preferences", {"language": "fr"})'
 docker run --rm --name "$prefix-helper" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$prefix-data:/managed-data" \
