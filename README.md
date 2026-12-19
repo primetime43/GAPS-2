@@ -165,6 +165,8 @@ In **Missing > TV Shows**, click a show in your library. If TheTVDB has no offic
 
 ### Radarr destinations
 
+For Radarr and Sonarr, enter the final server URL in Settings, including any reverse-proxy base path. GAPS reports redirects as connection errors. Re-enter the API key when you change the server URL.
+
 In **Settings > Radarr > Library root folders**, map each movie library to the corresponding root folder configured in Radarr. Choose the path as Radarr sees it, even if Plex uses a different Docker mount path. Mappings are saved separately for each media-server type, server name, and library name; update them if you rename a server or library.
 
 Additions from **Missing**, **Actors**, and **Similar Movies** use the selected libraries' mapping, then decade routing (if enabled), then the default root folder. If selected libraries have different mappings, or mix mapped and unmapped libraries, select libraries with the same destination or update their mappings in Settings. Multiple libraries mapped to the same root can route automatically. A missing or inaccessible mapped folder produces an error rather than sending the movie elsewhere.
