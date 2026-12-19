@@ -12,6 +12,7 @@ from docker_updater import Docker, DockerError, MANAGED, Updater, create_spec
 prefix = os.environ['GAPS_TEST_PREFIX']
 assert prefix.startswith('gaps-updater-test-')
 target, network, volume = prefix + '-app', prefix + '-net', prefix + '-data'
+data_dir = Path('/managed-data')
 
 
 class FixtureDocker(Docker):
@@ -40,10 +41,9 @@ try:
         'NetworkingConfig': {'EndpointsConfig': {network: {'Aliases': ['gaps-fixture']}}},
     })
     with tempfile.TemporaryDirectory() as folder:
-        updater = Updater(docker, Path(folder) / 'control', Path(folder) / 'state', '/managed-data', target, 'primetime43/gaps-2')
+        updater = Updater(docker, Path(folder) / 'control', Path(folder) / 'state', str(data_dir), target, 'primetime43/gaps-2')
         updater.wait_healthy()
         original = docker.container(target)
-        Path('/managed-data/config.enc').write_bytes(b'original-settings')
         updater.switch({'channel': 'develop'}, 'a' * 32)
         assert updater.status['state'] == 'done', updater.status
         current = docker.container(target)
@@ -58,6 +58,8 @@ try:
         opener = build_opener(ProxyHandler({}))
         with opener.open(Request(f'{url}/api/about', headers=headers), timeout=5) as response:
             assert json.load(response)['installType'] == 'docker'
+        with opener.open(Request(f'{url}/api/preferences', headers=headers), timeout=5) as response:
+            assert json.load(response)['language'] == 'fr'
         print('PASS: the candidate starts with legacy settings, preserves the LAN port, '
               'and serves requests addressed to the NAS hostname.', flush=True)
         with opener.open(Request(f'{url}/recommended', headers=headers), timeout=5) as response:
@@ -78,6 +80,8 @@ try:
         assert docker.container(target)['Image'] == current['Image']
         print('PASS: saved selection survives a Compose-style recreation.', flush=True)
 
+        config_file = data_dir / 'config.enc'
+        saved_config = config_file.read_bytes()
         docker.candidate = prefix + '-broken'
 
         def quick_health_check():
@@ -92,7 +96,7 @@ try:
         assert updater.status['state'] == 'error', updater.status
         assert 'previous build was restored' in updater.status['message'], updater.status
         assert docker.container(target)['Image'] == current['Image']
-        assert Path('/managed-data/config.enc').read_bytes() == b'original-settings'
+        assert config_file.read_bytes() == saved_config
         print('PASS: failed startup restores the previous image and configuration.', flush=True)
 finally:
     if docker.container(target):
