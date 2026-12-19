@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timezone
 
 from app.services import config_store
+from app.services.redaction import redact_sensitive_text, redact_text_field
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +155,7 @@ def record(
         'missing': int(missing or 0),
         'status': status,
         'trigger': trigger,  # 'manual' | 'scheduled'
-        'message': message,
+        'message': redact_sensitive_text(message),
         'gaps': [_strip_gap(mt, g, normalized_provider) for g in (gaps or [])],
         'rating_filter_complete': mt == 'movie',
     }
@@ -177,7 +178,7 @@ def _summary(entry: dict) -> dict:
     """Strip the gap list for list responses, exposing hasGaps as a flag."""
     summary = {k: v for k, v in entry.items() if k != 'gaps'}
     summary['hasGaps'] = bool(entry.get('gaps'))
-    return summary
+    return redact_text_field(summary, 'message')
 
 
 def load(
@@ -195,9 +196,9 @@ def load(
         history = [e for e in history if e.get('mediaType') == media_type]
     if isinstance(limit, int) and limit > 0:
         history = history[:limit]
-    if not include_gaps:
-        history = [_summary(e) for e in history]
-    return history
+    if include_gaps:
+        return [redact_text_field(entry, 'message') for entry in history]
+    return [_summary(entry) for entry in history]
 
 
 def latest(media_type: str) -> dict | None:
@@ -212,7 +213,7 @@ def get_by_id(entry_id: str) -> dict | None:
     """Return a single entry (with gaps) by its id, or None."""
     for entry in _load_raw():
         if entry.get('id') == entry_id:
-            return entry
+            return redact_text_field(entry, 'message')
     return None
 
 

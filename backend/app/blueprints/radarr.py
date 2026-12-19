@@ -2,6 +2,7 @@ import logging
 from flask import Blueprint, jsonify, request, current_app
 import requests
 from app.services.media_servers import media_service_for
+from app.services.secret_fields import mask_secret
 
 logger = logging.getLogger(__name__)
 
@@ -11,25 +12,18 @@ radarr_bp = Blueprint('radarr', __name__)
 @radarr_bp.route('/config', methods=['GET'])
 def get_config():
     cfg = current_app.radarr_service.get_config()
-    # Reveal the real API key only when the UI explicitly asks (via the Show
-    # button); otherwise echo a masked placeholder.
-    cfg['api_key'] = '••••••' if cfg.get('api_key') else ''
+    cfg['api_key'] = mask_secret(cfg.get('api_key'))
     return jsonify(cfg)
 
 
 @radarr_bp.route('/config', methods=['POST'])
 def save_config():
     data = request.get_json() or {}
-    # If the client posts back the masked placeholder, preserve the stored key.
-    api_key = data.get('api_key', '')
-    if api_key and set(api_key) == {'•'}:
-        from app.services import config_store
-        data['api_key'] = (config_store.get('radarr', {}) or {}).get('api_key', '')
     try:
         saved = current_app.radarr_service.save_config(data)
     except ValueError as e:
         return jsonify(error=str(e)), 400
-    saved['api_key'] = '••••••' if saved.get('api_key') else ''
+    saved['api_key'] = mask_secret(saved.get('api_key'))
     return jsonify(saved)
 
 
@@ -42,14 +36,7 @@ def clear_config():
 @radarr_bp.route('/test', methods=['POST'])
 def test_connection():
     data = request.get_json() or {}
-    url = data.get('url', '')
-    api_key = data.get('api_key', '')
-    # Masked placeholder means "use the stored key" so users can re-test without re-typing.
-    if api_key and set(api_key) == {'•'}:
-        from app.services import config_store
-        api_key = (config_store.get('radarr', {}) or {}).get('api_key', '')
-
-    ok, msg = current_app.radarr_service.test_connection(url, api_key)
+    ok, msg = current_app.radarr_service.test_connection(data.get('url', ''), data.get('api_key', ''))
     if ok:
         return jsonify(message=msg)
     return jsonify(error=msg), 400

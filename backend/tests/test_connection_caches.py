@@ -1,4 +1,6 @@
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -25,19 +27,83 @@ class ConnectionCacheTests(unittest.TestCase):
         service._shows_cache = {'TV': {'shows': [{'name': 'Old show'}]}}
 
     def test_scan_rejects_inventory_if_the_account_changes_during_loading(self):
-        service = Mock(movies_cache={'Movies': {'movies': []}})
+        service = Mock()
         service.get_active_server.return_value = {'server': 'Same server', 'token': 'first-test-account'}
         app = SimpleNamespace(plex_service=service)
         token = scan_scope.set(active_scan_scope(app, 'plex'))
         self.addCleanup(scan_scope.reset, token)
 
-        def switch_account():
+        def switch_account(*args, **kwargs):
             service.get_active_server.return_value = {'server': 'Same server', 'token': 'second-test-account'}
+            return {'movies': [], 'tmdbIds': []}, None
 
-        service.clear_movies_cache.side_effect = switch_account
+        service.get_movie_inventory.side_effect = switch_account
         inventory, error = load_scan_library_cache(app, 'plex', ['Movies'], 'movie')
         self.assertIsNone(inventory)
         self.assertIn('connection changed', error)
+
+    def test_overlapping_scans_keep_each_library_they_loaded(self):
+        for media_type, id_field in (('movie', 'tmdbIds'), ('tv', 'tvdbIds')):
+            for second_libraries in (['C'], ['A', 'C']):
+                with self.subTest(media_type=media_type, second_libraries=second_libraries):
+                    service = PlexService()
+                    service._active_server = {'server': 'Server', 'token': 'test-token'}
+                    app = SimpleNamespace(plex_service=service)
+                    loading_b, resume_b = threading.Event(), threading.Event()
+                    ids = {'A': 1, 'B': 2, 'C': 3}
+                    fetched = []
+
+                    def section(name):
+                        if name == 'B':
+                            loading_b.set()
+                            self.assertTrue(resume_b.wait(5))
+                        item_id = 4 if name == 'A' and name in fetched else ids[name]
+                        fetched.append(name)
+                        item = SimpleNamespace(title=name, year=2020, thumb=None, ratingKey=item_id,
+                                               guids=[SimpleNamespace(id=f'tmdb://{item_id}'),
+                                                      SimpleNamespace(id=f'tvdb://{item_id}')])
+                        return Mock(search=Mock(return_value=[item]))
+
+                    server = Mock()
+                    server.library.section.side_effect = section
+                    with patch.object(service, '_get_server', return_value=server), ThreadPoolExecutor(2) as pool:
+                        first = pool.submit(load_scan_library_cache, app, 'plex', ['A', 'B'], media_type)
+                        try:
+                            self.assertTrue(loading_b.wait(5))
+                            second = pool.submit(load_scan_library_cache, app, 'plex', second_libraries, media_type)
+                            second_inventory, second_error = second.result(timeout=5)
+                        finally:
+                            resume_b.set()
+                        first_inventory, first_error = first.result(timeout=5)
+
+                    self.assertIsNone(first_error)
+                    self.assertIsNone(second_error)
+                    self.assertEqual([first_inventory[name].get(id_field) for name in ('A', 'B')], [[1], [2]])
+                    self.assertEqual([second_inventory[name].get(id_field) for name in second_libraries],
+                                     [[4 if name == 'A' else ids[name]] for name in second_libraries])
+                    self.assertEqual(server.library.section.call_count, 2 + len(second_libraries))
+
+    def test_item_server_scans_refresh_selected_libraries_and_keep_other_cache_entries(self):
+        for source, cls in (('jellyfin', JellyfinService), ('emby', EmbyService)):
+            with self.subTest(source=source):
+                service = cls()
+                service.save_active_server('http://server.test', 'test-token', 'Server')
+                app = SimpleNamespace(**{f'{source}_service': service})
+                service._libraries_cache = [{'id': 'movies', 'title': 'Movies'}, {'id': 'tv', 'title': 'TV'}]
+                service._movies_cache = {'Movies': {'movies': [{}]}, 'Other': {'movies': [{}]}}
+                service._shows_cache = {'TV': {'shows': [{}]}, 'Other': {'shows': [{}]}}
+                with patch.object(service, '_fetch_all_items', return_value=([], None)) as fetch:
+                    movies, movie_error = load_scan_library_cache(app, source, ['Movies'], 'movie')
+                    shows, show_error = load_scan_library_cache(app, source, ['TV'], 'tv')
+                self.assertIsNone(movie_error)
+                self.assertIsNone(show_error)
+                self.assertEqual(movies, {'Movies': {'movies': [], 'tmdbIds': []}})
+                self.assertEqual(shows, {'TV': {'shows': [], 'tmdbIds': [], 'tvdbIds': []}})
+                self.assertEqual(fetch.call_count, 2)
+                self.assertEqual(service.movies_cache['Movies'], movies['Movies'])
+                self.assertEqual(service.shows_cache['TV'], shows['TV'])
+                self.assertIn('Other', service.movies_cache)
+                self.assertIn('Other', service.shows_cache)
 
     def test_saving_any_media_server_invalidates_owned_library_caches(self):
         for cls in (JellyfinService, EmbyService, PlexService):

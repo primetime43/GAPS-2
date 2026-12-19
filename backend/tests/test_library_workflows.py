@@ -1,4 +1,6 @@
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 from flask import Flask
@@ -25,9 +27,14 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.app.notification_service = Mock()
         self.media.get_movies.side_effect = lambda name: self.load_library(name, 'movie')
         self.media.get_shows.side_effect = lambda name: self.load_library(name, 'tv')
-        self.media.clear_movies_cache.side_effect = self.media.movies_cache.clear
-        self.media.clear_shows_cache.side_effect = self.media.shows_cache.clear
+        self.media.get_movie_inventory.side_effect = lambda name, *, refresh: self.get_inventory(name, 'movie')
+        self.media.get_show_inventory.side_effect = lambda name, *, refresh: self.get_inventory(name, 'tv')
         self.client = self.app.test_client()
+
+    def get_inventory(self, name, media_type):
+        _, error = self.load_library(name, media_type)
+        cache = self.media.shows_cache if media_type == 'tv' else self.media.movies_cache
+        return (cache[name] if not error else None), error
 
     def load_library(self, name, media_type):
         if name == 'Broken':
@@ -95,6 +102,58 @@ class LibraryWorkflowTests(unittest.TestCase):
                 })
                 self.assertEqual(response.status_code, 502)
         self.app.tmdb_service.start_scan.assert_not_called()
+
+    def test_missing_inventory_is_an_error_for_manual_and_scheduled_scans(self):
+        self.media.get_movie_inventory.side_effect = lambda name, *, refresh: (
+            (None, None) if name == 'Missing' else self.get_inventory(name, 'movie')
+        )
+        response = self.request_workflow('/api/recommendations/scan', ['Empty', 'Missing'])
+        self.assertEqual(response.status_code, 502)
+        self.assertIn('Could not load library "Missing": No inventory returned', response.json['error'])
+        self.app.tmdb_service.start_scan.assert_not_called()
+
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = self.app
+        scheduler._record_last_run = Mock()
+        scheduler._run_movie_scan(['Empty', 'Missing'], 'plex')
+        self.assertEqual(scheduler._record_last_run.call_args.kwargs['status'], 'error')
+        self.app.tmdb_service.persist_last_scan.assert_not_called()
+        self.app.notification_service.notify_scan_results.assert_not_called()
+
+    def test_manual_movie_scan_can_load_while_a_scheduled_scan_loads_other_libraries(self):
+        self.media.get_active_server.return_value = {'server': 'Test server', 'token': 'test-token'}
+        loading_b, resume_b = threading.Event(), threading.Event()
+        ids = {'A': 1, 'B': 2, 'C': 3}
+
+        def fetch(name, *, refresh):
+            self.assertTrue(refresh)
+            if name == 'B':
+                loading_b.set()
+                self.assertTrue(resume_b.wait(5))
+            return {'movies': [{'name': name, 'tmdbId': ids[name]}], 'tmdbIds': [ids[name]]}, None
+
+        self.media.get_movie_inventory.side_effect = fetch
+        self.app.tmdb_service.find_collection_gaps.return_value = ([], None)
+        self.app.tmdb_service.notification_gaps.return_value = []
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = self.app
+        scheduler._record_last_run = Mock()
+        with ThreadPoolExecutor(2) as pool:
+            scheduled = pool.submit(scheduler._run_for_connection, scheduler._run_movie_scan, ['A', 'B'], 'plex')
+            try:
+                self.assertTrue(loading_b.wait(5))
+                manual = pool.submit(self.app.test_client().post, '/api/recommendations/scan',
+                                     json={'libraryNames': ['C']})
+                self.assertEqual(manual.result(timeout=5).status_code, 200)
+            finally:
+                resume_b.set()
+            scheduled.result(timeout=5)
+
+        manual_args = self.app.tmdb_service.start_scan.call_args.kwargs
+        scheduled_args = self.app.tmdb_service.find_collection_gaps.call_args.kwargs
+        self.assertEqual(manual_args['owned_tmdb_ids'], {3})
+        self.assertEqual(scheduled_args['owned_tmdb_ids'], {1, 2})
+        self.assertEqual(scheduler._record_last_run.call_args.kwargs['status'], 'success')
 
     def test_manual_scans_refresh_warm_inventory_and_accept_an_emptied_library(self):
         self.media.movies_cache['Empty'] = {'movies': [{'tmdbId': 10}], 'tmdbIds': [10]}
