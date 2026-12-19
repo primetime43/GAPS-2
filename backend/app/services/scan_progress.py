@@ -22,6 +22,7 @@ import threading
 
 from app.services import config_store
 from app.services.media_servers import scan_scope
+from app.services.redaction import redact_sensitive_text
 
 
 class ScanProgressTracker:
@@ -151,7 +152,7 @@ class ScanProgressTracker:
         """Mark the scan errored, unless superseded."""
         with self._lock:
             if self._generation == generation:
-                self._progress['error'] = error
+                self._progress['error'] = redact_sensitive_text(error)
                 self._progress['status'] = 'error'
                 return True
             return False

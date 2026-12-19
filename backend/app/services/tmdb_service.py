@@ -16,6 +16,7 @@ from app.services.scan_progress import ScanProgressTracker
 logger = logging.getLogger(__name__)
 
 _CACHE_FILE_NAME = 'tmdb_cache.json'
+_COLLECTION_CACHE_VERSION = 2
 # External-id maps live in their own file so an actor lookup (which resolves a few
 # new ids) doesn't rewrite the much larger collection cache every time.
 _ID_CACHE_FILE_NAME = 'tmdb_external_ids.json'
@@ -50,6 +51,10 @@ _EXTERNAL_ID_WORKERS = 16
 # trend, so cache the derived suggestions for a day. In-memory only, so a restart
 # refetches regardless.
 _POPULAR_CACHE_TTL_SECONDS = 24 * 60 * 60
+
+
+class TmdbMovieLookupError(RuntimeError):
+    """TMDB could not provide a usable answer for a movie collection scan."""
 
 
 class TmdbService:
@@ -280,6 +285,7 @@ class TmdbService:
 
     def _load_collection_sections(self, data: dict) -> None:
         now = time.time()
+        verified_absences = data.get('version') == _COLLECTION_CACHE_VERSION
         for raw_key, entry in (data.get('movie_collection') or {}).items():
             if not isinstance(entry, dict):
                 continue
@@ -290,8 +296,11 @@ class TmdbService:
                 key = int(raw_key)
             except (TypeError, ValueError):
                 continue
-            value = entry.get('value')
-            if value is not None and not isinstance(value, int):
+            if 'value' not in entry:
+                continue
+            value = entry['value']
+            # Earlier versions also cached failed requests as None.
+            if not (type(value) is int or (value is None and verified_absences)):
                 continue
             self._movie_collection_cache[key] = value
             self._mc_cache_ts[key] = ts
@@ -307,7 +316,7 @@ class TmdbService:
             except (TypeError, ValueError):
                 continue
             value = entry.get('value')
-            if not isinstance(value, dict):
+            if not isinstance(value, dict) or not isinstance(value.get('parts'), list):
                 continue
             self._collection_cache[key] = value
             self._coll_cache_ts[key] = ts
@@ -366,7 +375,7 @@ class TmdbService:
             coll_ts = dict(self._coll_cache_ts)
 
         payload: dict = {
-            'version': 1,
+            'version': _COLLECTION_CACHE_VERSION,
             'language': self._language,
             'movie_collection': {
                 str(key): {'value': value, 'at': mc_ts.get(key, now)}
@@ -441,6 +450,22 @@ class TmdbService:
         config_store.remove('tmdb_api_key')
         self._api_key = None
 
+    def _movie_lookup(self, api_key: str, path: str, **params) -> dict:
+        """Read TMDB metadata without turning an upstream error into an empty result."""
+        try:
+            response = self._session.get(f'{self._base_url}{path}', params={'api_key': api_key, **params}, timeout=10)
+        except requests.RequestException:
+            raise TmdbMovieLookupError('Could not reach TMDB. Check the connection and try again.') from None
+        if response.status_code != 200:
+            raise TmdbMovieLookupError(f'TMDB movie lookup failed (HTTP {response.status_code}).')
+        try:
+            data = response.json()
+        except ValueError:
+            raise TmdbMovieLookupError('TMDB returned an invalid movie lookup response.') from None
+        if not isinstance(data, dict):
+            raise TmdbMovieLookupError('TMDB returned an invalid movie lookup response.')
+        return data
+
     def resolve_tmdb_id(
         self,
         api_key: str,
@@ -458,23 +483,18 @@ class TmdbService:
         if imdb_id:
             cache_key = f"imdb:{imdb_id}"
             with self._cache_lock:
-                if cache_key in self._id_cache:
-                    return self._id_cache[cache_key]
-            resolved: int | None = None
-            try:
-                resp = self._session.get(
-                    f"{self._base_url}/find/{imdb_id}",
-                    params={"api_key": api_key, "external_source": "imdb_id"},
-                    timeout=10,
-                )
-                if resp.status_code == 200:
-                    results = resp.json().get("movie_results", [])
-                    if results:
-                        resolved = results[0]["id"]
-            except Exception as e:
-                logger.warning("TMDB /find lookup failed for IMDB ID %s: %s", imdb_id, e)
-            with self._cache_lock:
-                self._id_cache[cache_key] = resolved
+                cached = cache_key in self._id_cache
+                resolved = self._id_cache.get(cache_key)
+            if not cached:
+                data = self._movie_lookup(api_key, f'/find/{imdb_id}', external_source='imdb_id')
+                results = data.get('movie_results')
+                if not isinstance(results, list) or (results and (
+                    not isinstance(results[0], dict) or type(results[0].get('id')) is not int
+                )):
+                    raise TmdbMovieLookupError('TMDB returned invalid IMDb lookup results.')
+                resolved = results[0]['id'] if results else None
+                with self._cache_lock:
+                    self._id_cache[cache_key] = resolved
             if resolved is not None:
                 return resolved
 
@@ -484,32 +504,23 @@ class TmdbService:
             with self._cache_lock:
                 if cache_key in self._id_cache:
                     return self._id_cache[cache_key]
-            resolved = None
-            try:
-                params = {"api_key": api_key, "query": title, "language": self._language}
-                if year:
-                    params["year"] = year
-                resp = self._session.get(
-                    f"{self._base_url}/search/movie",
-                    params=params,
-                    timeout=10,
-                )
-                if resp.status_code == 200:
-                    results = resp.json().get("results", [])
-                    if results:
-                        # Prefer exact title + year match
-                        resolved = results[0]["id"]
-                        for r in results:
-                            r_year = r.get("release_date", "")[:4]
-                            if r.get("title", "").lower() == title.lower() and r_year == str(year):
-                                resolved = r["id"]
-                                break
-            except Exception as e:
-                logger.warning("TMDB search failed for '%s' (%s): %s", title, year, e)
+            params = {'query': title, 'language': self._language}
+            if year:
+                params['year'] = year
+            results = self._movie_lookup(api_key, '/search/movie', **params).get('results')
+            if not isinstance(results, list) or any(
+                not isinstance(result, dict) or type(result.get('id')) is not int for result in results
+            ):
+                raise TmdbMovieLookupError('TMDB returned invalid movie search results.')
+            resolved = results[0]['id'] if results else None
+            for result in results:
+                result_year = (result.get('release_date') or '')[:4]
+                if (result.get('title') or '').lower() == title.lower() and result_year == str(year):
+                    resolved = result['id']
+                    break
             with self._cache_lock:
                 self._id_cache[cache_key] = resolved
-            if resolved is not None:
-                return resolved
+            return resolved
 
         return None
 
@@ -582,41 +593,30 @@ class TmdbService:
             if tmdb_id in self._movie_collection_cache:
                 return self._movie_collection_cache[tmdb_id]
 
-        coll_id: int | None = None
-        try:
-            resp = self._session.get(
-                f"{self._base_url}/movie/{tmdb_id}",
-                params={"api_key": api_key, "language": self._language},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                collection = resp.json().get("belongs_to_collection")
-                coll_id = collection["id"] if collection else None
-        except Exception as e:
-            logger.warning("Failed to get collection ID for TMDB %s: %s", tmdb_id, e)
+        data = self._movie_lookup(api_key, f'/movie/{tmdb_id}', language=self._language)
+        collection = data.get('belongs_to_collection')
+        if 'belongs_to_collection' not in data or (collection is not None and (
+            not isinstance(collection, dict) or type(collection.get('id')) is not int or collection['id'] <= 0
+        )):
+            raise TmdbMovieLookupError('TMDB returned invalid movie collection membership.')
+        coll_id = collection['id'] if collection else None
 
         with self._cache_lock:
             self._movie_collection_cache[tmdb_id] = coll_id
         return coll_id
 
-    def _get_collection(self, api_key: str, collection_id: int) -> dict | None:
+    def _get_collection(self, api_key: str, collection_id: int) -> dict:
         """Fetch full collection data, using cache."""
         with self._cache_lock:
             if collection_id in self._collection_cache:
                 return self._collection_cache[collection_id]
 
-        try:
-            resp = self._session.get(
-                f"{self._base_url}/collection/{collection_id}",
-                params={"api_key": api_key, "language": self._language},
-                timeout=10,
-            )
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-        except Exception as e:
-            logger.warning("Failed to fetch collection %s: %s", collection_id, e)
-            return None
+        data = self._movie_lookup(api_key, f'/collection/{collection_id}', language=self._language)
+        parts = data.get('parts')
+        if not isinstance(parts, list) or any(
+            not isinstance(part, dict) or type(part.get('id')) is not int for part in parts
+        ):
+            raise TmdbMovieLookupError('TMDB returned invalid collection details.')
 
         with self._cache_lock:
             self._collection_cache[collection_id] = data
@@ -778,10 +778,10 @@ class TmdbService:
         prior = config_store.get('last_scan')
         if not isinstance(prior, dict):
             return None
-        # Old scans discarded low-rated titles. Rebuild once using the warm
-        # cache instead of carrying an incomplete result set into quick updates.
+        # Rebuild older scans using the warm cache before carrying their results into quick updates.
         if (not prior.get('rating_filter_complete') or not prior.get('ownership_reconciled')
-                or not prior.get('release_filter_complete') or not prior.get('library_provenance_complete')):
+                or not prior.get('release_filter_complete') or not prior.get('library_provenance_complete')
+                or not prior.get('tmdb_lookup_complete')):
             return None
         if not isinstance(prior.get('gaps'), list) or not isinstance(prior.get('owned_keys'), list):
             return None
@@ -847,6 +847,7 @@ class TmdbService:
                 'ownership_reconciled': True,
                 'release_filter_complete': True,
                 'library_provenance_complete': True,
+                'tmdb_lookup_complete': True,
             })
         except OSError as e:
             logger.warning("Failed to persist last_scan: %s", e)
@@ -865,10 +866,12 @@ class TmdbService:
         supplied, otherwise a full scan; the result handling is identical."""
         try:
             if prior is not None:
-                gaps, _ = self.find_collection_gaps_incremental(
+                gaps, error = self.find_collection_gaps_incremental(
                     api_key, owned_movies, owned_tmdb_ids, prior, show_existing, generation)
             else:
-                gaps, _ = self.find_collection_gaps(api_key, owned_movies, owned_tmdb_ids, show_existing, generation)
+                gaps, error = self.find_collection_gaps(api_key, owned_movies, owned_tmdb_ids, show_existing, generation)
+            if error:
+                raise TmdbMovieLookupError(error)
             completed_at = datetime.now(timezone.utc).isoformat()
             final_gaps = gaps or []
             self._scan.update(generation, rating_filter_complete=True)
@@ -942,8 +945,11 @@ class TmdbService:
             return tmdb_id, collection_id, set(movie.get('libraries') or [])
 
         # Phase 1: resolve ids + collection membership for every owned movie.
-        with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
-            results = list(pool.map(resolve_one, owned_movies))
+        try:
+            with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
+                results = list(pool.map(resolve_one, owned_movies))
+        except TmdbMovieLookupError as error:
+            return None, str(error)
 
         if not self._scan.is_current(generation):
             return [], None
@@ -968,8 +974,14 @@ class TmdbService:
                 return collection_id, None
             return collection_id, self._get_collection(api_key, collection_id)
 
-        with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
-            coll_datas = list(pool.map(fetch_collection, collection_ids))
+        try:
+            with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
+                coll_datas = list(pool.map(fetch_collection, collection_ids))
+        except TmdbMovieLookupError as error:
+            return None, str(error)
+
+        if not self._scan.is_current(generation):
+            return [], None
 
         gaps: list[dict] = []
         for collection_id, coll_data in coll_datas:
@@ -1023,18 +1035,17 @@ class TmdbService:
                 break
             self._scan.update(generation, processed=i + 1, current_movie=movie.get('name', ''))
 
-            tmdb_id = self.resolve_tmdb_id(
-                api_key,
-                movie.get('tmdbId'),
-                movie.get('imdbId'),
-                movie.get('name'),
-                movie.get('year'),
-            )
+            try:
+                tmdb_id = self.resolve_tmdb_id(
+                    api_key, movie.get('tmdbId'), movie.get('imdbId'), movie.get('name'), movie.get('year'),
+                )
+                collection_id = self._get_collection_id(api_key, tmdb_id) if tmdb_id else None
+            except TmdbMovieLookupError as error:
+                return None, str(error)
             if not tmdb_id:
                 continue
             owned_tmdb_ids.add(tmdb_id)
 
-            collection_id = self._get_collection_id(api_key, tmdb_id)
             if collection_id:
                 affected_collection_ids.add(collection_id)
                 affected_collection_libraries.setdefault(collection_id, set()).update(movie.get('libraries') or [])
@@ -1047,9 +1058,10 @@ class TmdbService:
         for collection_id in affected_collection_ids:
             if not self._scan.is_current(generation):
                 break
-            coll_data = self._get_collection(api_key, collection_id)
-            if not coll_data:
-                continue
+            try:
+                coll_data = self._get_collection(api_key, collection_id)
+            except TmdbMovieLookupError as error:
+                return None, str(error)
             affected_names.add(coll_data.get("name", "Unknown Collection"))
             previous_libraries = {
                 library for gap in prior_gaps
@@ -1081,17 +1093,18 @@ class TmdbService:
         year: int | None = None,
     ) -> tuple[list[dict] | None, str | None]:
         """Find collection gaps for a single movie. Uses cached data when available."""
-        tmdb_id = self.resolve_tmdb_id(api_key, tmdb_id, imdb_id, title, year)
-        if not tmdb_id:
-            return None, "Could not resolve movie to a TMDB ID"
+        try:
+            tmdb_id = self.resolve_tmdb_id(api_key, tmdb_id, imdb_id, title, year)
+            if not tmdb_id:
+                return None, "Could not resolve movie to a TMDB ID"
 
-        collection_id = self._get_collection_id(api_key, tmdb_id)
-        if not collection_id:
-            return [], None
+            collection_id = self._get_collection_id(api_key, tmdb_id)
+            if not collection_id:
+                return [], None
 
-        coll_data = self._get_collection(api_key, collection_id)
-        if not coll_data:
-            return None, "Failed to fetch collection details"
+            coll_data = self._get_collection(api_key, collection_id)
+        except TmdbMovieLookupError as error:
+            return None, str(error)
 
         results = self._build_gap_entries(coll_data, owned_tmdb_ids, show_existing)
         results.sort(key=lambda r: r["year"])

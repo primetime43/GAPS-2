@@ -7,6 +7,7 @@ from flask import Flask
 from app.blueprints.notifications import notifications_bp
 from app.blueprints.tmdb import tmdb_bp
 from app.services.log_handler import _redacted_record
+from app.services.secret_fields import MASKED_SECRET
 
 
 class SecretHandlingTests(TestCase):
@@ -35,13 +36,18 @@ class SecretHandlingTests(TestCase):
             'telegram': {'enabled': True, 'bot_token': 'synthetic-bot-token'},
             'email': {'enabled': True, 'username': 'synthetic-username', 'password': 'synthetic-password'},
         }
+        app.notification_service.save_config.return_value = {
+            'enabled': False, 'username': 'synthetic-username', 'password': 'synthetic-password',
+        }
         client = app.test_client()
         self.assertEqual(client.get('/api/tmdb/status').json, {'hasKey': True})
         response = client.get('/api/notifications')
         self.assertNotIn(b'synthetic-', response.data)
         config = response.json['email']
         config['enabled'] = False
-        self.assertEqual(client.post('/api/notifications/email', json=config).status_code, 200)
+        response = client.post('/api/notifications/email', json=config)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'synthetic-', response.data)
         app.notification_service.save_config.assert_called_once_with(
-            'email', {'enabled': False, 'username': 'synthetic-username', 'password': 'synthetic-password'},
+            'email', {'enabled': False, 'username': MASKED_SECRET, 'password': MASKED_SECRET},
         )
