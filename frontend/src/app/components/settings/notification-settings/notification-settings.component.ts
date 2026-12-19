@@ -1,5 +1,5 @@
 import { Component, OnInit } from '@angular/core';
-import { NotificationService } from '../../../services/notification.service';
+import { NotificationConfig, NotificationService, SmtpSecurity } from '../../../services/notification.service';
 
 @Component({
   selector: 'app-notification-settings',
@@ -23,6 +23,7 @@ export class NotificationSettingsComponent implements OnInit {
   emailEnabled = false;
   emailSmtpHost = '';
   emailSmtpPort = 587;
+  emailSmtpSecurity: SmtpSecurity = 'starttls';
   emailUsername = '';
   emailPassword = '';
   emailFrom = '';
@@ -45,13 +46,7 @@ export class NotificationSettingsComponent implements OnInit {
         this.telegramBotToken = config.telegram.bot_token;
         this.telegramChatId = config.telegram.chat_id;
 
-        this.emailEnabled = config.email.enabled;
-        this.emailSmtpHost = config.email.smtp_host;
-        this.emailSmtpPort = config.email.smtp_port;
-        this.emailUsername = config.email.username;
-        this.emailPassword = config.email.password;
-        this.emailFrom = config.email.from_addr;
-        this.emailTo = config.email.to_addr;
+        this.applyEmailConfig(config.email);
 
         this.loading = false;
       },
@@ -91,14 +86,33 @@ export class NotificationSettingsComponent implements OnInit {
       enabled: this.emailEnabled,
       smtp_host: this.emailSmtpHost,
       smtp_port: this.emailSmtpPort,
+      smtp_security: this.emailSmtpSecurity,
       username: this.emailUsername,
       password: this.emailPassword,
       from_addr: this.emailFrom,
       to_addr: this.emailTo,
     }).subscribe({
-      next: () => { this.showMessage('email', 'Saved', 'success'); this.saving['email'] = false; },
-      error: () => { this.showMessage('email', 'Failed to save', 'error'); this.saving['email'] = false; }
+      next: ({ email }) => {
+        if (email) this.applyEmailConfig(email);
+        this.showMessage('email', 'Saved', 'success');
+        this.saving['email'] = false;
+      },
+      error: (err) => {
+        this.showMessage('email', err.error?.error || 'Failed to save', 'error');
+        this.saving['email'] = false;
+      }
     });
+  }
+
+  private applyEmailConfig(email: NotificationConfig['email']): void {
+    this.emailEnabled = email.enabled;
+    this.emailSmtpHost = email.smtp_host;
+    this.emailSmtpPort = email.smtp_port;
+    this.emailSmtpSecurity = email.smtp_security;
+    this.emailUsername = email.username;
+    this.emailPassword = email.password;
+    this.emailFrom = email.from_addr;
+    this.emailTo = email.to_addr;
   }
 
   testService(service: string): void {

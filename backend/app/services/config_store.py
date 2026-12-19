@@ -11,7 +11,7 @@ import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
 from app.services.media_servers import scan_scope
-from app.services.log_handler import remember_configured_secrets
+from app.services.redaction import remember_configured_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -67,19 +67,18 @@ def _legacy_machine_key() -> bytes:
 
 
 def _load_keyfile():
-    if not os.path.isfile(_KEY_FILE):
-        return None
     try:
         with open(_KEY_FILE, 'rb') as f:
             return f.read().strip()
-    except OSError as e:
-        logger.warning("Failed to read keyfile %s: %s", _KEY_FILE, e)
+    except FileNotFoundError:
         return None
+    except OSError:
+        raise RuntimeError('Could not read .config.key. Restore access and restart GAPS.') from None
 
 
 def _write_keyfile(key: bytes) -> None:
     _ensure_dir()
-    with open(_KEY_FILE, 'wb') as f:
+    with open(_KEY_FILE, 'xb') as f:
         f.write(key)
     try:
         os.chmod(_KEY_FILE, 0o600)
@@ -95,7 +94,7 @@ def _resolve_key():
       1. GAPS2_CONFIG_KEY env var — explicit override for advanced deployments.
       2. External key file or mounted Docker secret.
       3. Existing keyfile at <data>/.config.key.
-      4. Generate a new random key and persist it.
+      4. No key yet. Generate one only for a fresh install or a valid legacy migration.
     """
     env_key = os.environ.get(_KEY_ENV_VAR)
     if env_key:
@@ -110,18 +109,17 @@ def _resolve_key():
             raise RuntimeError('Could not read GAPS2_CONFIG_KEY_FILE.') from None
 
     existing = _load_keyfile()
-    if existing:
+    if existing is not None:
         return existing, False
 
-    new_key = Fernet.generate_key()
-    _write_keyfile(new_key)
-    logger.info("Generated new config encryption key at %s", _KEY_FILE)
-    return new_key, True
+    return None, True
 
 
 _active_key, _allow_legacy_migration = _resolve_key()
-_explicit_key = bool(os.environ.get(_KEY_ENV_VAR) or os.environ.get(_KEY_FILE_ENV_VAR))
-_fernet = Fernet(_active_key)
+try:
+    _fernet = Fernet(_active_key) if _active_key is not None else None
+except ValueError:
+    raise RuntimeError('Invalid configuration encryption key. Restore the correct key and restart GAPS.') from None
 _legacy_fernet = Fernet(_legacy_machine_key())
 
 # In-memory cache of the decrypted config. config.enc is only written through
@@ -129,65 +127,60 @@ _legacy_fernet = Fernet(_legacy_machine_key())
 # on every write rather than expiring it. This avoids re-reading and
 # Fernet-decrypting the whole blob (which holds last_scan's full gap list and
 # scan_history) on every get(), a hot path during scans and per request.
-# `None` means "not loaded yet". `_cache_lock` guards the reference swap.
+# `None` means "not loaded yet". `_cache_lock` serializes initialization and saves.
 _cache: dict | None = None
 _cache_lock = threading.Lock()
 
 
-def _read_and_decrypt() -> dict:
-    """Read and decrypt config.enc from disk (no caching), or return {}.
+def _decode_config(plaintext: bytes) -> dict:
+    try:
+        data = json.loads(plaintext)
+    except (ValueError, RecursionError):
+        raise RuntimeError('Could not parse config.enc. Restore a valid backup and restart GAPS.') from None
+    if not isinstance(data, dict):
+        raise RuntimeError('Invalid settings in config.enc. Restore a valid backup and restart GAPS.')
+    return data
 
-    Includes the one-time legacy-key migration. Uses `_encrypt_and_write`
-    (not the public `save`) for that rewrite so it never touches the cache or
-    re-enters `_cache_lock`.
-    """
-    if not os.path.isfile(_CONFIG_FILE):
-        return {}
+
+def _read_and_decrypt() -> dict:
+    """Read config.enc and migrate a valid legacy file. Only absence means a fresh install."""
     try:
         with open(_CONFIG_FILE, 'rb') as f:
             encrypted = f.read()
-    except OSError as e:
-        if _explicit_key:
-            raise RuntimeError('Could not read the encrypted configuration.') from None
-        logger.warning("Failed to read config file: %s", e)
-        return {}
+    except OSError as error:
+        if isinstance(error, FileNotFoundError) and not os.path.lexists(_CONFIG_FILE):
+            return {}
+        raise RuntimeError('Could not read config.enc. Restore access and restart GAPS.') from None
 
-    try:
-        return json.loads(_fernet.decrypt(encrypted))
-    except InvalidToken:
-        pass
-    except json.JSONDecodeError as e:
-        logger.warning("Failed to parse decrypted config: %s", e)
-        return {}
+    if _fernet is not None:
+        try:
+            return _decode_config(_fernet.decrypt(encrypted))
+        except InvalidToken:
+            pass
 
     if _allow_legacy_migration:
         try:
-            data = json.loads(_legacy_fernet.decrypt(encrypted))
-        except (InvalidToken, json.JSONDecodeError):
-            if _explicit_key:
-                raise RuntimeError('The configured key cannot decrypt the existing configuration.') from None
-            logger.warning(
-                "Could not decrypt %s with current or legacy key. "
-                "Delete the file and reconfigure from the UI if this is unexpected.",
-                _CONFIG_FILE,
-            )
-            return {}
-        logger.info("Migrated config.enc from legacy machine-bound key to keyfile.")
-        _encrypt_and_write(data)
-        return data
+            data = _decode_config(_legacy_fernet.decrypt(encrypted))
+        except InvalidToken:
+            pass
+        else:
+            _encrypt_and_write(data)
+            logger.info('Migrated config.enc from the legacy machine-bound key.')
+            return data
 
-    logger.warning(
-        "Could not decrypt %s with the configured key. "
-        "Delete the file and reconfigure from the UI if this is unexpected.",
-        _CONFIG_FILE,
-    )
-    return {}
+    raise RuntimeError('GAPS cannot decrypt config.enc. Restore the correct configuration key and restart GAPS.')
 
 
 def _encrypt_and_write(data: dict) -> None:
     """Encrypt and atomically write the full config dict to disk (no caching)."""
+    global _fernet
     _ensure_dir()
     plaintext = json.dumps(data).encode()
+    if _fernet is None:
+        key = Fernet.generate_key()
+        _write_keyfile(key)
+        _fernet = Fernet(key)
+        logger.info('Generated new config encryption key at %s', _KEY_FILE)
     encrypted = _fernet.encrypt(plaintext)
     tmp = _CONFIG_FILE + '.tmp'
     with open(tmp, 'wb') as f:
@@ -204,25 +197,19 @@ def _encrypt_and_write(data: dict) -> None:
     os.replace(tmp, _CONFIG_FILE)
 
 
-def load() -> dict:
-    """Return the decrypted config, cached in memory after the first read.
-
-    Hands out a deep copy so callers can mutate their result freely (matching
-    the pre-cache behavior, where every load() re-parsed a fresh dict) without
-    corrupting the shared cache.
-    """
+def _load_cached_config() -> dict:
+    """Initialize the cache while holding _cache_lock. Errors leave it uninitialized."""
     global _cache
+    if _cache is None:
+        _cache = _read_and_decrypt()
+        remember_configured_secrets(_cache)
+    return _cache
+
+
+def load() -> dict:
+    """Return a mutable copy of the decrypted config."""
     with _cache_lock:
-        cached = _cache
-    if cached is None:
-        # Decrypt outside the lock (it may rewrite the file during migration);
-        # then publish, preferring any cache a concurrent save() already set.
-        fresh = _read_and_decrypt()
-        with _cache_lock:
-            if _cache is None:
-                _cache = fresh
-                remember_configured_secrets(fresh)
-            cached = _cache
+        cached = _load_cached_config()
     return copy.deepcopy(cached)
 
 
@@ -234,8 +221,9 @@ def save(data: dict) -> None:
     the pre-save file or the post-save file, never a half-written blob.
     """
     global _cache
-    _encrypt_and_write(data)
     with _cache_lock:
+        _load_cached_config()  # A direct save must also verify any existing file.
+        _encrypt_and_write(data)
         _cache = copy.deepcopy(data)
         remember_configured_secrets(data)
 

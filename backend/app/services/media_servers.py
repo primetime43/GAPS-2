@@ -53,13 +53,10 @@ def media_service_for(app, source: str):
     return app.plex_service
 
 
-def load_library_cache(service, names: list[str], media_type: str, refresh: bool = False):
+def load_library_cache(service, names: list[str], media_type: str):
     """Load every selected library before deriving ownership; never use partial data."""
     cache_name = 'shows_cache' if media_type == 'tv' else 'movies_cache'
     fetch = service.get_shows if media_type == 'tv' else service.get_movies
-    if refresh:
-        clear = service.clear_shows_cache if media_type == 'tv' else service.clear_movies_cache
-        clear()
     for name in dict.fromkeys(names):
         if name not in getattr(service, cache_name):
             _, error = fetch(name)
@@ -69,17 +66,23 @@ def load_library_cache(service, names: list[str], media_type: str, refresh: bool
 
 
 def load_scan_library_cache(app, source, names, media_type):
-    """Refresh inventory for the account that owns the scan's saved state."""
+    """Collect each fresh library directly from its fetch for this scan."""
+    service = media_service_for(app, source)
+    active = service.get_active_server()
     bound_scope = scan_scope.get()
     current_scope = active_scan_scope(app, source or 'plex')
     if bound_scope is not None and current_scope != bound_scope:
         return None, 'No active media connection for this scan.'
 
-    cache, error = load_library_cache(media_service_for(app, source), names, media_type, refresh=True)
-    if error:
-        return None, error
-    inventory = {name: cache.get(name, {}) for name in names}
-    if active_scan_scope(app, source or 'plex') != current_scope:
+    fetch = service.get_show_inventory if media_type == 'tv' else service.get_movie_inventory
+    inventory = {}
+    for name in dict.fromkeys(names):
+        library, error = fetch(name, refresh=True)
+        if error or not library:
+            return None, f'Could not load library "{name}": {error or "No inventory returned"}'
+        inventory[name] = library
+
+    if service.get_active_server() is not active or active_scan_scope(app, source or 'plex') != current_scope:
         return None, 'Media connection changed while loading scan libraries.'
     return inventory, None
 

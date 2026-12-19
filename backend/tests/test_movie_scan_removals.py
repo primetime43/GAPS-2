@@ -22,6 +22,7 @@ class MovieScanRemovalTests(unittest.TestCase):
         self.prior = {
             'rating_filter_complete': True, 'ownership_reconciled': True,
             'release_filter_complete': True, 'library_provenance_complete': True,
+            'tmdb_lookup_complete': True,
             'libraries': ['Movies'],
             'owned_keys': ['tmdb:1', 'tmdb:3'],
             'gaps': [

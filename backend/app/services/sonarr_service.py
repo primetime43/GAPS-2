@@ -2,11 +2,11 @@ import logging
 import time
 import requests
 from app.services import config_store
+from app.services.downloader_connection import request_downloader, resolve_downloader_connection
 
 logger = logging.getLogger(__name__)
 
 CONFIG_KEY = 'sonarr'
-DEFAULT_TIMEOUT = 10
 # Add can legitimately take longer than a normal read (metadata fetch, disk
 # scaffolding) so allow a bigger window before we fall back to verification.
 ADD_TIMEOUT = 30
@@ -14,16 +14,6 @@ ADD_TIMEOUT = 30
 # a few times before declaring failure.
 VERIFY_ATTEMPTS = 3
 VERIFY_INTERVAL_SECONDS = 2
-
-
-def _normalize_url(url: str) -> str:
-    """Strip trailing slashes and /api suffix variants."""
-    url = (url or '').strip().rstrip('/')
-    if url.endswith('/api/v3'):
-        url = url[:-len('/api/v3')]
-    elif url.endswith('/api'):
-        url = url[:-len('/api')]
-    return url
 
 
 class SonarrService:
@@ -71,9 +61,10 @@ class SonarrService:
                 raise ValueError('Only one root folder may be mapped to each library')
             seen.add(identity)
             cleaned_mappings.append(cleaned_mapping)
+        url, api_key = resolve_downloader_connection(CONFIG_KEY, data.get('url'), data.get('api_key'))
         cleaned = {
-            'url': _normalize_url(data.get('url', '')),
-            'api_key': (data.get('api_key') or '').strip(),
+            'url': url,
+            'api_key': api_key,
             'quality_profile_id': int(data.get('quality_profile_id') or 0),
             'root_folder_path': (data.get('root_folder_path') or '').strip(),
             'monitored': bool(data.get('monitored', True)),
@@ -88,15 +79,13 @@ class SonarrService:
     def clear_config(self) -> None:
         config_store.remove(CONFIG_KEY)
 
-    @staticmethod
-    def _request(method: str, url: str, api_key: str, **kwargs) -> requests.Response:
-        headers = kwargs.pop('headers', {}) or {}
-        headers['X-Api-Key'] = api_key
-        timeout = kwargs.pop('timeout', DEFAULT_TIMEOUT)
-        return requests.request(method, url, headers=headers, timeout=timeout, **kwargs)
+    _request = staticmethod(request_downloader)
 
     def test_connection(self, url: str, api_key: str) -> tuple[bool, str]:
-        url = _normalize_url(url)
+        try:
+            url, api_key = resolve_downloader_connection(CONFIG_KEY, url, api_key)
+        except ValueError as error:
+            return False, str(error)
         if not url or not api_key:
             return False, 'URL and API key are required'
         try:

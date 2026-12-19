@@ -15,9 +15,14 @@ class ConfigSidecarTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
+        self.config_file = self.folder / 'config.enc'
+        self.key_file = self.folder / '.config.key'
         for name, value in (
             ('_DATA_DIR', folder.name),
-            ('_CONFIG_FILE', str(self.folder / 'config.enc')),
+            ('_CONFIG_FILE', str(self.config_file)),
+            ('_KEY_FILE', str(self.key_file)),
+            ('_fernet', Fernet(Fernet.generate_key())),
+            ('_allow_legacy_migration', False),
             ('_cache', None),
         ):
             patcher = patch.object(config_store, name, value)
@@ -90,3 +95,77 @@ class ConfigSidecarTests(unittest.TestCase):
             self.assertEqual(config_store._resolve_key()[0], key)
         with patch.dict(config_store.os.environ, env | {'GAPS2_CONFIG_KEY': key.decode()}, clear=True):
             self.assertEqual(config_store._resolve_key()[0], key)
+
+    def test_failed_decryption_blocks_writes_until_correct_key_is_restored(self):
+        original = config_store._fernet.encrypt(b'{"preferences": {"language": "fr"}}')
+        self.config_file.write_bytes(original)
+        wrong_key = Fernet(Fernet.generate_key())
+        for allow_legacy in (False, True):  # local key and explicit key
+            with self.subTest(allow_legacy=allow_legacy), patch.multiple(
+                config_store, _fernet=wrong_key, _allow_legacy_migration=allow_legacy, _cache=None
+            ):
+                for write in (
+                    lambda: config_store.put('preferences', {'language': 'en'}),
+                    lambda: config_store.save({}),
+                    lambda: config_store.remove('preferences'),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, 'cannot decrypt'):
+                        write()
+                    self.assertEqual(self.config_file.read_bytes(), original)
+        self.assertEqual(config_store.load(), {'preferences': {'language': 'fr'}})
+
+    def test_missing_key_does_not_generate_a_replacement_for_unreadable_config(self):
+        original = config_store._fernet.encrypt(b'{}')
+        self.config_file.write_bytes(original)
+        with patch.dict(config_store.os.environ, {}, clear=True):
+            key, allow_legacy = config_store._resolve_key()
+        self.assertIsNone(key)
+        with patch.multiple(config_store, _fernet=None, _allow_legacy_migration=allow_legacy):
+            with self.assertRaisesRegex(RuntimeError, 'cannot decrypt'):
+                config_store.put('preferences', {})
+        self.assertFalse(self.key_file.exists())
+        self.assertEqual(self.config_file.read_bytes(), original)
+
+    def test_inaccessible_key_is_preserved(self):
+        self.key_file.write_bytes(b'existing key')
+        with patch.dict(config_store.os.environ, {}, clear=True), patch(
+            'app.services.config_store.open', side_effect=PermissionError
+        ) as open_file:
+            with self.assertRaisesRegex(RuntimeError, 'Could not read.*config.key'):
+                config_store._resolve_key()
+        open_file.assert_called_once_with(str(self.key_file), 'rb')
+        self.assertEqual(self.key_file.read_bytes(), b'existing key')
+
+    def test_unreadable_config_blocks_writes(self):
+        self.config_file.write_bytes(b'existing config')
+        with patch('app.services.config_store.open', side_effect=PermissionError) as open_file:
+            with self.assertRaisesRegex(RuntimeError, 'Could not read.*config.enc'):
+                config_store.put('preferences', {})
+        open_file.assert_called_once_with(str(self.config_file), 'rb')
+        self.assertEqual(self.config_file.read_bytes(), b'existing config')
+
+    def test_corrupted_config_blocks_writes(self):
+        for contents in (b'invalid ciphertext', config_store._fernet.encrypt(b'['),
+                         config_store._fernet.encrypt(b'[]')):
+            with self.subTest(contents=contents), patch.object(config_store, '_cache', None):
+                self.config_file.write_bytes(contents)
+                with self.assertRaises(RuntimeError):
+                    config_store.put('preferences', {})
+                self.assertEqual(self.config_file.read_bytes(), contents)
+
+    def test_fresh_install_creates_a_key_and_saves_settings(self):
+        with patch.multiple(config_store, _fernet=None, _allow_legacy_migration=True):
+            self.assertEqual(config_store.load(), {})
+            config_store.put('preferences', {'language': 'fr'})
+        fernet = Fernet(self.key_file.read_bytes())
+        self.assertEqual(json.loads(fernet.decrypt(self.config_file.read_bytes())),
+                         {'preferences': {'language': 'fr'}})
+
+    def test_valid_legacy_config_migrates_without_an_existing_keyfile(self):
+        original = config_store._legacy_fernet.encrypt(b'{"preferences": {"language": "fr"}}')
+        self.config_file.write_bytes(original)
+        with patch.multiple(config_store, _fernet=None, _allow_legacy_migration=True):
+            self.assertEqual(config_store.load(), {'preferences': {'language': 'fr'}})
+        fernet = Fernet(self.key_file.read_bytes())
+        self.assertEqual(json.loads(fernet.decrypt(self.config_file.read_bytes())),
+                         {'preferences': {'language': 'fr'}})

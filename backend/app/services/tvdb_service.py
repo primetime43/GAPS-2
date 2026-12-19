@@ -142,9 +142,14 @@ class TvdbService:
         if pin:
             payload['pin'] = pin
         try:
-            resp = self._session.post(f'{self._base_url}/login', json=payload, timeout=DEFAULT_TIMEOUT)
+            resp = self._session.post(
+                f'{self._base_url}/login', json=payload, timeout=DEFAULT_TIMEOUT, allow_redirects=False,
+            )
         except requests.exceptions.RequestException as e:
             return None, f'Connection failed: {e}'
+
+        if 300 <= resp.status_code < 400:
+            return None, f'TheTVDB login returned an unexpected redirect (HTTP {resp.status_code}).'
 
         if resp.status_code == 200:
             token = (resp.json().get('data') or {}).get('token')
@@ -199,9 +204,13 @@ class TvdbService:
                     headers={'Authorization': f'Bearer {token}'},
                     params=params,
                     timeout=DEFAULT_TIMEOUT,
+                    allow_redirects=False,
                 )
             except requests.exceptions.RequestException as e:
                 logger.warning("TheTVDB request to %s failed: %s", path, e)
+                return None
+            if 300 <= resp.status_code < 400:
+                logger.warning('TheTVDB returned an unexpected redirect (HTTP %d).', resp.status_code)
                 return None
             if resp.status_code == 401 and attempt == 1:
                 token = self._get_token(force=True)

@@ -252,11 +252,15 @@ class JellyfinService:
         return items, None
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
+        inventory, error = self.get_movie_inventory(library_name)
+        return (inventory['movies'] if inventory is not None else None), error
+
+    def get_movie_inventory(self, library_name: str, *, refresh: bool = False) -> tuple[dict | None, str | None]:
         with self._connection_lock:
             connection = self.connection_snapshot()
             cached = self._movies_cache.get(library_name)
-        if cached is not None:
-            return cached['movies'], None
+        if cached is not None and not refresh:
+            return cached, None
 
         if not connection:
             return None, 'Not connected'
@@ -328,12 +332,13 @@ class JellyfinService:
             with self._connection_lock:
                 if self.connection_snapshot() != connection:
                     return None, "Media connection changed."
-                self._movies_cache[library_name] = {
+                inventory = {
                     'movies': movie_data,
                     'tmdbIds': tmdb_ids,
                 }
+                self._movies_cache[library_name] = inventory
 
-            return movie_data, None
+            return inventory, None
 
         except Exception as e:
             return None, str(e)
@@ -351,11 +356,16 @@ class JellyfinService:
 
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
+        inventory, error = self.get_show_inventory(library_name, refresh=fresh, cache_result=not fresh)
+        return (inventory['shows'] if inventory is not None else None), error
+
+    def get_show_inventory(self, library_name: str, *, refresh: bool = False,
+                           cache_result: bool = True) -> tuple[dict | None, str | None]:
         with self._connection_lock:
             connection = self.connection_snapshot()
             cached = self._shows_cache.get(library_name)
-        if cached is not None and not fresh:
-            return cached['shows'], None
+        if cached is not None and not refresh:
+            return cached, None
 
         if not connection:
             return None, 'Not connected'
@@ -432,19 +442,14 @@ class JellyfinService:
                 if tmdb_id:
                     tmdb_ids.append(tmdb_id)
 
-            if self.connection_snapshot() != connection:
-                return None, "Media connection changed."
-            if not fresh:
-                with self._connection_lock:
-                    if self.connection_snapshot() != connection:
-                        return None, "Media connection changed."
-                    self._shows_cache[library_name] = {
-                        'shows': show_data,
-                        'tvdbIds': tvdb_ids,
-                        'tmdbIds': tmdb_ids,
-                    }
+            inventory = {'shows': show_data, 'tvdbIds': tvdb_ids, 'tmdbIds': tmdb_ids}
+            with self._connection_lock:
+                if self.connection_snapshot() != connection:
+                    return None, "Media connection changed."
+                if cache_result:
+                    self._shows_cache[library_name] = inventory
 
-            return show_data, None
+            return inventory, None
 
         except Exception as e:
             return None, str(e)
