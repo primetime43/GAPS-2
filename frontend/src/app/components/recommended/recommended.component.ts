@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, NgZone } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
-import { catchError, filter, map, skip, switchMap, takeUntil } from 'rxjs/operators';
+import { catchError, filter, finalize, map, skip, switchMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
@@ -41,6 +41,13 @@ interface GapGroup {
   name: string;
   gaps: Gap[];
   firstPosition?: number;
+}
+
+interface GroupExclusion {
+  groupName: string;
+  ids: number[];
+  excluded: boolean;
+  context: string;
 }
 
 interface CompletedScan {
@@ -336,6 +343,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Ignored items (TMDB ids for movies, TheTVDB ids for shows — reloaded on toggle)
   ignoredIds: Set<number> = new Set();
   pendingIgnoreGap: Gap | null = null;
+  pendingGroupExclusion: GroupExclusion | null = null;
+  groupExclusionSaving = false;
   showExclusions = false;
   exclusionCount = 0;
   selectedItem: BrowseItem | null = null;
@@ -471,6 +480,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private mediaChanged$ = new Subject<void>();
 
   private cancelResultRequests(resetTvLists = true): void {
+    this.pendingGroupExclusion = null;
     this.imdbRatings.reset();
     this.imdbGaps = null;
     this.cancelPosterPrefetch();
@@ -1484,6 +1494,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   toggleIgnore(gap: Gap, event: Event): void {
     event.stopPropagation();
+    if (this.groupExclusionSaving || this.pendingGroupExclusion) return;
     if (this.ignoredIds.has(gap.id)) {
       this.ignoredIds.delete(gap.id);
       this.ignoreRemove(gap.id).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
@@ -1520,9 +1531,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.pendingIgnoreGap = null;
   }
 
-  // The template renders windowed groups (progressive rendering), so the group
-  // handed to a per-group action may hold only the visible slice of cards. These
-  // resolve the full group by name so "Ignore All" etc. act on the whole group.
+  // A rendered group can contain just one page or a run of sorted rows.
+  // Resolve by name so bulk actions use the full group in the active view.
   private groupByName = new Map<string, GapGroup>();
   fullGroupOf(group: GapGroup): GapGroup {
     return this.groupByName.get(group.name) ?? group;
@@ -1546,33 +1556,68 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   ignoreCollection(group: GapGroup, event: Event): void {
-    event.stopPropagation();
-    const ids = this.fullGroupOf(group).gaps.filter(g => !g.owned && !this.ignoredIds.has(g.id)).map(g => g.id);
-    if (!ids.length) return;
-    for (const id of ids) this.ignoredIds.add(id);
-    this.ignoreAddBulk(ids).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
-      error: () => {
-        for (const id of ids) this.ignoredIds.delete(id);
-        this.errorMessage = 'Could not update the ignore list. Please try again.';
-        this.applyFilter(false);
-      }
-    });
-    this.applyFilter(false);
+    this.requestGroupExclusion(group, event, true);
   }
 
   unignoreCollection(group: GapGroup, event: Event): void {
+    this.requestGroupExclusion(group, event, false);
+  }
+
+  private requestGroupExclusion(group: GapGroup, event: Event, excluded: boolean): void {
     event.stopPropagation();
-    const ids = this.fullGroupOf(group).gaps.filter(g => this.ignoredIds.has(g.id)).map(g => g.id);
+    if (this.groupExclusionSaving || this.pendingGroupExclusion || this.pendingIgnoreGap) return;
+    const candidates = this.fullGroupOf(group).gaps.filter(gap => excluded
+      ? !gap.owned && !this.ignoredIds.has(gap.id)
+      : this.ignoredIds.has(gap.id));
+    const ids = [...new Set(candidates.map(gap => gap.id))];
+    if (ids.length) {
+      this.pendingGroupExclusion = { groupName: group.name, ids, excluded, context: this.scanContextKey() };
+    }
+  }
+
+  get groupExclusionMessage(): string {
+    const action = this.pendingGroupExclusion;
+    if (!action) return '';
+    const count = action.ids.length;
+    const key = action.excluded
+      ? (count === 1 ? 'recommended.confirmExcludeOneInGroup' : 'recommended.confirmExcludeInGroup')
+      : (count === 1 ? 'recommended.confirmRestoreOneInGroup' : 'recommended.confirmRestoreInGroup');
+    return this.i18n.translate(key, { name: action.groupName, count });
+  }
+
+  onGroupExclusionConfirm(): void {
+    const action = this.pendingGroupExclusion;
+    this.pendingGroupExclusion = null;
+    if (!action || this.groupExclusionSaving || action.context !== this.scanContextKey()) return;
+
+    const ids = action.ids.filter(id => this.ignoredIds.has(id) !== action.excluded);
     if (!ids.length) return;
-    for (const id of ids) this.ignoredIds.delete(id);
-    this.ignoreRemoveBulk(ids).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
-      error: () => {
-        for (const id of ids) this.ignoredIds.add(id);
-        this.errorMessage = 'Could not update the ignore list. Please try again.';
+    if (ids.length !== action.ids.length) {
+      this.pendingGroupExclusion = { ...action, ids };
+      return;
+    }
+
+    this.errorMessage = '';
+    this.groupExclusionSaving = true;
+    const request = action.excluded ? this.ignoreAddBulk(ids) : this.ignoreRemoveBulk(ids);
+    request.pipe(
+      takeUntil(this.mediaChanged$), takeUntil(this.destroy$),
+      finalize(() => { this.groupExclusionSaving = false; }),
+    ).subscribe({
+      next: () => {
+        if (action.context !== this.scanContextKey()) return;
+        for (const id of ids) {
+          if (action.excluded) this.ignoredIds.add(id);
+          else this.ignoredIds.delete(id);
+        }
         this.applyFilter(false);
-      }
+      },
+      error: () => {
+        if (action.context === this.scanContextKey()) {
+          this.errorMessage = this.i18n.translate('recommended.groupExclusionFailed');
+        }
+      },
     });
-    this.applyFilter(false);
   }
 
   collectionHasUnignoredGaps(group: GapGroup): boolean {

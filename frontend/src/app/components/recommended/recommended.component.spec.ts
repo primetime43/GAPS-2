@@ -3,6 +3,7 @@ import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
+import { By } from '@angular/platform-browser';
 import { RouterTestingModule } from '@angular/router/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -1012,6 +1013,14 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     recommendationService.addIgnoredBulk.and.returnValue(of({}));
     page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+    fixture.detectChanges();
+    const dialog = fixture.debugElement.queryAll(By.directive(MockConfirmModalComponent))
+      .map(element => element.componentInstance as MockConfirmModalComponent)
+      .find(modal => modal.visible)!;
+    expect(dialog.message).toBe('Exclude 2 titles in “A” from gap results?');
+    expect(recommendationService.addIgnoredBulk).not.toHaveBeenCalled();
+    expect(tableTitles()).toEqual(['Zulu', 'Bravo', 'Alpha']);
+    dialog.confirmed.emit();
     expect(recommendationService.addIgnoredBulk).toHaveBeenCalledOnceWith([2, 1]);
     fixture.detectChanges();
     expect(tableTitles()).toEqual(['Bravo']);
@@ -1020,6 +1029,57 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     expect(tableTitles()).toEqual(['Zulu', 'Alpha']);
     expect(page.querySelectorAll('.result-table').length).toBe(1);
+  });
+
+  it('counts eligible collection titles across pages and lets the user cancel', () => {
+    component.setResultView('table');
+    component.allGaps = Array.from({ length: 53 }, (_, index) => gap({
+      id: index + 1, groupName: 'Collection', owned: index === 52,
+    }));
+    component.setView('all');
+    component.tablePage = 2;
+    const group = component.visibleGroups[0];
+    expect(group.gaps.length).toBe(3);
+
+    component.ignoreCollection(group, new Event('click'));
+    fixture.detectChanges();
+    const dialog = fixture.debugElement.queryAll(By.directive(MockConfirmModalComponent))
+      .map(element => element.componentInstance as MockConfirmModalComponent)
+      .find(modal => modal.visible)!;
+    expect(dialog.message).toBe('Exclude 52 titles in “Collection” from gap results?');
+    dialog.cancelled.emit();
+    expect(component.pendingGroupExclusion).toBeNull();
+    expect(recommendationService.addIgnoredBulk).not.toHaveBeenCalled();
+    expect(component.ignoredIds.size).toBe(0);
+  });
+
+  it('confirms TV bulk restoration and keeps exclusions when the provider request fails', () => {
+    component.setMediaType('tv', false);
+    component.tvProvider = 'tmdb';
+    component.allGaps = [
+      gap({ id: 1, name: 'One', groupName: 'Franchise' }),
+      gap({ id: 2, name: 'Two', groupName: 'Franchise' }),
+    ];
+    component.ignoredIds = new Set([1, 2]);
+    component.displayExclusions();
+    const response = new Subject<any>();
+    tvdbService.removeIgnoredBulk.and.returnValues(response, of({}));
+
+    component.unignoreCollection(component.visibleGroups[0], new Event('click'));
+    expect(component.groupExclusionMessage).toBe('Restore 2 excluded titles in “Franchise”?');
+    expect(tvdbService.removeIgnoredBulk).not.toHaveBeenCalled();
+    component.onGroupExclusionConfirm();
+    expect(tvdbService.removeIgnoredBulk).toHaveBeenCalledOnceWith([1, 2], 'tmdb');
+    expect(component.ignoredIds).toEqual(new Set([1, 2]));
+    response.error(new Error('offline'));
+    expect(component.ignoredIds).toEqual(new Set([1, 2]));
+    expect(component.errorMessage).toContain('Could not update the exclusions');
+    expect(component.groupExclusionSaving).toBeFalse();
+
+    component.unignoreCollection(component.visibleGroups[0], new Event('click'));
+    component.onGroupExclusionConfirm();
+    expect(tvdbService.removeIgnoredBulk).toHaveBeenCalledTimes(2);
+    expect(component.ignoredIds.size).toBe(0);
   });
 
   it('paginates a global TV year sort and keeps unknown years last in both directions', () => {

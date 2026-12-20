@@ -18,6 +18,19 @@
   (cancelled)="onIgnoreCancel()"
 ></app-confirm-modal>
 
+@if (pendingGroupExclusion; as action) {
+  <app-confirm-modal
+    [visible]="true"
+    [title]="(action.excluded ? 'recommended.ignoreAll' : 'recommended.unignoreAll') | translate"
+    [message]="groupExclusionMessage"
+    [confirmText]="(action.excluded ? 'recommended.ignoreAll' : 'recommended.unignoreAll') | translate"
+    [cancelText]="'common.cancel' | translate"
+    type="warning"
+    (confirmed)="onGroupExclusionConfirm()"
+    (cancelled)="pendingGroupExclusion = null"
+  ></app-confirm-modal>
+}
+
 <div class="container top-margin pb-5">
   <app-missing-tabs [active]="mediaType" [disabled]="loading || loadingGaps"></app-missing-tabs>
   <!-- Loading -->
@@ -373,6 +386,7 @@
               *ngIf="collectionHasUnignoredGaps(group)"
               type="button"
               class="btn btn-sm btn-outline-warning collection-ignore-btn"
+              [disabled]="groupExclusionSaving"
               [title]="'recommended.ignoreAllHelp' | translate:{ name: group.name }"
               (click)="ignoreCollection(group, $event)">
               {{ 'recommended.ignoreAll' | translate }}
@@ -381,6 +395,7 @@
               *ngIf="showExclusions && !collectionHasUnignoredGaps(group)"
               type="button"
               class="btn btn-sm btn-outline-secondary collection-ignore-btn"
+              [disabled]="groupExclusionSaving"
               [title]="'recommended.unignoreAllHelp' | translate:{ name: group.name }"
               (click)="unignoreCollection(group, $event)">
               {{ 'recommended.unignoreAll' | translate }}
@@ -480,6 +495,7 @@
                   </div>
                   <div class="result-card-actions" *ngIf="!gap.owned || isIgnored(gap)">
                     <button type="button" class="btn btn-sm btn-outline-secondary result-card-ignore"
+                      [disabled]="groupExclusionSaving"
                       [attr.aria-label]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
                       [title]="(isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate"
                       (click)="toggleIgnore(gap, $event)">{{ isIgnored(gap) ? '✓' : '✕' }}</button>
@@ -529,7 +545,7 @@
                       [title]="downloaderErrorOf(gap.id) || downloaderAddHint" (click)="sendToDownloader(gap, $event)">
                       {{ downloaderButtonLabel(gap.id) }}
                     </button>
-                    <button *ngIf="!gap.owned || isIgnored(gap)" type="button" class="btn btn-sm btn-outline-light"
+                    <button *ngIf="!gap.owned || isIgnored(gap)" type="button" class="btn btn-sm btn-outline-light" [disabled]="groupExclusionSaving"
                       (click)="toggleIgnore(gap, $event)">{{ (isIgnored(gap) ? 'recommended.unignore' : 'recommended.ignore') | translate }}</button>
                   </td>
                 </tr>
