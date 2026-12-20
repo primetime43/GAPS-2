@@ -1118,7 +1118,7 @@ describe('RecommendedComponent', () => {
     expect(visible()).toEqual([49, 52]);
   });
 
-  it('sorts by year from the table header and keeps the toolbar and preference in sync', async () => {
+  it('sorts only the selected movie collection when clicking Year', async () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.scanMode = true;
@@ -1126,43 +1126,44 @@ describe('RecommendedComponent', () => {
     component.allGaps = [
       gap({ id: 1, name: 'Newest', year: 2024, groupName: 'A' }),
       gap({ id: 2, name: 'Oldest', year: 2000, groupName: 'A' }),
-      gap({ id: 3, name: 'Middle', year: 2010, groupName: 'B' }),
+      gap({ id: 3, name: 'Middle', year: 2018, groupName: 'B' }),
+      gap({ id: 4, name: 'Earlier', year: 2010, groupName: 'B' }),
     ];
     component.setView('all');
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
+    page.querySelectorAll<HTMLButtonElement>('.collection-table-toggle').forEach(button => button.click());
     fixture.detectChanges();
     const yearButton = () => page.querySelector<HTMLButtonElement>('[data-sort="year"]')!;
     expect(page.querySelector('[data-sort="name"]')?.textContent).toContain('Movie');
     const years = () => Array.from(page.querySelectorAll('.result-row-year'), cell => Number(cell.textContent));
 
+    preferencesService.save.calls.reset();
     yearButton().click();
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(years()).toEqual([2000, 2010, 2024]);
+    expect(years()).toEqual([2000, 2024, 2018, 2010]);
     expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
+    expect(page.querySelectorAll('[data-sort="year"]')[1].closest('th')?.getAttribute('aria-sort')).toBe('none');
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('default');
 
     yearButton().click();
     fixture.detectChanges();
-    expect(years()).toEqual([2024, 2010, 2000]);
+    expect(years()).toEqual([2024, 2000, 2018, 2010]);
     expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
-    expect(preferencesService.save).toHaveBeenCalledWith({
-      missingFilters: jasmine.objectContaining({ sortBy: 'year', sortDirection: 'desc' }),
-    });
+    expect(preferencesService.save).not.toHaveBeenCalled();
   });
 
-  it('sorts by title when clicking the TV Show column and reverses on a second click', async () => {
+  it('sorts a TV franchise across its own sections without moving rows from other franchises', async () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.setMediaType('tv', false);
     component.scanMode = true;
     component.setResultView('table');
     component.allGaps = [
-      gap({ id: 1, name: 'Zulu', year: 2020, groupName: 'First' }),
-      gap({ id: 2, name: 'Alpha', year: 2022, groupName: 'First' }),
-      gap({ id: 3, name: 'Bravo', year: 2021, groupName: 'Second' }),
+      gap({ id: 1, name: 'Zulu', year: 2022, groupName: 'First' }),
+      gap({ id: 2, name: 'Alpha', year: 2020, groupName: 'First' }),
+      gap({ id: 3, name: 'Aaron', year: 2021, groupName: 'Second' }),
     ];
     component.setView('all');
     component.sortDirection = 'desc';
@@ -1176,17 +1177,39 @@ describe('RecommendedComponent', () => {
     titleButton().click();
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(titles()).toEqual(['Alpha', 'Bravo', 'Zulu']);
+    expect(titles()).toEqual(['Alpha', 'Aaron', 'Zulu']);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('name');
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
 
     titleButton().click();
     fixture.detectChanges();
-    expect(titles()).toEqual(['Zulu', 'Bravo', 'Alpha']);
+    expect(titles()).toEqual(['Zulu', 'Aaron', 'Alpha']);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
-    expect(preferencesService.save).toHaveBeenCalledWith({
-      missingFilters: jasmine.objectContaining({ sortBy: 'name', sortDirection: 'desc' }),
-    });
+
+    component.setResultSortDirection('asc');
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Alpha', 'Aaron', 'Zulu']);
+    expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('none');
+  });
+
+  it('sorts a collection across pages without changing the current page or another collection', () => {
+    component.setResultView('table');
+    component.allGaps = [
+      ...Array.from({ length: 51 }, (_, index) => gap({
+        id: index + 1, name: `Title ${String(51 - index).padStart(2, '0')}`, groupName: 'A',
+      })),
+      gap({ id: 52, name: 'Other collection', groupName: 'B' }),
+    ];
+    component.setView('all');
+    component.tablePage = 2;
+    const names = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.name));
+    expect(names()).toEqual(['Title 01', 'Other collection']);
+    component.toggleTableSort(component.visibleGroups[0], 'name');
+    expect(component.tablePage).toBe(2);
+    expect(names()).toEqual(['Title 51', 'Other collection']);
+    component.tablePage = 1;
+    expect(names()[0]).toBe('Title 01');
+    expect(names().at(-1)).toBe('Title 50');
   });
 
   it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {

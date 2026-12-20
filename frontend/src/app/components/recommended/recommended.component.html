@@ -260,7 +260,7 @@
         [(search)]="searchFilter" (searchChange)="applyFilter()"
         [searchPlaceholder]="mediaType === 'tv' ? 'recommended.filterTvResults' : 'recommended.filterMovieResults'"
          [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
-        [(sortDirection)]="sortDirection" (sortDirectionChange)="onResultFilterChange()"
+        [sortDirection]="sortDirection" (sortDirectionChange)="setResultSortDirection($event)"
         [showRatingLimits]="mediaType === 'movie' && !showExclusions" [ratingsAvailable]="mediaType === 'movie' && !showExclusions"
         [hasExtraFilters]="mediaType === 'movie' && !showExclusions && availableGenres.length > 0"
         [(ratingSource)]="ratingSource" (ratingSourceChange)="onRatingSourceChange()"
@@ -365,13 +365,13 @@
         }
       </ng-template>
       <div #resultStart class="mb-2"><ng-container [ngTemplateOutlet]="resultPager" [ngTemplateOutletContext]="{ $implicit: true }"></ng-container></div>
-      <ng-template #sortableColumn let-sort let-label="label">
-        @let order = tableSortOrder(sort);
+      <ng-template #sortableColumn let-sort let-label="label" let-group="group">
+        @let order = tableSortOrder(group, sort);
         @let columnLabel = label | translate;
-        @let hint = tableSortHint(sort) | translate;
+        @let hint = tableSortHint(group, sort) | translate:{ group: group.name };
         <th scope="col" [attr.aria-sort]="order">
           <button type="button" class="result-column-sort" [attr.data-sort]="sort" [title]="hint"
-              [attr.aria-label]="sort === 'name' ? columnLabel + ' · ' + hint : hint" (click)="toggleTableSort(sort)">
+              [attr.aria-label]="sort === 'name' ? columnLabel + ' · ' + hint : hint" (click)="toggleTableSort(group, sort)">
             {{ columnLabel }}
             <span aria-hidden="true">{{ order === 'ascending' ? '↑' : order === 'descending' ? '↓' : '↕' }}</span>
           </button>
@@ -540,9 +540,9 @@
                 <tr>
                   <th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th>
                   <ng-container [ngTemplateOutlet]="sortableColumn"
-                    [ngTemplateOutletContext]="{ $implicit: 'name', label: mediaType === 'tv' ? 'common.tvShow' : 'common.movie' }"></ng-container>
+                    [ngTemplateOutletContext]="{ $implicit: 'name', label: mediaType === 'tv' ? 'common.tvShow' : 'common.movie', group: group }"></ng-container>
                   <ng-container [ngTemplateOutlet]="sortableColumn"
-                    [ngTemplateOutletContext]="{ $implicit: 'year', label: 'common.year' }"></ng-container>
+                    [ngTemplateOutletContext]="{ $implicit: 'year', label: 'common.year', group: group }"></ng-container>
                   <th scope="col">{{ 'common.status' | translate }}</th>
                   <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
                 </tr>

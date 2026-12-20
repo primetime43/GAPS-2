@@ -45,6 +45,11 @@ interface GapGroup {
 
 type TableSort = 'name' | 'year';
 
+interface GroupTableSort {
+  sort: TableSort;
+  direction: SortDirection;
+}
+
 const TABLE_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
   name: { asc: 'recommended.titleAToZ', desc: 'recommended.titleZToA' },
   year: { asc: 'recommended.yearOldestFirst', desc: 'recommended.yearNewestFirst' },
@@ -260,6 +265,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // filteredGroups is only ever reassigned, so a reference + limit check lets us
   // skip recomputing the window every change-detection cycle.
   private sortedTableGroups: GapGroup[] = [];
+  private readonly groupTableSorts = new Map<string, GroupTableSort>();
   private _visibleRef: GapGroup[] | null = null;
   private _visibleLimit = -1;
   private _visibleOffset = -1;
@@ -276,15 +282,30 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this._visibleOffset = offset;
       this._visibleLimit = limit;
       const out: GapGroup[] = [];
+      const sortedGaps = new Map<string, Gap[]>();
+      const groupOffsets = new Map<string, number>();
       let start = 0;
       for (const group of groups) {
         if (start >= limit) break;
         const end = start + group.gaps.length;
+        const sort = table ? this.groupTableSorts.get(group.name) : undefined;
+        const groupOffset = sort ? (groupOffsets.get(group.name) ?? 0) : 0;
         if (end > offset) {
           const from = Math.max(0, offset - start);
           const to = Math.min(group.gaps.length, limit - start);
-          out.push(from === 0 && to === group.gaps.length ? group : { ...group, gaps: group.gaps.slice(from, to) });
+          if (sort) {
+            let gaps = sortedGaps.get(group.name);
+            if (!gaps) {
+              gaps = this.gapView.sortGaps(this.fullGroupOf(group).gaps, sort.sort, this.ratingSource, sort.direction);
+              sortedGaps.set(group.name, gaps);
+            }
+            // Refill this group's existing slots, including repeated sections in a global sort.
+            out.push({ ...group, gaps: gaps.slice(groupOffset + from, groupOffset + to) });
+          } else {
+            out.push(from === 0 && to === group.gaps.length ? group : { ...group, gaps: group.gaps.slice(from, to) });
+          }
         }
+        if (sort) groupOffsets.set(group.name, groupOffset + group.gaps.length);
         start = end;
       }
       this._visibleGroups = out;
@@ -488,6 +509,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private cancelResultRequests(resetTvLists = true): void {
     this.pendingGroupExclusion = null;
+    this.clearGroupTableSorts();
     this.imdbRatings.reset();
     this.imdbGaps = null;
     this.cancelPosterPrefetch();
@@ -1390,28 +1412,41 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   /** Sort/genre dropdown change: re-filter and remember the choice. */
   setResultSort(sort: MissingSortKey): void {
+    this.clearGroupTableSorts();
     if (sort === 'missingCount' && this.sortBy !== sort) this.sortDirection = undefined;
     this.sortBy = sort;
     this.onResultFilterChange();
   }
 
-  tableSortOrder(sort: TableSort): 'ascending' | 'descending' | 'none' {
-    if (this.sortBy !== sort) return 'none';
-    const direction = this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
+  setResultSortDirection(direction: SortDirection): void {
+    this.clearGroupTableSorts();
+    this.sortDirection = direction;
+    this.onResultFilterChange();
+  }
+
+  tableSortOrder(group: GapGroup, sort: TableSort): 'ascending' | 'descending' | 'none' {
+    const local = this.groupTableSorts.get(group.name);
+    if ((local?.sort ?? this.sortBy) !== sort) return 'none';
+    const direction = local?.direction ?? this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
     return direction === 'asc' ? 'ascending' : 'descending';
   }
 
-  tableSortHint(sort: TableSort): string {
-    return TABLE_SORT_HINTS[sort][this.nextTableSortDirection(sort)];
+  tableSortHint(group: GapGroup, sort: TableSort): string {
+    return TABLE_SORT_HINTS[sort][this.nextTableSortDirection(group, sort)];
   }
 
-  toggleTableSort(sort: TableSort): void {
-    this.sortDirection = this.nextTableSortDirection(sort);
-    this.setResultSort(sort);
+  toggleTableSort(group: GapGroup, sort: TableSort): void {
+    this.groupTableSorts.set(group.name, { sort, direction: this.nextTableSortDirection(group, sort) });
+    this._visibleRef = null;
   }
 
-  private nextTableSortDirection(sort: TableSort): SortDirection {
-    return this.tableSortOrder(sort) === 'ascending' ? 'desc' : 'asc';
+  private nextTableSortDirection(group: GapGroup, sort: TableSort): SortDirection {
+    return this.tableSortOrder(group, sort) === 'ascending' ? 'desc' : 'asc';
+  }
+
+  private clearGroupTableSorts(): void {
+    this.groupTableSorts.clear();
+    this._visibleRef = null;
   }
 
   onResultFilterChange(): void {
