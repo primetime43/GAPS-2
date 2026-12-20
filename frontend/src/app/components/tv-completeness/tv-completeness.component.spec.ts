@@ -121,7 +121,7 @@ describe('TV completeness', () => {
     expect(page.querySelector('.show-table .show-poster')?.getAttribute('src')).toBe('/first-poster.jpg');
     page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
     fixture.detectChanges();
-    expect(page.querySelector('.exclude-show-button')?.textContent).toContain('Restore monitoring');
+    expect(page.querySelector('.exclude-show-button')?.textContent).toContain('Restore show');
     expect(page.querySelector('.season-row .badge')?.textContent).toContain('Season excluded');
     page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
     fixture.detectChanges();
@@ -131,6 +131,36 @@ describe('TV completeness', () => {
     expect(service.setExclusion).toHaveBeenCalledOnceWith('jellyfin',
       { tmdbId: 1, name: 'First Show', season: 2, episode: 3 }, false);
     expect(page.querySelector('.episode-table')?.textContent).not.toContain('Aired Episode');
+  }));
+
+  it('keeps result and exclusion pages separate and clamps after the last rule on a page is restored', fakeAsync(() => {
+    const shows = Array.from({ length: 51 }, (_, index) =>
+      ({ ...status.result!.shows[0], tmdbId: index + 1, name: `Show ${index + 1}` }));
+    const exclusions = shows.map(show => ({ tmdbId: show.tmdbId, name: show.name, season: null, episode: null }));
+    const state = { ...status, result: { ...status.result!, shows }, exclusions };
+    service.status.and.returnValue(of(state));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.page = 2;
+    component.displayExclusions(true);
+    expect(component.page).toBe(1);
+    component.page = 2;
+    component.displayExclusions(false);
+    expect(component.page).toBe(2);
+    component.displayExclusions(true);
+    expect(component.page).toBe(2);
+
+    const last = component.excludedShows[50];
+    service.setExclusion.and.returnValue(of({ ...state, exclusions: exclusions.filter(rule => rule.tmdbId !== last.tmdbId) }));
+    component.restore(last);
+    fixture.detectChanges();
+    expect(component.page).toBe(1);
+    expect(fixture.nativeElement.querySelector('app-result-pagination select').disabled).toBeTrue();
+    component.displayExclusions(false);
+    expect(component.page).toBe(2);
+    fixture.destroy();
   }));
 
   it('hides specials-only shows and recalculates missing counts without rescanning', fakeAsync(() => {
@@ -365,7 +395,7 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
     fixture.detectChanges();
-    click('Restore monitoring');
+    click('Restore episode');
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, false);
     expect(fixture.nativeElement.textContent).toContain('No monitoring exclusions.');
     click('Results');

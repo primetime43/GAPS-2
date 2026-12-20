@@ -12,7 +12,7 @@
   [visible]="pendingIgnoreGap !== null"
   [title]="'recommended.ignoreItem' | translate"
   [message]="ignoreConfirmationMessage"
-  confirmText="Ignore"
+  [confirmText]="'recommended.ignore' | translate"
   type="warning"
   (confirmed)="onIgnoreConfirm()"
   (cancelled)="onIgnoreCancel()"
@@ -126,7 +126,7 @@
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
     <button *ngIf="!loadingGaps && !showExclusions && !allGaps.length && ignoredIds.size" type="button"
-      class="btn btn-sm btn-outline-light mb-3" (click)="showExclusions = true; applyFilter()">
+      class="btn btn-sm btn-outline-light mb-3" (click)="displayExclusions()">
       {{ 'tvCompleteness.exclusions' | translate }} ({{ ignoredIds.size }})
     </button>
     <div *ngIf="!loadingItems && items.length > 0 && !scanMode && !selectedItem && !loadingGaps && !showExclusions">
@@ -241,7 +241,7 @@
       <app-discovery-header idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
          [view]="view" (viewChange)="setView($event)" [allCount]="tvResultCount" [ownedCount]="ownedCount" [missingCount]="missingCount"
-        [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="showExclusions = true; applyFilter()"
+        [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="displayExclusions()"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
         [(search)]="searchFilter" (searchChange)="applyFilter()"
@@ -345,13 +345,13 @@
         </span>
       </div>
 
-      <ng-template #resultPager>
+      <ng-template #resultPager let-top>
         @if (resultView === 'table') {
-          <app-result-pagination [total]="resultEntryCount" [pageSize]="tablePageSize" [page]="tablePage"
+          <app-result-pagination [total]="resultEntryCount" [pageSize]="tablePageSize" [page]="tablePage" [showSinglePage]="top === true"
             (pageChange)="tablePage = $event; resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
         }
       </ng-template>
-      <div #resultStart class="mb-2"><ng-container [ngTemplateOutlet]="resultPager"></ng-container></div>
+      <div #resultStart class="mb-2"><ng-container [ngTemplateOutlet]="resultPager" [ngTemplateOutletContext]="{ $implicit: true }"></ng-container></div>
       <!-- Groups -->
       <p *ngIf="!filteredGroups.length" class="text-muted">
         {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
@@ -373,7 +373,7 @@
               *ngIf="collectionHasUnignoredGaps(group)"
               type="button"
               class="btn btn-sm btn-outline-warning collection-ignore-btn"
-              [title]="'recommended.ignoreAllHelp' | translate"
+              [title]="'recommended.ignoreAllHelp' | translate:{ name: group.name }"
               (click)="ignoreCollection(group, $event)">
               {{ 'recommended.ignoreAll' | translate }}
             </button>
@@ -381,7 +381,7 @@
               *ngIf="showExclusions && !collectionHasUnignoredGaps(group)"
               type="button"
               class="btn btn-sm btn-outline-secondary collection-ignore-btn"
-              [title]="'recommended.unignoreAllHelp' | translate"
+              [title]="'recommended.unignoreAllHelp' | translate:{ name: group.name }"
               (click)="unignoreCollection(group, $event)">
               {{ 'recommended.unignoreAll' | translate }}
             </button>
@@ -458,7 +458,7 @@
                     <div class="result-card-meta">
                       <span class="rec-year">{{ gap.year }}</span>
                       <span *ngIf="gap.owned" class="result-card-status">{{ 'discovery.view.owned' | translate }}</span>
-                      <span *ngIf="isIgnored(gap)" class="result-card-status">{{ 'common.ignored' | translate }}</span>
+                      <span *ngIf="isIgnored(gap)" class="result-card-status">{{ 'recommended.excluded' | translate }}</span>
                     </div>
                     <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
                       <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
@@ -515,7 +515,7 @@
                     <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
                   </th>
                   <td class="result-row-year">{{ gap.year }}</td>
-                  <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'common.ignored' : 'common.missing')) | translate }}</td>
+                  <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'recommended.excluded' : 'common.missing')) | translate }}</td>
                   <td class="result-row-actions">
                     <button *ngIf="canSendToDownloader(gap)" type="button" class="btn btn-sm radarr-btn"
                       [ngClass]="downloaderButtonClass(gap.id)" [disabled]="downloaderStatusOf(gap.id) === 'sending' || downloaderStatusOf(gap.id) === 'sent'"

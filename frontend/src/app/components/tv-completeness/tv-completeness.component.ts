@@ -49,7 +49,15 @@ export class TvCompletenessComponent implements OnInit {
   error = '';
   library = '';
   query = '';
-  page = 1;
+  private resultsPage = 1;
+  private exclusionsPage = 1;
+  get page(): number {
+    return this.showExclusions ? this.exclusionsPage : this.resultsPage;
+  }
+  set page(page: number) {
+    if (this.showExclusions) this.exclusionsPage = page;
+    else this.resultsPage = page;
+  }
   readonly pageSize = 50;
   includeSpecials = this.loadIncludeSpecials();
   private readonly resultsExpansion: EpisodeTableExpansion = { show: '', seasons: new Set() };
@@ -139,9 +147,7 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   displayExclusions(show: boolean): void {
-    if (show === this.showExclusions) return;
     this.showExclusions = show;
-    this.page = 1;
   }
 
   toggleShow(key: string): void {
@@ -227,8 +233,8 @@ export class TvCompletenessComponent implements OnInit {
     this.loading = false;
     this.saving = false;
     this.buildExclusions(status.exclusions);
-    const count = this.showExclusions ? this.excludedShows.length : this.visibleCount;
-    this.page = Math.min(this.page, Math.max(1, Math.ceil(count / this.pageSize)));
+    this.resultsPage = Math.min(this.resultsPage, Math.max(1, Math.ceil(this.visibleCount / this.pageSize)));
+    this.exclusionsPage = Math.min(this.exclusionsPage, Math.max(1, Math.ceil(this.excludedShows.length / this.pageSize)));
   }
 
   private buildExclusions(exclusions: EpisodeExclusion[]): void {

@@ -159,13 +159,14 @@ describe('Audio Languages collection results', () => {
 describe('Audio Languages TV results', () => {
   it('combines review filters and restores excluded episodes through the results tabs', fakeAsync(() => {
     const profile: AudioProfile = { id: 'test-tv', name: 'French TV', kind: 'tv', libraries: ['TV'], preferred: 'fr',
-      required: [], minimum: 1, multilingual: false, schedule: null, exclusions: { 'item/2': 'Excluded episode' } };
+      required: [], minimum: 1, multilingual: false, schedule: null,
+      exclusions: { 'item/2': 'Excluded episode', 'item/legacy': 'Legacy exclusion' } };
     const episode: AudioItem = { id: '1', title: 'Unspecified audio', library: 'TV', year: 2020, posterUrl: null,
       seriesId: 'show', seriesTitle: 'Example Show', season: 1, episode: 1, collections: [], languages: [],
       missing: [], unknown: 'unspecified', status: 'undetermined', missingPreferred: false, belowMinimum: false,
       webUrl: 'https://example.test/episode', seriesWebUrl: 'https://example.test/show', seasonWebUrl: 'https://example.test/season' };
     const exclude = jasmine.createSpy('exclude').and.returnValues(
-      throwError(() => ({})), of({}),
+      throwError(() => ({})), of({ 'item/legacy': 'Legacy exclusion' }), of({}),
     );
     TestBed.configureTestingModule({
       imports: [AudioAnalysisComponent],
@@ -225,11 +226,34 @@ describe('Audio Languages TV results', () => {
       const tabs = '[aria-labelledby="audio-results"] > .segmented-control';
       click(tabs + ' button:last-child');
       expect(page.querySelector('#audio-view')).toBeNull();
-      expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
+      const exclusionTable = page.querySelector<HTMLTableElement>('.audio-exclusion-table')!;
+      expect(exclusionTable.textContent).toContain('Example Show · Season 1 · Excluded episode');
+      expect(exclusionTable.textContent).toContain('Audio metadata unavailable');
+      expect(exclusionTable.querySelector('tbody .audio-library-cell')?.textContent).toContain('TV');
+      expect(exclusionTable.querySelector('tbody .audio-status-cell')?.textContent).toContain('Needs review');
+      expect(page.querySelector<HTMLSelectElement>('app-result-pagination select')?.disabled).toBeTrue();
+      const frame = window.frameElement as HTMLElement | null;
+      if (frame) {
+        const originalWidth = frame.style.width;
+        try {
+          for (const width of [320, 390]) {
+            frame.style.width = `${width}px`;
+            expect(window.innerWidth).toBe(width);
+            expect(getComputedStyle(exclusionTable.tBodies[0].rows[0]).display).toBe('grid');
+            expect(exclusionTable.scrollWidth).toBeLessThanOrEqual(exclusionTable.clientWidth);
+          }
+        } finally {
+          frame.style.width = originalWidth;
+        }
+      }
       click('.audio-exclusion-table button');
       expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
       click('.audio-exclusion-table button');
       expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/2', false);
+      expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Legacy exclusion');
+      expect(page.querySelector('.audio-exclusion-table')?.textContent).not.toContain('Excluded episode');
+      click('.audio-exclusion-table button');
+      expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/legacy', false);
       expect(page.querySelector('.audio-exclusion-table')).toBeNull();
       click(tabs + ' button:first-child');
       expect(page.querySelector('.audio-result-list')?.textContent).toContain('Excluded episode');

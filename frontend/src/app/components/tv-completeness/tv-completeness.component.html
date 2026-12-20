@@ -119,11 +119,11 @@
 
           @if (showExclusions ? excludedShows : visibleShows; as shows) {
             @if (shows.length) {
-              <ng-template #pager>
-                <app-result-pagination [total]="shows.length" [pageSize]="pageSize" [page]="page"
+              <ng-template #pager let-top>
+                <app-result-pagination [total]="shows.length" [pageSize]="pageSize" [page]="page" [showSinglePage]="top === true"
                   (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
               </ng-template>
-              <div class="mb-2"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+              <div class="mb-2"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ $implicit: true }"></ng-container></div>
               <div class="show-list">
                 <table class="table table-dark align-middle mb-0 show-table">
                   <caption class="visually-hidden">{{ (showExclusions ? 'tvCompleteness.monitoringExclusions' : 'tvCompleteness.tableCaption') | translate }}</caption>
@@ -191,7 +191,7 @@
                               }
                               @if (show.exclusion?.wholeShow) {
                                 <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="restore(show)"
-                                  [disabled]="scanning || saving">{{ 'tvCompleteness.restoreMonitoring' | translate }}</button>
+                                  [disabled]="scanning || saving">{{ 'tvCompleteness.restoreShow' | translate }}</button>
                               } @else if (!showExclusions) {
                                 <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="exclude(show)"
                                   [disabled]="scanning || saving">{{ 'tvCompleteness.excludeShow' | translate }}</button>
@@ -243,7 +243,7 @@
                                     <td class="text-end season-action">
                                       <button *ngIf="showExclusions && season.wholeSeason" type="button" class="btn btn-sm btn-outline-light"
                                         (click)="$event.stopPropagation(); restore(show, season.number)"
-                                        [disabled]="scanning || saving">{{ 'tvCompleteness.restoreMonitoring' | translate }}</button>
+                                        [disabled]="scanning || saving">{{ 'tvCompleteness.restoreSeason' | translate }}</button>
                                       <button *ngIf="!showExclusions && season.missingCount" type="button" class="btn btn-sm btn-outline-light"
                                         (click)="$event.stopPropagation(); exclude(show, season.number)"
                                         [disabled]="scanning || saving">{{ (season.number === 0 ? 'tvCompleteness.excludeSpecials' : 'tvCompleteness.excludeSeason') | translate }}</button>
@@ -269,7 +269,7 @@
                                         <td class="text-end episode-action">
                                           <button *ngIf="showExclusions" type="button" class="btn btn-sm btn-outline-light"
                                             (click)="restore(show, season.number, episode.number)"
-                                            [disabled]="scanning || saving">{{ 'tvCompleteness.restoreMonitoring' | translate }}</button>
+                                            [disabled]="scanning || saving">{{ 'tvCompleteness.restoreEpisode' | translate }}</button>
                                           <button *ngIf="!showExclusions && !episode.owned" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number, episode.number)"
                                             [attr.aria-label]="'Exclude episode ' + episode.number + (episode.name ? ': ' + episode.name : '')"
                                             [disabled]="scanning || saving">{{ 'tvCompleteness.excludeEpisode' | translate }}</button>

@@ -42,6 +42,55 @@ export interface AudioGroup {
 
 export type AudioSort = 'title' | 'library' | 'year' | 'issues';
 
+export interface AudioExclusion {
+  key: string;
+  label: string;
+  scope: 'collection' | 'show' | 'season' | 'episode' | 'movie';
+  posterUrl: string | null;
+  rows: AudioItem[];
+  libraries: string[];
+}
+
+export function audioExclusions(result: AudioResult | null, exclusions: Record<string, string>, kind: AudioResult['settings']['kind']): AudioExclusion[] {
+  const entries = new Map<string, AudioExclusion>();
+  for (const [key, label] of Object.entries(exclusions)) {
+    const scope = key.startsWith('collection/') ? 'collection' : key.startsWith('show/')
+      ? (key.includes('/season/') ? 'season' : 'show')
+      : kind === 'tv' ? 'episode' : 'movie';
+    entries.set(key, { key, label, scope, posterUrl: null, rows: [], libraries: [] });
+  }
+  if (entries.size) {
+    const seen = new Set<string>();
+    const add = (key: string, item: AudioItem, posterUrl: string | null) => {
+      const entry = entries.get(key);
+      if (!entry) return;
+      entry.posterUrl ??= posterUrl;
+      entry.rows.push(item);
+    };
+    for (const item of result?.rows ?? []) {
+      const identity = audioItemIdentity(item);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      add(itemKey(item), item, item.posterUrl);
+      if (item.seriesId) {
+        const series = `show/${item.seriesId}`;
+        add(series, item, item.posterUrl);
+        add(seasonKey(series, item), item, item.posterUrl);
+      }
+      for (const collection of item.collections) {
+        add(`collection/${collection.id}`, item, collection.posterUrl ?? null);
+      }
+    }
+  }
+  for (const entry of entries.values()) {
+    entry.libraries = [...new Set(entry.rows.map(item => item.library))].sort();
+    entry.rows.sort((a, b) => (a.season ?? Infinity) - (b.season ?? Infinity)
+      || (a.episode ?? Infinity) - (b.episode ?? Infinity)
+      || a.title.localeCompare(b.title) || a.library.localeCompare(b.library));
+  }
+  return [...entries.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+}
+
 export function audioItemIdentity(item: AudioItem): string {
   return JSON.stringify([item.library, item.id]);
 }

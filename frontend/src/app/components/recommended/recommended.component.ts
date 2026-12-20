@@ -221,7 +221,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   setResultView(view: ResultView): void {
     this.resultView = view;
-    this.tablePage = 1;
+    this.resultTablePage = this.exclusionTablePage = 1;
     try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 
@@ -315,7 +315,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private readonly RENDER_CHUNK = 60;
   renderLimit = this.RENDER_CHUNK;
   readonly tablePageSize = 50;
-  tablePage = 1;
+  private resultTablePage = 1;
+  private exclusionTablePage = 1;
+  get tablePage(): number {
+    return this.showExclusions ? this.exclusionTablePage : this.resultTablePage;
+  }
+  set tablePage(page: number) {
+    if (this.showExclusions) this.exclusionTablePage = page;
+    else this.resultTablePage = page;
+  }
   resultEntryCount = 0;
   private renderObserver?: IntersectionObserver;
   // Ignored items (TMDB ids for movies, TheTVDB ids for shows — reloaded on toggle)
@@ -611,6 +619,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.mediaChanged$.next();
     this.mediaType = type;
     this.showExclusions = false;
+    this.resultTablePage = this.exclusionTablePage = 1;
     this.showAdvanced = false;
     this.showFreshScanConfirm = false;
     this.downloaderLibraries = [];
@@ -1338,7 +1347,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   loadImdbRatings(retry = false): void {
     if (this.mediaType !== 'movie' || (!this.showImdbRatings && this.ratingSource !== 'imdb')) return;
     this.syncImdbResults();
-    this.imdbRatings.load(this.allGaps, () => this.applyFilter(), retry);
+    this.imdbRatings.load(this.allGaps, () => this.applyFilter(false), retry);
   }
 
   private syncImdbResults(): void {
@@ -1394,10 +1403,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   setView(view: 'all' | 'owned' | 'missing'): void {
+    const returningToPreviousView = this.showExclusions && this.view === view;
     this.showExclusions = false;
     this.view = view;
-    this.applyFilter();
+    this.applyFilter(!returningToPreviousView);
     this.saveMissingFilters();
+  }
+
+  displayExclusions(): void {
+    this.showExclusions = true;
+    this.applyFilter(false);
   }
 
   /** Display name of the active genre filter, or null when none is set. */
@@ -1456,7 +1471,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   get ignoreConfirmationMessage(): string {
     return this.pendingIgnoreGap
-      ? `Are you sure you want to ignore "${this.pendingIgnoreGap.name}"?`
+      ? this.i18n.translate('recommended.confirmExclusion', { name: this.pendingIgnoreGap.name })
       : '';
   }
 
@@ -1468,10 +1483,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         error: () => {
           this.ignoredIds.add(gap.id);
           this.errorMessage = 'Could not update the ignore list. Please try again.';
-          this.applyFilter();
+          this.applyFilter(false);
         },
       });
-      this.applyFilter();
+      this.applyFilter(false);
       return;
     }
 
@@ -1488,10 +1503,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       error: () => {
         this.ignoredIds.delete(gap.id);
         this.errorMessage = 'Could not update the ignore list. Please try again.';
-        this.applyFilter();
+        this.applyFilter(false);
       },
     });
-    this.applyFilter();
+    this.applyFilter(false);
   }
 
   onIgnoreCancel(): void {
@@ -1532,10 +1547,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       error: () => {
         for (const id of ids) this.ignoredIds.delete(id);
         this.errorMessage = 'Could not update the ignore list. Please try again.';
-        this.applyFilter();
+        this.applyFilter(false);
       }
     });
-    this.applyFilter();
+    this.applyFilter(false);
   }
 
   unignoreCollection(group: GapGroup, event: Event): void {
@@ -1547,10 +1562,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       error: () => {
         for (const id of ids) this.ignoredIds.add(id);
         this.errorMessage = 'Could not update the ignore list. Please try again.';
-        this.applyFilter();
+        this.applyFilter(false);
       }
     });
-    this.applyFilter();
+    this.applyFilter(false);
   }
 
   collectionHasUnignoredGaps(group: GapGroup): boolean {
@@ -1649,7 +1664,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.prefetchImages.clear();
   }
 
-  applyFilter(): void {
+  applyFilter(resetPage = true): void {
     this.syncImdbResults();
     if (this.resultLibrary && !this.resultLibraries.includes(this.resultLibrary)) this.resultLibrary = '';
     const isTv = this.mediaType === 'tv';
@@ -1760,8 +1775,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
     this.renderLimit = this.RENDER_CHUNK;
-    this.tablePage = 1;
     this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
+    this.tablePage = resetPage ? 1 : Math.min(this.tablePage, Math.max(1, Math.ceil(this.resultEntryCount / this.tablePageSize)));
     this.loadDownloaderStatusForResults();
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();

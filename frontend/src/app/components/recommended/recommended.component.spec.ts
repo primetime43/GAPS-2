@@ -775,7 +775,7 @@ describe('RecommendedComponent', () => {
     expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
     expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
     expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
-    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Exclude all');
     expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([2, 1, 1]);
 
     component.resultLibrary = 'Archive';
@@ -833,7 +833,7 @@ describe('RecommendedComponent', () => {
     expect(table.querySelector('.result-row-title').textContent).toContain('Aliens');
     expect(table.querySelector('.result-row-year').textContent).toContain('1986');
     expect(table.querySelector('.result-row-status').textContent).toContain('Manquants');
-    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Ignorer tout');
+    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Tout exclure');
     TestBed.inject(I18nService).use('en');
   });
 
@@ -907,7 +907,7 @@ describe('RecommendedComponent', () => {
     const tile = stacks[1].closest('.collection-stack-tile')!;
     expect(tile.querySelector('.result-stack-title')?.textContent).toBe('Multiple results');
     expect(tile.querySelector('.result-stack-footer')?.textContent).toContain('2 titles');
-    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Ignore All');
+    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Exclude all');
     const ignoreCollection = spyOn(component, 'ignoreCollection');
     tile.querySelector<HTMLButtonElement>('.result-stack-footer .collection-ignore-btn')!.click();
     expect(ignoreCollection).toHaveBeenCalled();
@@ -919,7 +919,7 @@ describe('RecommendedComponent', () => {
     expect(stacks[1].closest('.collection-stack-tile')?.classList.contains('collection-stack-expanded')).toBeTrue();
     expect(tile.querySelector('.collection-heading .collection-ignore-btn')).not.toBeNull();
     expect(page.querySelectorAll('.result-card-grid .rec-card').length).toBe(1);
-    expect(page.querySelector('.result-card-ignore')?.getAttribute('aria-label')).toBe('Ignore');
+    expect(page.querySelector('.result-card-ignore')?.getAttribute('aria-label')).toBe('Exclude');
 
     component.loadMore();
     stacks[0].click();
@@ -979,6 +979,30 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     expect(component.tablePage).toBe(1);
     expect(ids()).toEqual([104]);
+  });
+
+  it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {
+    component.setResultView('table');
+    component.allGaps = Array.from({ length: 102 }, (_, index) =>
+      gap({ id: index + 1, name: `Title ${index + 1}`, groupName: 'Collection' }));
+    component.ignoredIds = new Set(component.allGaps.slice(0, 51).map(item => item.id));
+    component.setView('all');
+    component.tablePage = 2;
+
+    component.displayExclusions();
+    expect(component.tablePage).toBe(1);
+    component.tablePage = 2;
+    component.setView('all');
+    expect(component.tablePage).toBe(2);
+    component.displayExclusions();
+    expect(component.tablePage).toBe(2);
+
+    recommendationService.removeIgnored.and.returnValue(of({}));
+    component.toggleIgnore(component.visibleGroups[0].gaps[0], new Event('click'));
+    expect(component.resultEntryCount).toBe(50);
+    expect(component.tablePage).toBe(1);
+    component.setView('all');
+    expect(component.tablePage).toBe(2);
   });
 
   it('applyFilter should hide future releases when showFuture is false', () => {

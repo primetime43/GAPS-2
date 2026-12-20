@@ -1,5 +1,5 @@
 import { AudioItem, AudioResult } from '../../services/audio-analysis.service';
-import { audioResults, DEFAULT_AUDIO_FILTERS } from './audio-results';
+import { audioExclusions, audioResults, DEFAULT_AUDIO_FILTERS } from './audio-results';
 
 function item(overrides: Partial<AudioItem>): AudioItem {
   return {
@@ -21,6 +21,23 @@ function result(rows: AudioItem[], kind: 'movie' | 'tv' = 'movie'): AudioResult 
 }
 
 describe('Audio analysis result filters', () => {
+  it('shows collection exclusions across libraries and keeps individual and older rules separate', () => {
+    const first = item({ posterUrl: '/movie', versions: [
+      { ...item({ languages: ['en'] }), height: 1080 }, { ...item({ languages: ['fr'] }), height: 720 },
+    ] });
+    const second = item({ id: '2', library: 'Archive', collections: [{ id: 'saga', name: 'The Saga', posterUrl: '/saga' }] });
+    const entries = audioExclusions(result([first, second]), {
+      'collection/saga': 'The Saga', 'item/1': 'First', 'item/old': 'Old exclusion',
+    }, 'movie');
+    const byKey = Object.fromEntries(entries.map(entry => [entry.key, entry]));
+    expect(byKey['collection/saga']).toEqual(jasmine.objectContaining({
+      scope: 'collection', posterUrl: '/saga', libraries: ['Archive', 'Movies'],
+    }));
+    expect(byKey['collection/saga'].rows).toEqual([second, first]);
+    expect(byKey['item/1'].rows[0].versions).toEqual(first.versions);
+    expect(byKey['item/old'].rows).toEqual([]);
+  });
+
   it('identifies inconsistent collections independently of compliance and of the library filter', () => {
     const scan = result([
       item({}), item({ id: '2', title: 'Second', library: 'Archive', languages: ['fr', 'ja'] }),

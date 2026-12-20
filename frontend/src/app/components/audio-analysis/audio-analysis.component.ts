@@ -14,7 +14,10 @@ import { I18nService } from '../../services/i18n.service';
 import { PreferencesService } from '../../services/preferences.service';
 import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { SortDirection } from '../../services/gap-view.service';
-import { AudioFilters, AudioGroup, AudioSort, audioItemIdentity, audioResults, DEFAULT_AUDIO_FILTERS, itemKey, sortAudioGroups } from './audio-results';
+import {
+  AudioExclusion, AudioFilters, AudioGroup, AudioSort, audioExclusions, audioItemIdentity, audioResults,
+  DEFAULT_AUDIO_FILTERS, itemKey, sortAudioGroups,
+} from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
@@ -70,12 +73,15 @@ export class AudioAnalysisComponent {
   showFilters = false;
   error = '';
   showExclusions = false;
+  exclusionEntries: AudioExclusion[] = [];
   exclusionPage = 1;
+  exclusionQuery = '';
   languageSearch = '';
   languageMatches: AudioLanguage[] = [];
   languageSearchStatus = '';
   readonly openGroups = new Set<string>();
   readonly openSeasons = new Set<string>();
+  readonly openExclusionDetails = new Set<string>();
   readonly completeCollections = new Set<string>();
 
   constructor(private active: ActiveServerService, private api: AudioAnalysisService) {
@@ -141,13 +147,12 @@ export class AudioAnalysisComponent {
       && Number.isInteger(this.draft.minimum) && this.draft.minimum >= 1 && this.draft.minimum <= 100;
   }
 
-  get exclusionEntries() {
-    return Object.entries(this.exclusions).sort((a, b) => a[1].localeCompare(b[1]));
-  }
-
-  get exclusionPageEntries(): [string, string][] {
-    const start = (this.exclusionPage - 1) * this.pageSize;
-    return this.exclusionEntries.slice(start, start + this.pageSize);
+  get matchingExclusions(): AudioExclusion[] {
+    const query = this.exclusionQuery.trim().toLocaleLowerCase();
+    if (!query) return this.exclusionEntries;
+    return this.exclusionEntries.filter(entry => [
+      this.exclusionLabel(entry), ...entry.libraries, ...entry.rows.flatMap(item => [item.title, item.seriesTitle || '']),
+    ].some(value => value.toLocaleLowerCase().includes(query)));
   }
 
   get advancedFilterCount(): number {
@@ -189,12 +194,15 @@ export class AudioAnalysisComponent {
     this.lastRun = null;
     this.page = 1;
     this.exclusions = {};
+    this.exclusionEntries = [];
     this.findLanguages('');
     this.showExclusions = false;
     this.exclusionPage = 1;
+    this.exclusionQuery = '';
     this.confirmDelete = false;
     this.openGroups.clear();
     this.openSeasons.clear();
+    this.openExclusionDetails.clear();
     this.completeCollections.clear();
     this.draft = this.newSettings(this.selectedProfile);
     this.filters = id ? { ...DEFAULT_AUDIO_FILTERS, ...this.readStorage<AudioFilters>(this.filterKey()) }
@@ -339,16 +347,21 @@ export class AudioAnalysisComponent {
 
   setExclusion(key: string, excluded: boolean): void {
     if (!this.server || this.busy) return;
+    const id = this.id;
     this.busy = true;
     this.error = '';
-    this.api.exclude(this.server.source, this.id, key, excluded).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.api.exclude(this.server.source, id, key, excluded).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: exclusions => {
-        this.exclusions = exclusions;
-        this.exclusionPage = Math.min(this.exclusionPage, Math.max(1, Math.ceil(Object.keys(exclusions).length / this.pageSize)));
         this.busy = false;
+        if (this.id !== id) return;
+        this.exclusions = exclusions;
+        this.refreshExclusions();
         this.rebuild();
       },
-      error: error => this.report(error),
+      error: error => {
+        this.busy = false;
+        if (this.id === id) this.report(error);
+      },
     });
   }
 
@@ -494,17 +507,17 @@ export class AudioAnalysisComponent {
       { number: number ?? '' });
   }
 
-  exclusionLabel([key, label]: [string, string]): string {
-    if (key.startsWith('show/') && key.includes('/season/')) {
+  exclusionLabel({ key, label, scope, rows }: AudioExclusion): string {
+    if (scope === 'season') {
       const season = key.split('/').at(-1);
       const title = label.replace(/ · (Season \d+|Unknown season)$/, '');
       return (title || this.i18n.translate('audio.unknownShow')) + ' · '
         + this.seasonName(season === 'unknown' ? null : Number(season));
     }
-    if (label) return label;
-    const fallback = key.startsWith('show/') ? 'audio.unknownShow'
-      : key.startsWith('collection/') ? 'audio.unnamedCollection' : 'audio.untitled';
-    return this.i18n.translate(fallback);
+    const fallback = scope === 'show' ? 'audio.unknownShow' : scope === 'collection' ? 'audio.unnamedCollection' : 'audio.untitled';
+    const title = label || this.i18n.translate(fallback);
+    const episode = scope === 'episode' ? rows[0] : undefined;
+    return episode?.seriesTitle ? [episode.seriesTitle, this.seasonName(episode.season), title].join(' · ') : title;
   }
 
   private localizedLanguages(codes: Set<string>): AudioLanguage[] {
@@ -551,6 +564,7 @@ export class AudioAnalysisComponent {
     for (const language of state.languageLabels ?? []) this.discoveredLanguages.set(language.code, language);
     const codes = new Set(state.result?.rows.flatMap(item => item.languages) ?? []);
     this.resultLanguages = this.localizedLanguages(codes);
+    this.refreshExclusions();
     this.rebuild();
   }
 
@@ -576,6 +590,11 @@ export class AudioAnalysisComponent {
   private rebuild(): void {
     this.results = this.result ? audioResults(this.result, this.filters, this.exclusions, this.sort, this.sortDirection) : this.emptyResults();
     this.page = Math.min(this.page, this.pageCount);
+  }
+
+  private refreshExclusions(): void {
+    this.exclusionEntries = audioExclusions(this.result, this.exclusions, this.result?.settings.kind ?? this.draft.kind);
+    this.exclusionPage = Math.min(this.exclusionPage, Math.max(1, Math.ceil(this.matchingExclusions.length / this.pageSize)));
   }
 
   private emptyResults(): ReturnType<typeof audioResults> {
