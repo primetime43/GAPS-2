@@ -824,7 +824,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private rememberScanProgress(progress: ScanProgress | TvdbScanProgress, libraries: string[]): void {
     this.cacheCompletedScan(libraries, this.normalizeGaps(progress.gaps || []), progress.total_owned,
       progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete,
-      (progress as ScanProgress).scan_warning);
+      progress.scan_warning);
   }
 
   /**

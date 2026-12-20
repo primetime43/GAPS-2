@@ -91,14 +91,14 @@ class TmdbTvProviderRouteTests(unittest.TestCase):
         service = TmdbService.__new__(TmdbService)
         service._api_key = 'test-key'
         service._tv_scan = Mock()
-        service.find_similar_shows = Mock(side_effect=lambda *_args, **_kwargs: ([{'tmdbId': 20}], None))
+        service._collect_recommendations = Mock(side_effect=lambda *_args, **_kwargs: [{'tmdbId': 20}])
 
-        gaps = service.find_tv_recommendation_gaps([
+        result = service.find_tv_recommendation_gaps([
             {'tmdbId': 10, 'name': 'First seed', 'libraries': ['TV', 'Archive']},
             {'tmdbId': 11, 'name': 'Second seed', 'libraries': ['Anime']},
         ], {10, 11})
 
-        self.assertEqual([(g['recommendationSource'], g['libraries']) for g in gaps], [
+        self.assertEqual([(g['recommendationSource'], g['libraries']) for g in result.gaps], [
             ('First seed', ['TV', 'Archive']),
             ('Second seed', ['Anime']),
         ])

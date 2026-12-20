@@ -1577,6 +1577,27 @@ describe('RecommendedComponent', () => {
     expect(recommendationService.getScanProgress).not.toHaveBeenCalled();
   });
 
+  it('shows a partial TMDB TV scan and its warning together', () => {
+    dashboardLink('tv');
+    preferencesService.load.and.returnValue(of({ ...DEFAULT_PREFERENCES, tvMetadataProvider: 'tmdb' }));
+    tvdbService.getConfig.and.returnValue(of({ enabled: true, api_key: '', pin: '', language: 'eng' }));
+    const warning = 'Scan completed with warnings. 1 show unchecked.';
+    tvdbService.getScanProgress.and.returnValue(of({
+      status: 'done', phase: 'shows', processed: 2, total: 2, current_show: '', franchises_found: 1,
+      gaps: [{
+        tmdbId: 42, name: 'Verified missing show', year: 2020, posterUrl: null, overview: '',
+        franchiseName: '', recommendationSource: 'Owned show', owned: false,
+      }],
+      total_owned: 2, libraries: ['Shows'], completed_at: '2026-09-24T00:00:00Z',
+      error: null, scan_warning: warning,
+    }));
+    fixture.detectChanges();
+    expect(tvdbService.getScanProgress).toHaveBeenCalledWith('tmdb', false);
+    expect(component.tvProvider).toBe('tmdb');
+    expect(component.allGaps[0].name).toBe('Verified missing show');
+    expect(fixture.nativeElement.querySelector('.alert-warning[role="status"]')?.textContent).toContain(warning);
+  });
+
   it('replaces stale cached results with an empty completed dashboard scan', () => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({

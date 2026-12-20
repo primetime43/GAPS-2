@@ -302,8 +302,8 @@ class ScheduleService:
             verification = {}
             if result.warning:
                 verification = {
-                    'checked_movies': len(owned_movies) - result.unchecked_count,
-                    'unchecked_movies': result.unchecked_count,
+                    'checked_items': result.checked_count,
+                    'unchecked_items': result.unchecked_count,
                 }
             self._app.notification_service.notify_scan_results(
                 len(notification_gaps), notification_collections, label, media_type='movie', **verification,
@@ -360,19 +360,34 @@ class ScheduleService:
                 )
                 return
 
-            gaps = (tmdb.find_tv_recommendation_gaps(owned_shows, owned_ids, show_existing=True)
-                    if provider == 'tmdb'
-                    else tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True))
-            try:
-                config_store.put(f'last_tv_scan_{provider}', {
-                    'provider': provider,
-                    'gaps': gaps,
-                    'total_owned': len(owned_ids),
-                    'libraries': library_names,
-                    'completed_at': datetime.now(timezone.utc).isoformat(),
-                })
-            except OSError as e:
-                logger.warning("Failed to persist last_tv_scan: %s", e)
+            warning = ''
+            verification = {}
+            if provider == 'tmdb':
+                result = tmdb.find_tv_recommendation_gaps(owned_shows, owned_ids, show_existing=True)
+                if result.error:
+                    logger.warning("Scheduled TMDB TV scan failed for %s: %s", library_names, result.error)
+                    self._record_last_run(
+                        status='error', libraries=library_names, source=source, server=server,
+                        message=result.error, media_type='tv', provider=provider,
+                    )
+                    return
+                gaps = result.gaps
+                warning = result.warning
+                if warning:
+                    verification = {'checked_items': result.checked_count, 'unchecked_items': result.unchecked_count}
+                tmdb.persist_last_tv_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
+            else:
+                gaps = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
+                try:
+                    config_store.put('last_tv_scan_tvdb', {
+                        'provider': 'tvdb',
+                        'gaps': gaps,
+                        'total_owned': len(owned_ids),
+                        'libraries': library_names,
+                        'completed_at': datetime.now(timezone.utc).isoformat(),
+                    })
+                except OSError as e:
+                    logger.warning("Failed to persist last_tv_scan: %s", e)
 
             missing = [g for g in (gaps or []) if not g.get('owned')]
             missing = scan_history.actionable_missing('tv', missing, provider)
@@ -383,14 +398,15 @@ class ScheduleService:
                 library_names, len(missing), franchises,
             )
             self._record_last_run(
-                status='success', libraries=library_names, source=source, server=server, missing=len(missing),
+                status='partial' if warning else 'success',
+                libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
-                gaps=missing, provider=provider,
+                gaps=missing, provider=provider, message=warning,
             )
             if not owned_shows:
                 return
             self._app.notification_service.notify_scan_results(
-                len(missing), franchises, label, media_type='tv'
+                len(missing), franchises, label, media_type='tv', **verification,
             )
         except Exception as e:
             if isinstance(e, TvdbScanError):

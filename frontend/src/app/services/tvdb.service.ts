@@ -18,7 +18,7 @@ export interface TvdbConfig {
 }
 
 export interface TvdbGap {
-  tvdbId: number;
+  tvdbId?: number;
   tmdbId?: number;
   imdbId?: string;
   name: string;
@@ -27,7 +27,7 @@ export interface TvdbGap {
   libraries?: string[];
   posterUrl: string | null;
   overview: string;
-  slug: string | null;
+  slug?: string | null;
   franchiseName: string;
   recommendationSource?: string;
   owned: boolean;
@@ -56,6 +56,7 @@ export interface TvdbScanProgress {
   total_owned: number;
   libraries: string[];
   completed_at: string | null;
+  scan_warning?: string;
   error: string | null;
 }
 
