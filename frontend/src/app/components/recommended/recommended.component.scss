@@ -691,6 +691,30 @@
   --bs-table-bg: #303030;
 }
 
+.result-year-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #73e5c8;
+    outline-offset: 3px;
+  }
+
+  span {
+    color: #73e5c8;
+  }
+}
+
 .result-table tr.owned,
 .result-table tr.ignored {
   opacity: .6;

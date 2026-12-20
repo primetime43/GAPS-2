@@ -524,7 +524,22 @@
                 <col class="result-table-status">
                 <col class="result-table-actions">
               </colgroup>
-               <thead><tr><th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th><th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th><th scope="col">{{ 'common.year' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th></tr></thead>
+              <thead>
+                <tr>
+                  <th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th>
+                  <th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th>
+                  <th scope="col" [attr.aria-sort]="yearSortOrder">
+                    @let yearSortLabel = (yearSortOrder === 'ascending' ? 'recommended.yearNewestFirst' : 'recommended.yearOldestFirst') | translate;
+                    <button type="button" class="result-year-sort" [title]="yearSortLabel"
+                        [attr.aria-label]="yearSortLabel" (click)="toggleYearSort()">
+                      {{ 'common.year' | translate }}
+                      <span aria-hidden="true">{{ yearSortOrder === 'ascending' ? '↑' : yearSortOrder === 'descending' ? '↓' : '↕' }}</span>
+                    </button>
+                  </th>
+                  <th scope="col">{{ 'common.status' | translate }}</th>
+                  <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
+                </tr>
+              </thead>
               <tbody>
                 <tr *ngFor="let gap of group.gaps; trackBy: trackByGapId" [class.owned]="gap.owned" [class.ignored]="isIgnored(gap)">
                   <td class="result-row-poster">

@@ -1118,6 +1118,40 @@ describe('RecommendedComponent', () => {
     expect(visible()).toEqual([49, 52]);
   });
 
+  it('sorts by year from the table header and keeps the toolbar and preference in sync', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'Newest', year: 2024, groupName: 'A' }),
+      gap({ id: 2, name: 'Oldest', year: 2000, groupName: 'A' }),
+      gap({ id: 3, name: 'Middle', year: 2010, groupName: 'B' }),
+    ];
+    component.setView('all');
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
+    fixture.detectChanges();
+    const yearButton = () => page.querySelector<HTMLButtonElement>('.result-year-sort')!;
+    const years = () => Array.from(page.querySelectorAll('.result-row-year'), cell => Number(cell.textContent));
+
+    yearButton().click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(years()).toEqual([2000, 2010, 2024]);
+    expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
+
+    yearButton().click();
+    fixture.detectChanges();
+    expect(years()).toEqual([2024, 2010, 2000]);
+    expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
+    expect(preferencesService.save).toHaveBeenCalledWith({
+      missingFilters: jasmine.objectContaining({ sortBy: 'year', sortDirection: 'desc' }),
+    });
+  });
+
   it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {
     component.setResultView('table');
     component.allGaps = Array.from({ length: 102 }, (_, index) =>

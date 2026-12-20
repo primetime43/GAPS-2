@@ -1388,6 +1388,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.onResultFilterChange();
   }
 
+  get yearSortOrder(): 'ascending' | 'descending' | 'none' {
+    if (this.sortBy !== 'year') return 'none';
+    return this.sortDirection === 'asc' ? 'ascending' : 'descending';
+  }
+
+  toggleYearSort(): void {
+    this.sortDirection = this.yearSortOrder === 'ascending' ? 'desc' : 'asc';
+    this.setResultSort('year');
+  }
+
   onResultFilterChange(): void {
     this.applyFilter();
     this.saveMissingFilters();
