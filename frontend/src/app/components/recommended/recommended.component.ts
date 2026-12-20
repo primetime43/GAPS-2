@@ -282,30 +282,19 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this._visibleOffset = offset;
       this._visibleLimit = limit;
       const out: GapGroup[] = [];
-      const sortedGaps = new Map<string, Gap[]>();
-      const groupOffsets = new Map<string, number>();
       let start = 0;
       for (const group of groups) {
         if (start >= limit) break;
         const end = start + group.gaps.length;
-        const sort = table ? this.groupTableSorts.get(group.name) : undefined;
-        const groupOffset = sort ? (groupOffsets.get(group.name) ?? 0) : 0;
         if (end > offset) {
           const from = Math.max(0, offset - start);
           const to = Math.min(group.gaps.length, limit - start);
-          if (sort) {
-            let gaps = sortedGaps.get(group.name);
-            if (!gaps) {
-              gaps = this.gapView.sortGaps(this.fullGroupOf(group).gaps, sort.sort, this.ratingSource, sort.direction);
-              sortedGaps.set(group.name, gaps);
-            }
-            // Refill this group's existing slots, including repeated sections in a global sort.
-            out.push({ ...group, gaps: gaps.slice(groupOffset + from, groupOffset + to) });
-          } else {
-            out.push(from === 0 && to === group.gaps.length ? group : { ...group, gaps: group.gaps.slice(from, to) });
-          }
+          const sort = table ? this.groupTableSorts.get(this.tableSortKey(group)) : undefined;
+          // Apply a column sort after paging so the visible table keeps its titles.
+          let gaps = from === 0 && to === group.gaps.length ? group.gaps : group.gaps.slice(from, to);
+          if (sort) gaps = this.gapView.sortGaps(gaps, sort.sort, this.ratingSource, sort.direction);
+          out.push(gaps === group.gaps ? group : { ...group, gaps });
         }
-        if (sort) groupOffsets.set(group.name, groupOffset + group.gaps.length);
         start = end;
       }
       this._visibleGroups = out;
@@ -1425,7 +1414,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   tableSortOrder(group: GapGroup, sort: TableSort): 'ascending' | 'descending' | 'none' {
-    const local = this.groupTableSorts.get(group.name);
+    const local = this.groupTableSorts.get(this.tableSortKey(group));
     if ((local?.sort ?? this.sortBy) !== sort) return 'none';
     const direction = local?.direction ?? this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
     return direction === 'asc' ? 'ascending' : 'descending';
@@ -1436,8 +1425,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   toggleTableSort(group: GapGroup, sort: TableSort): void {
-    this.groupTableSorts.set(group.name, { sort, direction: this.nextTableSortDirection(group, sort) });
+    this.groupTableSorts.set(this.tableSortKey(group), { sort, direction: this.nextTableSortDirection(group, sort) });
     this._visibleRef = null;
+  }
+
+  private tableSortKey(group: GapGroup): string {
+    return JSON.stringify([this.showExclusions, this.tablePage, group.name, group.firstPosition ?? null]);
   }
 
   private nextTableSortDirection(group: GapGroup, sort: TableSort): SortDirection {

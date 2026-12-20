@@ -1154,16 +1154,47 @@ describe('RecommendedComponent', () => {
     expect(preferencesService.save).not.toHaveBeenCalled();
   });
 
-  it('sorts a TV franchise across its own sections without moving rows from other franchises', async () => {
+  it('reverses the years only in the clicked table when the global sort splits a collection', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'The Empire Strikes Back', year: 1980, groupName: 'Star Wars Collection' }),
+      gap({ id: 2, name: 'Return of the Jedi', year: 1983, groupName: 'Star Wars Collection' }),
+      gap({ id: 3, name: 'Top Gun', year: 1986, groupName: 'Top Gun Collection' }),
+      gap({ id: 4, name: 'The Force Awakens', year: 2015, groupName: 'Star Wars Collection' }),
+      gap({ id: 5, name: 'The Last Jedi', year: 2017, groupName: 'Star Wars Collection' }),
+    ];
+    component.setView('all');
+    component.setResultSort('year');
+    component.setResultSortDirection('asc');
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const sectionYears = () => Array.from(page.querySelectorAll('.result-table'), table =>
+      Array.from(table.querySelectorAll('.result-row-year'), cell => Number(cell.textContent)));
+    expect(sectionYears()).toEqual([[1980, 1983], [1986], [2015, 2017]]);
+
+    page.querySelector<HTMLButtonElement>('[data-sort="year"]')!.click();
+    fixture.detectChanges();
+    expect(sectionYears()).toEqual([[1983, 1980], [1986], [2015, 2017]]);
+    expect(Array.from(page.querySelectorAll('[data-sort="year"]'), button =>
+      button.closest('th')?.getAttribute('aria-sort'))).toEqual(['descending', 'ascending', 'ascending']);
+    expect(component.sortDirection).toBe('asc');
+  });
+
+  it('sorts titles only in the clicked TV table, including when a franchise has multiple tables', async () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.setMediaType('tv', false);
     component.scanMode = true;
     component.setResultView('table');
     component.allGaps = [
-      gap({ id: 1, name: 'Zulu', year: 2022, groupName: 'First' }),
-      gap({ id: 2, name: 'Alpha', year: 2020, groupName: 'First' }),
+      gap({ id: 1, name: 'Zulu', year: 2023, groupName: 'First' }),
+      gap({ id: 2, name: 'Alpha', year: 2022, groupName: 'First' }),
       gap({ id: 3, name: 'Aaron', year: 2021, groupName: 'Second' }),
+      gap({ id: 4, name: 'Echo', year: 2020, groupName: 'First' }),
+      gap({ id: 5, name: 'Bravo', year: 2019, groupName: 'First' }),
     ];
     component.setView('all');
     component.sortDirection = 'desc';
@@ -1171,45 +1202,46 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
     const titleButton = () => page.querySelector<HTMLButtonElement>('[data-sort="name"]')!;
-    const titles = () => Array.from(page.querySelectorAll('.result-row-title a'), cell => cell.textContent!.trim());
+    const titles = () => Array.from(page.querySelectorAll('.result-table'), table =>
+      Array.from(table.querySelectorAll('.result-row-title a'), cell => cell.textContent!.trim()));
     expect(titleButton().textContent).toContain('TV show');
 
     titleButton().click();
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(titles()).toEqual(['Alpha', 'Aaron', 'Zulu']);
+    expect(titles()).toEqual([['Alpha', 'Zulu'], ['Aaron'], ['Echo', 'Bravo']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
     expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
 
     titleButton().click();
     fixture.detectChanges();
-    expect(titles()).toEqual(['Zulu', 'Aaron', 'Alpha']);
+    expect(titles()).toEqual([['Zulu', 'Alpha'], ['Aaron'], ['Echo', 'Bravo']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
 
     component.setResultSortDirection('asc');
     fixture.detectChanges();
-    expect(titles()).toEqual(['Alpha', 'Aaron', 'Zulu']);
+    expect(titles()).toEqual([['Bravo', 'Echo'], ['Aaron'], ['Alpha', 'Zulu']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('none');
   });
 
-  it('sorts a collection across pages without changing the current page or another collection', () => {
+  it('sorts the current table without moving movies between pages', () => {
     component.setResultView('table');
     component.allGaps = [
-      ...Array.from({ length: 51 }, (_, index) => gap({
-        id: index + 1, name: `Title ${String(51 - index).padStart(2, '0')}`, groupName: 'A',
+      ...Array.from({ length: 52 }, (_, index) => gap({
+        id: index + 1, name: `Title ${String(52 - index).padStart(2, '0')}`, groupName: 'A',
       })),
-      gap({ id: 52, name: 'Other collection', groupName: 'B' }),
+      gap({ id: 53, name: 'Other collection', groupName: 'B' }),
     ];
     component.setView('all');
     component.tablePage = 2;
     const names = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.name));
-    expect(names()).toEqual(['Title 01', 'Other collection']);
+    expect(names()).toEqual(['Title 02', 'Title 01', 'Other collection']);
     component.toggleTableSort(component.visibleGroups[0], 'name');
     expect(component.tablePage).toBe(2);
-    expect(names()).toEqual(['Title 51', 'Other collection']);
+    expect(names()).toEqual(['Title 01', 'Title 02', 'Other collection']);
     component.tablePage = 1;
-    expect(names()[0]).toBe('Title 01');
-    expect(names().at(-1)).toBe('Title 50');
+    expect(names()[0]).toBe('Title 52');
+    expect(names().at(-1)).toBe('Title 03');
   });
 
   it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {
