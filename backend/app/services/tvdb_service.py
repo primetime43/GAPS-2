@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Callable
 from contextvars import copy_context
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,6 +12,7 @@ import requests
 
 from app.models.language import normalize_language
 from app.services import config_store, scan_history
+from app.services.redaction import redact_sensitive_text
 from app.services.scan_progress import ScanProgressTracker
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,10 @@ _PREFERENCE_TO_TVDB_LANGUAGE = {
     'pt': 'por', 'ja': 'jpn', 'ko': 'kor', 'zh': 'zho', 'ru': 'rus',
     'nl': 'nld', 'sv': 'swe', 'da': 'dan', 'no': 'nor', 'pl': 'pol',
 }
+
+
+class TvdbScanError(RuntimeError):
+    """Required TheTVDB data could not be retrieved."""
 
 
 class TvdbService:
@@ -207,7 +213,7 @@ class TvdbService:
                     allow_redirects=False,
                 )
             except requests.exceptions.RequestException as e:
-                logger.warning("TheTVDB request to %s failed: %s", path, e)
+                logger.warning("TheTVDB request to %s failed (%s)", path, type(e).__name__)
                 return None
             if 300 <= resp.status_code < 400:
                 logger.warning('TheTVDB returned an unexpected redirect (HTTP %d).', resp.status_code)
@@ -311,6 +317,35 @@ class TvdbService:
 
     # -- TheTVDB lookups (cached) --
 
+    @staticmethod
+    def _response_data(response: requests.Response):
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        return payload.get('data') if isinstance(payload, dict) else None
+
+    def _extended_data(
+        self, path: str, entries_key: str, *, required: bool, params: dict | None = None,
+    ) -> dict | None:
+        response = self._request(path, params=params)
+        if response is None:
+            error = 'no response available'
+        elif response.status_code != 200:
+            error = f'HTTP {response.status_code}'
+        else:
+            data = self._response_data(response)
+            if isinstance(data, dict) and data:
+                entries = data.get(entries_key)
+                if entries is None or (
+                    isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries)
+                ):
+                    return data
+            error = 'invalid response'
+        if required:
+            raise TvdbScanError(error)
+        return None
+
     def _translation(self, path: str) -> dict:
         """Return translated text when available; callers retain base fields."""
         if getattr(self, '_language', 'eng') == 'eng':
@@ -318,12 +353,12 @@ class TvdbService:
         resp = self._request(f'{path}/translations/{self._language}')
         if resp is None or resp.status_code != 200:
             return {}
-        data = (resp.json() or {}).get('data') or {}
+        data = self._response_data(resp)
         if isinstance(data, list):
             data = next((item for item in data if isinstance(item, dict)), {})
         return data if isinstance(data, dict) else {}
 
-    def _get_series_extended(self, series_id: int) -> dict | None:
+    def _get_series_extended(self, series_id: int, *, required: bool = False) -> dict | None:
         """Fetch a series' extended record (metadata + franchise lists), cached.
 
         Returns {name, year, image, slug, lists:[list base dicts]}.
@@ -335,10 +370,11 @@ class TvdbService:
                     and all('score' in lst for lst in cached.get('lists', []))):
                 return cached
 
-        resp = self._request(f'/series/{series_id}/extended', params={'short': 'true'})
-        if resp is None or resp.status_code != 200:
+        data = self._extended_data(
+            f'/series/{series_id}/extended', 'lists', required=required, params={'short': 'true'},
+        )
+        if data is None:
             return None
-        data = (resp.json() or {}).get('data') or {}
         translated = self._translation(f'/series/{series_id}')
         first_aired = data.get('firstAired') or ''
         meta = {
@@ -365,16 +401,15 @@ class TvdbService:
             self._series_cache[series_id] = meta
         return meta
 
-    def _get_list_members(self, list_id: int) -> dict | None:
+    def _get_list_members(self, list_id: int, *, required: bool = False) -> dict | None:
         """Fetch a franchise list's member series IDs (+ list metadata), cached."""
         with self._cache_lock:
             if list_id in self._list_cache:
                 return self._list_cache[list_id]
 
-        resp = self._request(f'/lists/{list_id}/extended')
-        if resp is None or resp.status_code != 200:
+        data = self._extended_data(f'/lists/{list_id}/extended', 'entities', required=required)
+        if data is None:
             return None
-        data = (resp.json() or {}).get('data') or {}
         translated = self._translation(f'/lists/{list_id}')
         series_ids = []
         seen_series = set()
@@ -419,9 +454,18 @@ class TvdbService:
                              if isinstance(s.get('tvdbId'), int)}
         libraries_by_list: dict[int, set[str]] = {}
         relevant_lists: list[dict] = []  # list-base dicts, deduped
+        series_metadata: dict[int, dict | None] = {}
+        failures: list[str] = []
 
         def set_phase(phase: str, total: int) -> None:
             self._scan.update(generation, phase=phase, total=total, processed=0)
+
+        def lookup_result(future, description: str) -> dict | None:
+            try:
+                return future.result()
+            except TvdbScanError as error:
+                failures.append(f'{description} ({error})')
+                return None
 
         # Phase 1: fetch each owned show's extended record (which carries its
         # franchise lists) in parallel. Each phase has its own count, so the
@@ -429,14 +473,21 @@ class TvdbService:
         set_phase('shows', len(series_ids))
         processed = 0
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(self._get_series_extended, sid): sid for sid in series_ids}
+            futures = {ex.submit(self._get_series_extended, sid, required=True): sid for sid in series_ids}
             for fut in as_completed(futures):
                 if superseded():
                     return []
                 processed += 1
-                meta = fut.result()
+                sid = futures[fut]
+                name = id_to_name[sid]
+                libraries = ', '.join(libraries_by_show[sid])
+                label = f'owned show "{name}" (series {sid})' if name else f'owned series {sid}'
+                if libraries:
+                    label += f' in {libraries}'
+                meta = lookup_result(fut, label)
+                series_metadata[sid] = meta
                 self._scan.update(generation, processed=processed,
-                                  current_show=id_to_name.get(futures[fut], ''))
+                                  current_show=name)
                 if not meta:
                     continue
                 for lst in meta.get('lists', []):
@@ -446,7 +497,7 @@ class TvdbService:
                     if list_id not in libraries_by_list:
                         libraries_by_list[list_id] = set()
                         relevant_lists.append(lst)
-                    libraries_by_list[list_id].update(libraries_by_show[futures[fut]])
+                    libraries_by_list[list_id].update(libraries_by_show[sid])
                 self._scan.update(generation, franchises_found=len(relevant_lists))
 
         if superseded():
@@ -457,15 +508,18 @@ class TvdbService:
         processed = 0
         members_by_list: list[tuple[dict, dict]] = []
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(self._get_list_members, lst['id']): lst for lst in relevant_lists}
+            futures = {
+                ex.submit(self._get_list_members, lst['id'], required=True): lst for lst in relevant_lists
+            }
             for fut in as_completed(futures):
                 if superseded():
                     return []
                 processed += 1
-                members = fut.result()
+                lst = futures[fut]
+                members = lookup_result(fut, f'franchise list {lst["id"]}')
                 self._scan.update(generation, processed=processed)
                 if members and len(members.get('series', [])) >= 2:
-                    members_by_list.append((futures[fut], members))
+                    members_by_list.append((lst, members))
 
         # Determine which member series still need metadata (cached ones are free).
         needed: set[int] = set()
@@ -473,42 +527,52 @@ class TvdbService:
             for sid in members.get('series', []):
                 if sid in owned_series_ids and not show_existing:
                     continue
-                needed.add(sid)
+                if sid not in series_metadata:
+                    needed.add(sid)
 
         # Phase 3: prefetch member metadata in parallel.
         set_phase('titles', len(needed))
         processed = 0
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(self._get_series_extended, sid): sid for sid in needed}
+            futures = {ex.submit(self._get_series_extended, sid, required=True): sid for sid in needed}
             for fut in as_completed(futures):
                 if superseded():
                     return []
                 processed += 1
-                fut.result()
+                sid = futures[fut]
+                series_metadata[sid] = lookup_result(fut, f'franchise member series {sid}')
                 self._scan.update(generation, processed=processed)
 
-        # Build gaps from the now-warm cache (no further network calls).
+        if superseded():
+            return []
+        self._save_cache()
+        if failures:
+            examples = '; '.join(sorted(failures)[:5])
+            count = len(failures)
+            raise TvdbScanError(redact_sensitive_text(
+                f'TheTVDB scan incomplete. Failed lookups: {count}. {examples}.'
+            ))
+
+        # Build gaps from the records verified by this scan.
         gaps: list[dict] = []
-        for lst, _members in members_by_list:
+        for lst, members in members_by_list:
             libraries = sorted(libraries_by_list[lst['id']])
-            for gap in self._collect_list_gaps(lst, owned_series_ids, show_existing):
+            for gap in self._collect_list_gaps(lst, members, owned_series_ids, show_existing, series_metadata.get):
                 gap['libraries'] = libraries
                 gaps.append(gap)
 
-        self._save_cache()
         gaps.sort(key=lambda g: (g['franchiseName'], str(g['year'])))
         return gaps
 
+    @staticmethod
     def _collect_list_gaps(
-        self,
         lst: dict,
+        members: dict,
         owned_series_ids: set[int],
         show_existing: bool,
+        lookup_series: Callable[[int], dict | None],
     ) -> list[dict]:
         """Build gap entries for a single franchise list's members."""
-        members = self._get_list_members(lst['id'])
-        if not members:
-            return []
         member_ids = members.get('series', [])
         if len(member_ids) < 2:
             return []  # nothing can be "missing" from a single-entry list
@@ -518,7 +582,7 @@ class TvdbService:
             is_owned = sid in owned_series_ids
             if is_owned and not show_existing:
                 continue
-            meta = self._get_series_extended(sid)
+            meta = lookup_series(sid)
             if not meta:
                 continue
             out.append({
@@ -591,7 +655,11 @@ class TvdbService:
             if member_list_id in seen_lists:
                 continue
             seen_lists.add(member_list_id)
-            gaps.extend(self._collect_list_gaps(lst, owned_series_ids, show_existing))
+            members = self._get_list_members(member_list_id)
+            if members:
+                gaps.extend(self._collect_list_gaps(
+                    lst, members, owned_series_ids, show_existing, self._get_series_extended,
+                ))
 
         self._save_cache()
         gaps.sort(key=lambda g: (g['franchiseName'], str(g['year'])))
@@ -715,7 +783,10 @@ class TvdbService:
         except Exception as e:
             if not self._scan.fail(generation, str(e)):
                 return
-            logger.exception("TVDB scan failed")
+            if isinstance(e, TvdbScanError):
+                logger.warning("%s", e)
+            else:
+                logger.exception("TVDB scan failed")
             scan_history.record(
                 media_type='tv',
                 libraries=libraries,

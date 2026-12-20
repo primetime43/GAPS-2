@@ -13,6 +13,7 @@ from app.services.media_servers import (
 )
 from app.services.redaction import redact_sensitive_text, redact_text_field
 from app.services.tv_completeness import CompletenessError
+from app.services.tvdb_service import TvdbScanError
 
 logger = logging.getLogger(__name__)
 
@@ -385,7 +386,10 @@ class ScheduleService:
                 len(missing), franchises, label, media_type='tv'
             )
         except Exception as e:
-            logger.exception("Scheduled TV scan crashed unexpectedly")
+            if isinstance(e, TvdbScanError):
+                logger.warning("Scheduled TV scan failed for %s: %s", library_names, e)
+            else:
+                logger.exception("Scheduled TV scan crashed unexpectedly")
             self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(e), media_type='tv', provider=locals().get('provider'))
 
     # -- Run history --
