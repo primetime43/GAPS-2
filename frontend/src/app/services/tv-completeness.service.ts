@@ -49,6 +49,7 @@ export interface CompletenessStatus {
     libraries: string[];
     checkedCount: number;
     uncheckedCount: number;
+    uncheckedDetails?: string[];
     incompleteCount: number;
     completedAt: string;
     includesOwnedEpisodes?: boolean;

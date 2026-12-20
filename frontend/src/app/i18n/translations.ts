@@ -505,6 +505,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'tvCompleteness.showsChecked2': { en: 'shows checked.', fr: 'séries vérifiées.' },
   'tvCompleteness.showCouldNotBeChecked': { en: 'show could not be checked.', fr: 'série n’a pas pu être vérifiée.' },
   'tvCompleteness.showsCouldNotBeChecked': { en: 'shows could not be checked.', fr: 'séries n’ont pas pu être vérifiées.' },
+  'tvCompleteness.tmdbLookupDetails': { en: 'TMDB lookup details', fr: 'Détails des recherches TMDB' },
   'tvCompleteness.results': { en: 'Results', fr: 'Résultats' },
   'tvCompleteness.exclusions': { en: 'Exclusions', fr: 'Exclusions' },
   'tvCompleteness.excluded': { en: 'Excluded', fr: 'Exclus' },

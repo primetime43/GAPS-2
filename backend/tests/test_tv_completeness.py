@@ -1,7 +1,9 @@
+import tempfile
 import unittest
 from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
+import requests
 from flask import Flask
 
 from app.blueprints.tv_completeness import tv_completeness_bp
@@ -10,7 +12,7 @@ from app.services.notification_service import NotificationService
 from app.services.plex_service import PlexService
 from app.services.schedule_service import ScheduleService
 from app.services.tv_completeness import TvCompletenessService, server_scope
-from app.services.tmdb_service import TmdbService
+from app.services.tmdb_service import TmdbEpisodeMetadataError, TmdbService
 
 
 class TvCompletenessTests(unittest.TestCase):
@@ -49,6 +51,31 @@ class TvCompletenessTests(unittest.TestCase):
             ({'one': {(1, 1)}}, None), ({'two': {(1, 2), (2, 1)}}, None),
         ]
         return self.service.run_scheduled('jellyfin', self.media, self.active, ['TV', 'Archive'])
+
+    @staticmethod
+    def response(status=200, data=None, headers=None):
+        return Mock(status_code=status, headers=headers or {}, **{'json.return_value': data})
+
+    def make_tmdb(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with patch('app.services.config_store.data_dir', return_value=folder.name):
+            tmdb = TmdbService('https://tmdb.invalid', 'https://images.invalid')
+        tmdb._api_key = 'test-key'
+        tmdb._session.close()
+        tmdb._session = Mock()
+        return tmdb
+
+    def prepare_episode_scan(self, fetch):
+        tmdb = self.make_tmdb()
+        tmdb._session.get.side_effect = fetch
+        self.service = TvCompletenessService(tmdb)
+        self.media.get_shows.side_effect = lambda library, **_: ([
+            {'name': f'Show {number}', 'tmdbId': number, 'serverId': str(number)}
+            for number in ({'TV': [1, 2, 3], 'Archive': [2]}[library])
+        ], None)
+        self.media.get_library_episodes.return_value = ({}, None)
+        return tmdb
 
     def test_dated_episodes_library_inventory_and_unique_count(self):
         result, error = self.scan()
@@ -120,6 +147,116 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Could not load shows', error)
         self.assertEqual(self.service.status(self.scope)['result'], result)
 
+    def test_manual_season_failure_skips_only_that_show_and_rechecks_it_next_scan(self):
+        failure = self.response(404)
+
+        def fetch(url, **_):
+            if url.endswith('/tv/2/season/1') and failure is not None:
+                return failure
+            if '/season/' in url:
+                return self.response(data={'episodes': [{'episode_number': 1, 'air_date': '2020-01-01'}]})
+            return self.response(data={'seasons': [{'season_number': 1}]})
+
+        self.prepare_episode_scan(fetch)
+        libraries = ['TV', 'Archive']
+        with patch('app.services.tv_completeness.threading.Thread') as worker:
+            self.service.start('jellyfin', self.media, self.active, libraries)
+        job = worker.call_args.kwargs
+        job['target'](*job['args'])
+        status = self.service.status(self.scope)
+        self.assertIsNone(status['error'])
+        result = status['result']
+        self.assertEqual(result['checkedCount'], 2)
+        self.assertEqual(result['uncheckedCount'], 1)
+        self.assertEqual([show['tmdbId'] for show in result['shows']], [1, 3])
+        self.assertEqual(result['uncheckedDetails'], ['Show 2 (TMDB 2) · TV, Archive · Season 1 · HTTP 404'])
+
+        failure = None
+        result, error = self.service.run_scheduled('jellyfin', self.media, self.active, libraries)
+        self.assertIsNone(error)
+        self.assertEqual(result['checkedCount'], 3)
+        self.assertEqual(result['uncheckedCount'], 0)
+        self.assertEqual([show['library'] for show in result['shows'] if show['tmdbId'] == 2], ['Archive', 'TV'])
+
+    def test_scheduled_scan_retries_transient_failures_and_preserves_good_results(self):
+        def fetch(url, **_):
+            if url.endswith('/tv/1'):
+                raise requests.Timeout('https://tmdb.invalid/tv/1?api_key=test-key')
+            if url.endswith('/tv/2/season/1'):
+                return self.response(503)
+            if '/season/' in url:
+                return self.response(data={'episodes': [{'episode_number': 1, 'air_date': '2020-01-01'}]})
+            return self.response(data={'seasons': [{'season_number': 1}]})
+
+        tmdb = self.prepare_episode_scan(fetch)
+        app = Flask(__name__)
+        app.jellyfin_service = self.media
+        app.tv_completeness_service = self.service
+        app.notification_service = Mock()
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = app
+        scheduler._record_last_run = Mock()
+        with patch('app.services.tmdb_service.time.sleep'):
+            scheduler._run_episode_scan(['TV', 'Archive'], 'jellyfin')
+
+        result = self.service.status(self.scope)['result']
+        self.assertEqual([show['tmdbId'] for show in result['shows']], [3])
+        self.assertEqual(result['uncheckedCount'], 2)
+        self.assertEqual(result['uncheckedDetails'], [
+            'Show 1 (TMDB 1) · TV · TMDB request timed out',
+            'Show 2 (TMDB 2) · TV, Archive · Season 1 · HTTP 503',
+        ])
+        requests_made = [call.args[0] for call in tmdb._session.get.call_args_list]
+        self.assertEqual(requests_made.count('https://tmdb.invalid/tv/1'), 2)
+        self.assertEqual(requests_made.count('https://tmdb.invalid/tv/2/season/1'), 2)
+        app.notification_service.email_tv_completeness.assert_called_once_with(1, 2, 'TV, Archive')
+
+    def test_missing_show_and_invalid_season_are_both_counted_as_unchecked(self):
+        def fetch(url, **_):
+            if url.endswith('/tv/1'):
+                return self.response(404)
+            if url.endswith('/tv/2/season/1'):
+                return self.response(data={'episodes': None})
+            if '/season/' in url:
+                return self.response(data={'episodes': []})
+            return self.response(data={'seasons': [{'season_number': 1}]})
+
+        self.prepare_episode_scan(fetch)
+        result, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
+        self.assertIsNone(error)
+        self.assertEqual(result['checkedCount'], 1)
+        self.assertEqual(result['uncheckedCount'], 2)
+        self.assertEqual(result['shows'], [])
+        self.assertIn('Show 1 (TMDB 1) · TV · HTTP 404', result['uncheckedDetails'])
+        self.assertIn('Show 2 (TMDB 2) · TV · Season 1 · Invalid TMDB episode list', result['uncheckedDetails'])
+
+    def test_global_provider_failure_keeps_last_successful_results(self):
+        tmdb = self.prepare_episode_scan(lambda *_, **__: self.response(data={'seasons': []}))
+        libraries = ['TV', 'Archive']
+        prior, error = self.service.run_scheduled('jellyfin', self.media, self.active, libraries)
+        self.assertIsNone(error)
+        for status, detail in ((503, 'could not verify any shows'), (401, 'HTTP 401')):
+            with self.subTest(status=status), patch('app.services.tmdb_service.time.sleep'):
+                tmdb._session.get.side_effect = None
+                tmdb._session.get.return_value = self.response(status)
+                result, error = self.service.run_scheduled('jellyfin', self.media, self.active, libraries)
+                self.assertIsNone(result)
+                self.assertIn(detail, error)
+                self.assertEqual(self.service.status(self.scope)['result'], prior)
+
+    def test_episode_metadata_respects_retry_after(self):
+        tmdb = self.make_tmdb()
+        episodes = [{'episode_number': 1}]
+        tmdb._session.get.side_effect = [
+            self.response(429, headers={'Retry-After': '0'}), self.response(data={'episodes': episodes}),
+            self.response(429, headers={'Retry-After': '120'}),
+        ]
+        self.assertEqual(tmdb.get_tv_season_episodes(42, 1), episodes)
+        for season in (2, 3):
+            with self.assertRaisesRegex(TmdbEpisodeMetadataError, 'HTTP 429'):
+                tmdb.get_tv_season_episodes(42, season)
+        self.assertEqual(tmdb._session.get.call_count, 3)
+
     def test_unnumbered_server_episodes_do_not_create_false_gaps(self):
         self.media.get_shows.return_value = ([{'name': 'Series', 'tmdbId': 42, 'serverId': 'one'}], None)
         self.media.get_library_episodes.return_value = ({'one': None}, None)
@@ -185,9 +322,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Shows that could not be checked: 1', notify.call_args.args[2])
 
     def test_tmdb_episode_metadata_uses_preferred_language_and_original_fallback(self):
-        tmdb = TmdbService.__new__(TmdbService)
-        tmdb._base_url = 'https://api.themoviedb.org/3'
-        tmdb._api_key = 'key'
+        tmdb = self.make_tmdb()
         tmdb._language = 'fr'
         localized = Mock(status_code=200)
         localized.raise_for_status = Mock()

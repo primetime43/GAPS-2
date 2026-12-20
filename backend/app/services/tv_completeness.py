@@ -5,6 +5,8 @@ from datetime import date, datetime, timezone
 
 from app.services import config_store
 from app.services.media_servers import server_scope
+from app.services.redaction import redact_sensitive_text
+from app.services.tmdb_service import TmdbEpisodeMetadataError
 
 logger = logging.getLogger(__name__)
 RESULTS_KEY = 'tv_completeness_results'
@@ -209,21 +211,33 @@ class TvCompletenessService:
                 record['owned'].update(owned)
 
         today = date.today()
+        unchecked_details = []
+        first_technical_failure = None
         with self._lock:
             self._progress[scope] = {'processed': 0, 'total': len(inventory), 'currentShow': ''}
         with ThreadPoolExecutor(max_workers=5) as pool:
             catalog = pool.map(lambda tmdb_id: self._aired_catalog(tmdb_id, today), inventory)
             missing = []
             checked = 0
-            for processed, ((tmdb_id, records), metadata) in enumerate(zip(inventory.items(), catalog), 1):
+            for processed, ((tmdb_id, records), (metadata, failure, season)) in enumerate(
+                zip(inventory.items(), catalog), 1,
+            ):
+                name = next(iter(records.values()))['name']
                 with self._lock:
                     self._progress[scope] = {
                         'processed': processed,
                         'total': len(inventory),
-                        'currentShow': next(iter(records.values()))['name'],
+                        'currentShow': name,
                     }
                 if metadata is None:
                     unchecked.add(tmdb_id)
+                    detail = f'{name} (TMDB {tmdb_id}) · {", ".join(records)}'
+                    if season is not None:
+                        detail += f' · Season {season}'
+                    detail = redact_sensitive_text(f'{detail} · {failure}')
+                    unchecked_details.append(detail)
+                    if failure.status != 404 and first_technical_failure is None:
+                        first_technical_failure = detail
                     continue
                 checked += 1
                 seasons = metadata['seasons']
@@ -235,27 +249,33 @@ class TvCompletenessService:
                                         'seasons': episode_seasons})
         if media.get_active_server() is not active:
             raise CompletenessError('The media server connection changed during the scan. Run it again.')
+        if not checked and first_technical_failure:
+            raise CompletenessError(f'TMDB could not verify any shows. {first_technical_failure}')
         return {
             'libraries': libraries,
             'checkedCount': checked,
             'uncheckedCount': len(unchecked),
+            'uncheckedDetails': unchecked_details,
             'completedAt': datetime.now(timezone.utc).isoformat(),
             'includesOwnedEpisodes': True,
             'shows': sorted(missing, key=lambda show: (show['name'].casefold(), show['library'])),
         }
 
     def _aired_catalog(self, tmdb_id, today):
-        metadata = self._tmdb.get_tv_scan_metadata(tmdb_id)
-        if metadata is None:
-            return None
-        return {
-            'name': metadata.get('name') or '',
-            'posterUrl': metadata['posterUrl'],
-            'seasons': {
-                season: list(aired_episodes(self._tmdb.get_tv_season_episodes(tmdb_id, season), today))
-                for season in metadata['seasons']
-            },
-        }
+        season = None
+        try:
+            metadata = self._tmdb.get_tv_scan_metadata(tmdb_id)
+            if metadata is None:
+                return None, TmdbEpisodeMetadataError('HTTP 404', 404), None
+            seasons = {}
+            for season in metadata['seasons']:
+                episodes = self._tmdb.get_tv_season_episodes(tmdb_id, season)
+                seasons[season] = list(aired_episodes(episodes, today))
+        except TmdbEpisodeMetadataError as error:
+            if error.status in (401, 403):
+                raise CompletenessError(f'TMDB denied the episode scan ({error}). Check the TMDB configuration.') from None
+            return None, error, season
+        return {**metadata, 'seasons': seasons}, None, None
 
     @staticmethod
     def _episode_seasons(seasons, owned):

@@ -7,6 +7,7 @@ from contextvars import copy_context
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 import requests
 
 from app.models.language import normalize_language
@@ -51,10 +52,17 @@ _EXTERNAL_ID_WORKERS = 16
 # trend, so cache the derived suggestions for a day. In-memory only, so a restart
 # refetches regardless.
 _POPULAR_CACHE_TTL_SECONDS = 24 * 60 * 60
+_EPISODE_RETRY_WAIT_LIMIT = 10
 
 
 class TmdbMovieLookupError(RuntimeError):
     """TMDB could not provide a usable answer for a movie collection scan."""
+
+
+class TmdbEpisodeMetadataError(RuntimeError):
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class TmdbService:
@@ -68,6 +76,8 @@ class TmdbService:
         self._session = requests.Session()
         _adapter = requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=_EXTERNAL_ID_WORKERS)
         self._session.mount('https://', _adapter)  # TMDB is HTTPS-only
+        self._episode_rate_limit_lock = threading.Lock()
+        self._episode_retry_at = 0.0
         self._api_key: str | None = config_store.get('tmdb_api_key')
         # Preference-derived scan settings (language + quality filter). Loaded
         # here and refreshed via reload_preferences() when the user saves.
@@ -1356,10 +1366,18 @@ class TmdbService:
         series = self._get_tv_metadata(f'/tv/{series_id}', allow_missing=True)
         if series is None:
             return None
+        seasons = series.get('seasons')
+        if not isinstance(seasons, list) or any(
+            not isinstance(season, dict) or type(season.get('season_number')) is not int for season in seasons
+        ):
+            raise TmdbEpisodeMetadataError('Invalid TMDB season list')
+        name = series.get('name') or series.get('original_name') or ''
+        if not isinstance(name, str):
+            raise TmdbEpisodeMetadataError('Invalid TMDB show name')
         poster = series.get('poster_path')
         return {
-            'name': series.get('name') or series.get('original_name') or '',
-            'seasons': sorted({season['season_number'] for season in series['seasons']}),
+            'name': name,
+            'seasons': sorted({season['season_number'] for season in seasons}),
             'posterUrl': f'{self._image_base_url}{poster}' if poster else None,
         }
 
@@ -1368,19 +1386,75 @@ class TmdbService:
         return metadata['seasons'] if metadata else None
 
     def get_tv_season_episodes(self, series_id: int, season_number: int) -> list[dict]:
-        return self._get_tv_metadata(f'/tv/{series_id}/season/{season_number}')['episodes']
+        data = self._get_tv_metadata(f'/tv/{series_id}/season/{season_number}')
+        episodes = data.get('episodes')
+        if not isinstance(episodes, list) or any(not isinstance(episode, dict) for episode in episodes):
+            raise TmdbEpisodeMetadataError('Invalid TMDB episode list')
+        return episodes
+
+    @staticmethod
+    def _episode_retry_delay(retry_after: str | None) -> float:
+        if retry_after:
+            try:
+                return max(0, float(int(retry_after)))
+            except (ValueError, OverflowError):
+                try:
+                    retry_at = parsedate_to_datetime(retry_after)
+                    return max(0, retry_at.timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        return 1
+
+    def _wait_for_episode_rate_limit(self) -> None:
+        while True:
+            with self._episode_rate_limit_lock:
+                delay = self._episode_retry_at - time.monotonic()
+            if delay <= 0:
+                return
+            if delay > _EPISODE_RETRY_WAIT_LIMIT:
+                raise TmdbEpisodeMetadataError('HTTP 429', 429)
+            time.sleep(delay)
+
+    def _request_episode_metadata(self, path: str, params: dict, *, allow_missing: bool = False) -> dict | None:
+        for attempt in range(2):
+            self._wait_for_episode_rate_limit()
+            try:
+                response = self._session.get(f'{self._base_url}{path}', params=params, timeout=10)
+            except requests.Timeout:
+                if attempt:
+                    raise TmdbEpisodeMetadataError('TMDB request timed out') from None
+                time.sleep(1)
+                continue
+            except requests.RequestException:
+                raise TmdbEpisodeMetadataError('Could not reach TMDB') from None
+
+            status = response.status_code
+            if status == 429:
+                delay = self._episode_retry_delay(response.headers.get('Retry-After'))
+                with self._episode_rate_limit_lock:
+                    self._episode_retry_at = max(self._episode_retry_at, time.monotonic() + delay)
+                if not attempt:
+                    continue
+            elif 500 <= status < 600 and not attempt:
+                time.sleep(1)
+                continue
+            if status == 404 and allow_missing:
+                return None
+            if status != 200:
+                raise TmdbEpisodeMetadataError(f'HTTP {status}', status)
+            try:
+                data = response.json()
+            except ValueError:
+                raise TmdbEpisodeMetadataError('Invalid TMDB metadata response') from None
+            if not isinstance(data, dict):
+                raise TmdbEpisodeMetadataError('Invalid TMDB metadata response')
+            return data
 
     def _get_tv_metadata(self, path: str, *, allow_missing: bool = False) -> dict | None:
-        response = self._session.get(
-            f'{self._base_url}{path}',
-            params={'api_key': self.api_key, 'language': self._language},
-            timeout=10,
+        localized = self._request_episode_metadata(
+            path, {'api_key': self.api_key, 'language': self._language}, allow_missing=allow_missing,
         )
-        if allow_missing and response.status_code == 404:
-            return None
-        response.raise_for_status()
-        localized = response.json()
-        if self._language == 'en':
+        if localized is None or self._language == 'en':
             return localized
 
         # TMDB can return a translated record with individual text fields left
@@ -1403,11 +1477,10 @@ class TmdbService:
         localized_keys = [key for key in ('name', 'overview', 'episodes') if key in localized]
         if not any(missing_text(localized.get(key)) for key in localized_keys):
             return localized
-        fallback = self._session.get(
-            f'{self._base_url}{path}', params={'api_key': self.api_key}, timeout=10,
-        )
-        fallback.raise_for_status()
-        original = fallback.json()
+        try:
+            original = self._request_episode_metadata(path, {'api_key': self.api_key})
+        except TmdbEpisodeMetadataError:
+            return localized
         for key in ('name', 'overview'):
             if missing_text(localized.get(key)):
                 localized[key] = original.get(key)

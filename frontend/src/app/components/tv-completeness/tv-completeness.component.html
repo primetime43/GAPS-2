@@ -78,6 +78,16 @@
                   {{ result.uncheckedCount | number }} {{ (result.uncheckedCount === 1 ? 'tvCompleteness.showCouldNotBeChecked' : 'tvCompleteness.showsCouldNotBeChecked') | translate }}
                 }
               </p>
+              @if (result.uncheckedDetails?.length) {
+                <details class="text-muted small">
+                  <summary>{{ 'tvCompleteness.tmdbLookupDetails' | translate }}</summary>
+                  <ul class="mb-0">
+                    @for (detail of result.uncheckedDetails; track detail) {
+                      <li>{{ detail }}</li>
+                    }
+                  </ul>
+                </details>
+              }
             }
           </div>
           <div class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
