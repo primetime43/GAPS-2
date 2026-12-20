@@ -328,6 +328,14 @@
   overflow-wrap: anywhere;
 }
 
+.collection-table-sort-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem .65rem;
+  padding: .5rem .75rem;
+}
+
 .collection-table-count {
   color: #b5b5b5;
   font-size: .75rem;

@@ -357,11 +357,11 @@
         {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
       </p>
       <div [class.collection-stack-grid]="resultView === 'cards'">
-        <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByGroupName" class="collection-group"
+        <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByResultGroup" class="collection-group"
           [class.collection-table-group]="resultView === 'table'"
           [class.collection-stack-tile]="resultView === 'cards'"
           [class.collection-stack-expanded]="resultView === 'cards' && isGroupOpen(group)">
-          @let groupOpen = isGroupOpen(group);
+          @let groupOpen = globalTableSort || isGroupOpen(group);
           @let compactStack = resultView === 'cards' && !groupOpen;
           @let fullGroup = fullGroupOf(group);
           @let countLabel = sortBy === 'missingCount'
@@ -389,7 +389,14 @@
           @if (!compactStack) {
             <div class="collection-heading" [class.mb-2]="resultView === 'cards'">
               <h6 class="collection-name mb-0" [class.collection-table-heading]="resultView === 'table'">
-                @if (resultView === 'table') {
+                @if (globalTableSort) {
+                  <span class="collection-table-sort-heading">
+                    <span class="collection-table-title">{{ group.name }}</span>
+                    <span class="collection-table-count">
+                      {{ (group.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (group.gaps.length | number) } }}
+                    </span>
+                  </span>
+                } @else if (resultView === 'table') {
                   <button type="button" class="collection-table-toggle" [attr.aria-expanded]="groupOpen"
                     [attr.aria-controls]="'result-table-' + groupIndex" [attr.aria-label]="groupAction"
                     [attr.aria-describedby]="'result-table-count-' + groupIndex" (click)="toggleGroup(group)">

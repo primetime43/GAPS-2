@@ -981,6 +981,74 @@ describe('RecommendedComponent', () => {
     expect(ids()).toEqual([104]);
   });
 
+  it('sorts movie tables by title across collections while retaining separate tables and group actions', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'Alpha', groupName: 'A' }),
+      gap({ id: 2, name: 'Zulu', groupName: 'A' }),
+      gap({ id: 3, name: 'Bravo', groupName: 'B' }),
+    ];
+    component.setView('all');
+    component.sortDirection = 'asc';
+    component.setResultSort('name');
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const tableTitles = () => Array.from(page.querySelectorAll('.result-table tbody th'), cell => cell.textContent!.trim());
+    expect(tableTitles()).toEqual(['Alpha', 'Bravo', 'Zulu']);
+    expect(page.querySelectorAll('.result-table').length).toBe(3);
+    expect(Array.from(page.querySelectorAll('.collection-table-title'), title => title.textContent)).toEqual(['A', 'B', 'A']);
+
+    component.sortDirection = 'desc';
+    component.onResultFilterChange();
+    fixture.detectChanges();
+    expect(tableTitles()).toEqual(['Zulu', 'Bravo', 'Alpha']);
+
+    component.setResultView('cards');
+    expect(component.visibleGroups.map(group => group.gaps.map(item => item.name))).toEqual([['Zulu', 'Alpha'], ['Bravo']]);
+    component.setResultView('table');
+    fixture.detectChanges();
+    recommendationService.addIgnoredBulk.and.returnValue(of({}));
+    page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+    expect(recommendationService.addIgnoredBulk).toHaveBeenCalledOnceWith([2, 1]);
+    fixture.detectChanges();
+    expect(tableTitles()).toEqual(['Bravo']);
+
+    component.displayExclusions();
+    fixture.detectChanges();
+    expect(tableTitles()).toEqual(['Zulu', 'Alpha']);
+    expect(page.querySelectorAll('.result-table').length).toBe(1);
+  });
+
+  it('paginates a global TV year sort and keeps unknown years last in both directions', () => {
+    component.setMediaType('tv', false);
+    component.setResultView('table');
+    component.allGaps = [
+      ...Array.from({ length: 49 }, (_, index) => gap({
+        id: index + 1, name: `Early ${index + 1}`, year: 2000, groupName: 'A',
+      })),
+      gap({ id: 51, name: 'Late', year: 2020, groupName: 'A' }),
+      gap({ id: 50, name: 'Middle', year: 2010, groupName: 'B' }),
+      gap({ id: 52, name: 'Unknown', year: 'N/A', groupName: 'B' }),
+    ];
+    component.setView('all');
+    component.sortDirection = 'asc';
+    component.setResultSort('year');
+    const visible = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.id));
+    expect(component.resultEntryCount).toBe(52);
+    expect(visible()).toEqual(Array.from({ length: 50 }, (_, index) => index + 1));
+    component.tablePage = 2;
+    expect(visible()).toEqual([51, 52]);
+
+    component.sortDirection = 'desc';
+    component.onResultFilterChange();
+    expect(visible().slice(0, 2)).toEqual([51, 50]);
+    component.tablePage = 2;
+    expect(visible()).toEqual([49, 52]);
+  });
+
   it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {
     component.setResultView('table');
     component.allGaps = Array.from({ length: 102 }, (_, index) =>

@@ -40,6 +40,7 @@ interface BrowseItem {
 interface GapGroup {
   name: string;
   gaps: Gap[];
+  firstPosition?: number;
 }
 
 interface CompletedScan {
@@ -194,8 +195,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return item.tmdbId ?? `${item.name}|${item.year}`;
   }
 
-  trackByGroupName(_index: number, group: GapGroup): string {
-    return group.name;
+  trackByResultGroup(_index: number, group: GapGroup): string | number {
+    return group.firstPosition ?? group.name;
   }
 
   trackByGapId(_index: number, gap: Gap): number {
@@ -244,6 +245,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Memoized windowed view of filteredGroups capped at renderLimit cards.
   // filteredGroups is only ever reassigned, so a reference + limit check lets us
   // skip recomputing the window every change-detection cycle.
+  private sortedTableGroups: GapGroup[] = [];
   private _visibleRef: GapGroup[] | null = null;
   private _visibleLimit = -1;
   private _visibleOffset = -1;
@@ -252,15 +254,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   get visibleGroups(): GapGroup[] {
     const table = this.resultView === 'table';
+    const groups = this.globalTableSort && this.filteredGroups.length ? this.sortedTableGroups : this.filteredGroups;
     const offset = table ? (this.tablePage - 1) * this.tablePageSize : 0;
     const limit = offset + (table ? this.tablePageSize : this.renderLimit);
-    if (this.filteredGroups !== this._visibleRef || offset !== this._visibleOffset || limit !== this._visibleLimit) {
-      this._visibleRef = this.filteredGroups;
+    if (groups !== this._visibleRef || offset !== this._visibleOffset || limit !== this._visibleLimit) {
+      this._visibleRef = groups;
       this._visibleOffset = offset;
       this._visibleLimit = limit;
       const out: GapGroup[] = [];
       let start = 0;
-      for (const group of this.filteredGroups) {
+      for (const group of groups) {
         if (start >= limit) break;
         const end = start + group.gaps.length;
         if (end > offset) {
@@ -274,6 +277,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this._hasMore = limit < this.resultEntryCount;
     }
     return this._visibleGroups;
+  }
+
+  get globalTableSort(): boolean {
+    return this.resultView === 'table' && (this.sortBy === 'name' || this.sortBy === 'year');
   }
 
   get hasMoreToRender(): boolean {
@@ -1774,12 +1781,27 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.filteredGroups.map(group => group.gaps[0]), titleSort, this.ratingSource, this.sortDirection,
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
+    this.sortedTableGroups = titleSort === 'name' || titleSort === 'year' ? this.groupSortedTableRows(filtered) : [];
     this.renderLimit = this.RENDER_CHUNK;
     this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
     this.tablePage = resetPage ? 1 : Math.min(this.tablePage, Math.max(1, Math.ceil(this.resultEntryCount / this.tablePageSize)));
     this.loadDownloaderStatusForResults();
     // The loader checks both the display toggle and the chosen rating source.
     if (!this.imdbRatings.error) this.loadImdbRatings();
+  }
+
+  private groupSortedTableRows(sortedRows: Gap[]): GapGroup[] {
+    const visible = new Set(this.filteredGroups.flatMap(group => group.gaps));
+    const groups: GapGroup[] = [];
+    // Each consecutive set of rows from one collection has a separate table.
+    // The same collection can appear again later in the sorted order.
+    for (const [position, gap] of sortedRows.entries()) {
+      if (!visible.has(gap)) continue;
+      const previous = groups.at(-1);
+      if (previous?.name === gap.groupName) previous.gaps.push(gap);
+      else groups.push({ name: gap.groupName, gaps: [gap], firstPosition: position });
+    }
+    return groups;
   }
 
   private loadResultView(type: MediaType): ResultView {
