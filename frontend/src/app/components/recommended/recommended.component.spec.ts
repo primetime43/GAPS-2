@@ -319,8 +319,13 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     fixture.detectChanges();
     await fixture.whenStable();
-    const toolbar = fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])');
-    const sort = toolbar.querySelector('.result-sort');
+    const toolbar: HTMLElement = fixture.nativeElement.querySelector('app-discovery-header:not([section="intro"])');
+    const sort = toolbar.querySelector<HTMLSelectElement>('.result-sort')!;
+    const sortLabel = toolbar.querySelector<HTMLLabelElement>('label[for="' + sort.id + '"]')!;
+    expect(sortLabel.textContent?.trim()).toBe('Sort by');
+    expect(sortLabel.control).toBe(sort);
+    expect(Array.from(sort.options).filter(option => !option.disabled).map(option => option.text)).toContain('Title');
+    expect(Array.from(sort.options).filter(option => !option.disabled).map(option => option.text)).toContain('Year');
     sort.value = 'year';
     sort.dispatchEvent(new Event('change'));
     expect(component.sortBy).toBe('year');
@@ -328,10 +333,10 @@ describe('RecommendedComponent', () => {
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortBy: 'year' }) });
     fixture.detectChanges();
     await fixture.whenStable();
-    toolbar.querySelector('button.result-direction').click();
+    toolbar.querySelector<HTMLButtonElement>('button.result-direction')!.click();
     expect(component.filteredGroups[0].name).toBe('A');
     expect(preferencesService.save).toHaveBeenCalledWith({ missingFilters: jasmine.objectContaining({ sortDirection: 'asc' }) });
-    const search = toolbar.querySelector('.result-controls input');
+    const search = toolbar.querySelector<HTMLInputElement>('.result-controls input')!;
     search.value = 'Older';
     search.dispatchEvent(new Event('input'));
     expect(component.filteredGroups.map(g => g.name)).toEqual(['A']);
@@ -980,6 +985,10 @@ describe('RecommendedComponent', () => {
     component.applyFilter();
     expect(component.tablePage).toBe(1);
     expect(ids()).toEqual([104]);
+    fixture.detectChanges();
+    expect(picker.disabled).toBeTrue();
+    expect(getComputedStyle(picker).backgroundColor).toBe('rgb(38, 38, 38)');
+    expect(getComputedStyle(picker).color).toBe('rgb(181, 181, 181)');
   });
 
   it('sorts movie tables by title across collections while retaining separate tables and group actions', () => {

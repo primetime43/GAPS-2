@@ -107,6 +107,11 @@ hr.thin {
   border: 1px solid #444;
   color: #fff;
 
+  &:disabled {
+    background-color: #262626;
+    color: #b5b5b5;
+  }
+
   &:focus {
     background-color: #333;
     border-color: #00bc8c;

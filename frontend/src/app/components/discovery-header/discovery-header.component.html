@@ -65,8 +65,11 @@
   <div *ngIf="!loading" class="result-controls d-flex align-items-center gap-2 mb-3">
     <input class="form-control dark-input" type="text" [placeholder]="searchPlaceholder | translate"
            [attr.aria-label]="searchPlaceholder | translate" [ngModel]="search" (ngModelChange)="searchChange.emit($event)">
-    <div class="result-order d-flex gap-2">
-      <select class="form-select dark-select result-sort" [attr.aria-label]="'discovery.sortResults' | translate"
+    <div class="result-order d-flex gap-2" data-bs-theme="dark">
+      <label class="align-self-center small text-muted text-nowrap" [for]="idPrefix + 'SortBy'">
+        {{ 'discovery.sortResults' | translate }}
+      </label>
+      <select class="form-select dark-select result-sort" [id]="idPrefix + 'SortBy'"
               [ngModel]="sortBy" (ngModelChange)="sortByChange.emit($event)">
         @for (option of alphabeticalSortOptions; track option.value) {
           <option [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ option.label }}</option>

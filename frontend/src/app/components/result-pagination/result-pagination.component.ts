@@ -10,7 +10,7 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
         <span class="text-muted small" aria-live="polite">
           {{ 'pagination.range' | translate:{ first: firstEntry(), last: lastEntry(), total: total() } }}
         </span>
-        <div class="btn-group btn-group-sm" role="group" [attr.aria-label]="'pagination.controls' | translate">
+        <div class="btn-group btn-group-sm" data-bs-theme="dark" role="group" [attr.aria-label]="'pagination.controls' | translate">
           <button type="button" class="btn btn-outline-light" [title]="'pagination.first' | translate"
                   [attr.aria-label]="'pagination.first' | translate" [disabled]="page() === 1" (click)="pageChange.emit(1)">«</button>
           <button type="button" class="btn btn-outline-light" [title]="'pagination.previous' | translate"

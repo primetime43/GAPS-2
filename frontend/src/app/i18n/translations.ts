@@ -191,7 +191,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'discovery.back': { en: 'Back', fr: 'Retour' },
   'discovery.mediaType': { en: 'Media type', fr: 'Type de média' },
   'discovery.ownedOrMissing': { en: 'Owned or missing', fr: 'Possédés ou manquants' },
-  'discovery.sortResults': { en: 'Sort results', fr: 'Trier les résultats' },
+  'discovery.sortResults': { en: 'Sort by', fr: 'Trier par' },
   'discovery.reverseSort': { en: '{{current}}. Switch to {{next}}.', fr: '{{current}}. Passer à {{next}}.' },
   'discovery.filterByTitle': { en: 'Filter results by title...', fr: 'Filtrer les résultats par titre...' },
   'discovery.minimumHelp': { en: 'Set either minimum to 0 to ignore it. Titles without the selected rating or vote count are excluded when that minimum is set.', fr: 'Définissez un minimum à 0 pour l’ignorer. Les titres sans note ni nombre de votes correspondant sont exclus lorsque ce minimum est défini.' },
