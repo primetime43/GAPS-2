@@ -385,6 +385,8 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'recommended.confirmRestoreOneInGroup': { en: 'Restore {{count}} excluded title in “{{name}}”?', fr: 'Rétablir {{count}} titre exclu de « {{name}} » ?' },
   'recommended.confirmRestoreInGroup': { en: 'Restore {{count}} excluded titles in “{{name}}”?', fr: 'Rétablir {{count}} titres exclus de « {{name}} » ?' },
   'recommended.groupExclusionFailed': { en: 'Could not update the exclusions. Please try again.', fr: 'Impossible de mettre à jour les exclusions. Réessayez.' },
+  'recommended.titleAToZ': { en: 'Sort by title, A–Z', fr: 'Trier par titre, de A à Z' },
+  'recommended.titleZToA': { en: 'Sort by title, Z–A', fr: 'Trier par titre, de Z à A' },
   'recommended.yearOldestFirst': { en: 'Sort by year, oldest first', fr: 'Trier par année, les plus anciens d’abord' },
   'recommended.yearNewestFirst': { en: 'Sort by year, newest first', fr: 'Trier par année, les plus récents d’abord' },
   'recommended.checkingGaps': { en: 'Checking for Gaps…', fr: 'Recherche des éléments manquants…' },

@@ -365,6 +365,18 @@
         }
       </ng-template>
       <div #resultStart class="mb-2"><ng-container [ngTemplateOutlet]="resultPager" [ngTemplateOutletContext]="{ $implicit: true }"></ng-container></div>
+      <ng-template #sortableColumn let-sort let-label="label">
+        @let order = tableSortOrder(sort);
+        @let columnLabel = label | translate;
+        @let hint = tableSortHint(sort) | translate;
+        <th scope="col" [attr.aria-sort]="order">
+          <button type="button" class="result-column-sort" [attr.data-sort]="sort" [title]="hint"
+              [attr.aria-label]="sort === 'name' ? columnLabel + ' · ' + hint : hint" (click)="toggleTableSort(sort)">
+            {{ columnLabel }}
+            <span aria-hidden="true">{{ order === 'ascending' ? '↑' : order === 'descending' ? '↓' : '↕' }}</span>
+          </button>
+        </th>
+      </ng-template>
       <!-- Groups -->
       <p *ngIf="!filteredGroups.length" class="text-muted">
         {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
@@ -527,15 +539,10 @@
               <thead>
                 <tr>
                   <th scope="col"><span class="visually-hidden">{{ 'common.poster' | translate }}</span></th>
-                  <th scope="col">{{ (mediaType === 'tv' ? 'common.tvShow' : 'common.movie') | translate }}</th>
-                  <th scope="col" [attr.aria-sort]="yearSortOrder">
-                    @let yearSortLabel = (yearSortOrder === 'ascending' ? 'recommended.yearNewestFirst' : 'recommended.yearOldestFirst') | translate;
-                    <button type="button" class="result-year-sort" [title]="yearSortLabel"
-                        [attr.aria-label]="yearSortLabel" (click)="toggleYearSort()">
-                      {{ 'common.year' | translate }}
-                      <span aria-hidden="true">{{ yearSortOrder === 'ascending' ? '↑' : yearSortOrder === 'descending' ? '↓' : '↕' }}</span>
-                    </button>
-                  </th>
+                  <ng-container [ngTemplateOutlet]="sortableColumn"
+                    [ngTemplateOutletContext]="{ $implicit: 'name', label: mediaType === 'tv' ? 'common.tvShow' : 'common.movie' }"></ng-container>
+                  <ng-container [ngTemplateOutlet]="sortableColumn"
+                    [ngTemplateOutletContext]="{ $implicit: 'year', label: 'common.year' }"></ng-container>
                   <th scope="col">{{ 'common.status' | translate }}</th>
                   <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
                 </tr>

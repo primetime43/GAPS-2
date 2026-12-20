@@ -1133,7 +1133,8 @@ describe('RecommendedComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
     fixture.detectChanges();
-    const yearButton = () => page.querySelector<HTMLButtonElement>('.result-year-sort')!;
+    const yearButton = () => page.querySelector<HTMLButtonElement>('[data-sort="year"]')!;
+    expect(page.querySelector('[data-sort="name"]')?.textContent).toContain('Movie');
     const years = () => Array.from(page.querySelectorAll('.result-row-year'), cell => Number(cell.textContent));
 
     yearButton().click();
@@ -1149,6 +1150,42 @@ describe('RecommendedComponent', () => {
     expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
     expect(preferencesService.save).toHaveBeenCalledWith({
       missingFilters: jasmine.objectContaining({ sortBy: 'year', sortDirection: 'desc' }),
+    });
+  });
+
+  it('sorts by title when clicking the TV Show column and reverses on a second click', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.setMediaType('tv', false);
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'Zulu', year: 2020, groupName: 'First' }),
+      gap({ id: 2, name: 'Alpha', year: 2022, groupName: 'First' }),
+      gap({ id: 3, name: 'Bravo', year: 2021, groupName: 'Second' }),
+    ];
+    component.setView('all');
+    component.sortDirection = 'desc';
+    component.setResultSort('year');
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const titleButton = () => page.querySelector<HTMLButtonElement>('[data-sort="name"]')!;
+    const titles = () => Array.from(page.querySelectorAll('.result-row-title a'), cell => cell.textContent!.trim());
+    expect(titleButton().textContent).toContain('TV show');
+
+    titleButton().click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(titles()).toEqual(['Alpha', 'Bravo', 'Zulu']);
+    expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('name');
+
+    titleButton().click();
+    fixture.detectChanges();
+    expect(titles()).toEqual(['Zulu', 'Bravo', 'Alpha']);
+    expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
+    expect(preferencesService.save).toHaveBeenCalledWith({
+      missingFilters: jasmine.objectContaining({ sortBy: 'name', sortDirection: 'desc' }),
     });
   });
 

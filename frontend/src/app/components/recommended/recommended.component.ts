@@ -43,6 +43,13 @@ interface GapGroup {
   firstPosition?: number;
 }
 
+type TableSort = 'name' | 'year';
+
+const TABLE_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
+  name: { asc: 'recommended.titleAToZ', desc: 'recommended.titleZToA' },
+  year: { asc: 'recommended.yearOldestFirst', desc: 'recommended.yearNewestFirst' },
+};
+
 interface GroupExclusion {
   groupName: string;
   ids: number[];
@@ -1388,14 +1395,23 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.onResultFilterChange();
   }
 
-  get yearSortOrder(): 'ascending' | 'descending' | 'none' {
-    if (this.sortBy !== 'year') return 'none';
-    return this.sortDirection === 'asc' ? 'ascending' : 'descending';
+  tableSortOrder(sort: TableSort): 'ascending' | 'descending' | 'none' {
+    if (this.sortBy !== sort) return 'none';
+    const direction = this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
+    return direction === 'asc' ? 'ascending' : 'descending';
   }
 
-  toggleYearSort(): void {
-    this.sortDirection = this.yearSortOrder === 'ascending' ? 'desc' : 'asc';
-    this.setResultSort('year');
+  tableSortHint(sort: TableSort): string {
+    return TABLE_SORT_HINTS[sort][this.nextTableSortDirection(sort)];
+  }
+
+  toggleTableSort(sort: TableSort): void {
+    this.sortDirection = this.nextTableSortDirection(sort);
+    this.setResultSort(sort);
+  }
+
+  private nextTableSortDirection(sort: TableSort): SortDirection {
+    return this.tableSortOrder(sort) === 'ascending' ? 'desc' : 'asc';
   }
 
   onResultFilterChange(): void {
