@@ -1598,6 +1598,19 @@ describe('RecommendedComponent', () => {
     expect(component.allGaps).toEqual([]);
   });
 
+  it('shows the warning for an empty partial movie scan without claiming there are no gaps', () => {
+    dashboardLink('movie');
+    const warning = 'Scan completed with warnings. 1 movie unchecked.';
+    recommendationService.getScanProgress.and.returnValue(of({
+      status: 'done', processed: 2, total: 2, current_movie: '', collections_found: 0,
+      gaps: [], total_owned: 2, libraries: ['Movies'], completed_at: '2026-09-24T00:00:00Z',
+      error: null, scan_warning: warning,
+    }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.alert-warning')?.textContent).toContain(warning);
+    expect(fixture.nativeElement.textContent).not.toContain('No gaps found for the selected libraries');
+  });
+
   it('attaches to a running dashboard scan without starting or cancelling another', fakeAsync(() => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({

@@ -108,6 +108,7 @@
       {{ errorMessage }}
       <a *ngIf="errorMessage.includes('Settings')" [routerLink]="['/settings']" class="alert-link ms-1">{{ 'common.settingsLink' | translate }}</a>
     </div>
+    <div *ngIf="scanWarning as warning" class="alert alert-warning mt-3" role="status">{{ warning }}</div>
 
     <!-- Viewing a saved scan reopened from Scan History -->
     <div *ngIf="savedScanInfo" class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
@@ -548,7 +549,7 @@
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>
         <span *ngIf="selectedItem && mediaType === 'tv' && hasOfficialTvList !== false">{{ (tvProvider === 'tmdb' ? 'recommended.noTmdbRecommendations' : 'recommended.franchiseComplete') | translate }}</span>
         <span *ngIf="selectedItem && mediaType === 'tv' && selectedTvListId">{{ 'recommended.customListComplete' | translate }}</span>
-        <span *ngIf="scanMode">{{ 'recommended.noScanGaps' | translate }}</span>
+        <span *ngIf="scanMode && !scanWarning">{{ 'recommended.noScanGaps' | translate }}</span>
       </p>
     </div>
   </div>

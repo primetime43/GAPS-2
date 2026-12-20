@@ -72,6 +72,8 @@ class ScanProgressTracker:
             progress['completed_at'] = last.get('completed_at')
             if 'rating_filter_complete' in self._extra_fields:
                 progress['rating_filter_complete'] = bool(last.get('rating_filter_complete'))
+            if 'scan_warning' in self._extra_fields:
+                progress['scan_warning'] = redact_sensitive_text(last.get('scan_warning') or '')
         return progress
 
     @property

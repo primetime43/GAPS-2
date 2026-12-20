@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from app.services import scan_history
 from app.services.scan_progress import ScanProgressTracker
-from app.services.tmdb_service import TmdbService
+from app.services.tmdb_service import MovieScanResult, TmdbService
 from app.services.schedule_service import ScheduleService
 
 
@@ -48,7 +48,7 @@ class RatingFilterTests(unittest.TestCase):
         load.return_value = ({'Movies': {'movies': [{'tmdbId': 9}], 'tmdbIds': [9]}}, None)
         gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, {9}, True)
         self.service._api_key = 'key'
-        self.service.find_collection_gaps = Mock(return_value=(gaps, None))
+        self.service.find_collection_gaps = Mock(return_value=MovieScanResult(gaps))
         self.service.persist_last_scan = Mock()
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = SimpleNamespace(tmdb_service=self.service, notification_service=Mock())

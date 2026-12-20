@@ -106,10 +106,11 @@
               <span class="activity-type">{{ (scan.mediaType === 'tv' ? 'scanHistory.tv' : 'discovery.movies') | translate }}</span>
               <span class="activity-libraries" [title]="scan.libraryLabel">{{ scan.libraryLabel }}</span>
             </div>
-            <span *ngIf="scan.status === 'success'" class="activity-count">{{ scan.missing }} {{ 'tvCompleteness.missing' | translate }}</span>
+            <span *ngIf="scan.status === 'success' || scan.status === 'partial'" class="activity-count">{{ scan.missing }} {{ 'tvCompleteness.missing' | translate }}</span>
             <div class="activity-meta">
               <span [ngSwitch]="scan.status" [attr.data-status]="scan.status">
                 <ng-container *ngSwitchCase="'success'">{{ 'dashboard.completed' | translate }}</ng-container>
+                <ng-container *ngSwitchCase="'partial'">{{ 'dashboard.completedWithWarnings' | translate }}</ng-container>
                 <ng-container *ngSwitchCase="'error'">{{ 'dashboard.failed2' | translate }}</ng-container>
                 <ng-container *ngSwitchCase="'skipped'">{{ 'dashboard.skipped2' | translate }}</ng-container>
               </span>

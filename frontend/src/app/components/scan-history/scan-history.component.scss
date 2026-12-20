@@ -241,7 +241,7 @@
     color: #e74c3c;
   }
 
-  &.status-skipped {
+  &.status-skipped, &.status-partial {
     background: rgba(226, 160, 63, 0.15);
     color: #e2a03f;
   }

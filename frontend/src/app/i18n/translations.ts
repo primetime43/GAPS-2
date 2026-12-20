@@ -555,6 +555,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'dashboard.loadingRecentScans': { en: 'Loading recent scans…', fr: 'Chargement des analyses récentes…' },
   'dashboard.noScansYetStartAMovieOrTvScanBelow': { en: 'No scans yet. Start a movie or TV scan below.', fr: 'Aucune analyse pour le moment. Lancez une analyse de films ou de séries ci-dessous.' },
   'dashboard.completed': { en: 'Completed', fr: 'Terminée' },
+  'dashboard.completedWithWarnings': { en: 'Completed with warnings', fr: 'Terminée avec des avertissements' },
   'dashboard.failed2': { en: 'Failed', fr: 'Échouée' },
   'dashboard.skipped2': { en: 'Skipped', fr: 'Ignorée' },
   'dashboard.quickActions': { en: 'Quick Actions', fr: 'Actions rapides' },

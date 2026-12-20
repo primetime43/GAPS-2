@@ -49,6 +49,7 @@ interface CompletedScan {
   routingLibraries: string[];
   completedAt: string | null;
   ratingFilterComplete: boolean;
+  warning: string;
 }
 
 interface UnifiedProgress {
@@ -375,6 +376,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return !!this.completedScan;
   }
 
+  get scanWarning(): string {
+    if (this.loadingGaps || !this.scanMode) return '';
+    return (this.viewingSavedScan ? this.savedScanInfo?.warning : this.completedScan?.warning) || '';
+  }
+
   get canQuickUpdate(): boolean {
     const previous = this.completedScan;
     return this.mediaType === 'movie' && !!previous
@@ -466,7 +472,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // Reopening a saved scan (from the Scan History page): the id to load once the
   // server context is ready, and the banner info shown while viewing it.
   private pendingSavedScanId: string | null = null;
-  savedScanInfo: { timestamp: string; libraries: string[] } | null = null;
+  savedScanInfo: { timestamp: string; libraries: string[]; warning?: string } | null = null;
 
   constructor(
     private activeServerService: ActiveServerService,
@@ -817,7 +823,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private rememberScanProgress(progress: ScanProgress | TvdbScanProgress, libraries: string[]): void {
     this.cacheCompletedScan(libraries, this.normalizeGaps(progress.gaps || []), progress.total_owned,
-      progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete);
+      progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete,
+      (progress as ScanProgress).scan_warning);
   }
 
   /**
@@ -860,7 +867,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         if (reloadIgnored) this.loadIgnored();
         this.initializedScanContext = this.scanContextKey();
         this.restoreLibrarySelection(this.hasCompletedScan ? this.lastCheckedLibraries : resp.libraries || []);
-        this.savedScanInfo = { timestamp: resp.timestamp, libraries: resp.libraries || [] };
+        this.savedScanInfo = { timestamp: resp.timestamp, libraries: resp.libraries || [], warning: resp.scan_warning };
         this.ratingFilterComplete = this.mediaType === 'tv' || !!resp.rating_filter_complete;
         this.downloaderLibraries = [];
         if (this.mediaType === 'tv') this.genreFilter = null;
@@ -944,10 +951,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.applyFilter();
   }
 
-  private cacheCompletedScan(libraries: string[], gaps: Gap[], totalOwned: number, completedAt: string | null = null, ratingFilterComplete = true): void {
+  private cacheCompletedScan(
+    libraries: string[], gaps: Gap[], totalOwned: number, completedAt: string | null = null,
+    ratingFilterComplete = true, warning = '',
+  ): void {
     this.completedScans.set(this.scanContextKey(), {
       libraries: [...libraries], gaps, totalOwned, routingLibraries: [...this.downloaderLibraries],
-      completedAt, ratingFilterComplete,
+      completedAt, ratingFilterComplete, warning,
     });
   }
 

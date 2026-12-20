@@ -78,4 +78,5 @@ def get_scan_entry_gaps(entry_id: str):
         totalOwned=entry.get('totalOwned') or 0,
         timestamp=entry.get('timestamp'),
         rating_filter_complete=bool(entry.get('rating_filter_complete')),
+        scan_warning=entry.get('message', '') if entry.get('status') == 'partial' else '',
     )

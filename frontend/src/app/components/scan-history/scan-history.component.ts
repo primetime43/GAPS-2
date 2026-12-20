@@ -91,7 +91,7 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
 
   /** Whether a row can be opened in the Missing view (needs stored gaps). */
   canOpen(entry: ScanHistoryEntry): boolean {
-    return this.canExport(entry);
+    return this.canExport(entry) || (!!entry.id && entry.status === 'partial');
   }
 
   /** Reopen this scan's gaps in the Missing view, like a manual scan. */

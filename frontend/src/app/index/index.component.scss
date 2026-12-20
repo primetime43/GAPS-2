@@ -167,7 +167,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--dashboard-accen
 .activity-meta { grid-column: 1 / -1; color: var(--dashboard-secondary); }
 .activity-meta [data-status='success'] { color: var(--dashboard-accent); }
 .activity-meta [data-status='error'], .activity-error { color: #ffbc9a; }
-.activity-meta [data-status='skipped'] { color: #e9c789; }
+.activity-meta [data-status='skipped'], .activity-meta [data-status='partial'] { color: #e9c789; }
 .activity-note { font-size: 14px; color: var(--dashboard-secondary); margin: 12px 0 0; }
 .activity-note.activity-error { color: #ffbc9a; }
 .activity-error button { border: 0; background: none; color: var(--dashboard-accent); text-decoration: underline; }

@@ -8,6 +8,7 @@ from flask import Flask
 from app.blueprints.recommendations import recommendations_bp
 from app.blueprints.tvdb import tvdb_bp
 from app.services.schedule_service import ScheduleService
+from app.services.tmdb_service import MovieScanResult
 
 
 class LibraryWorkflowTests(unittest.TestCase):
@@ -133,7 +134,7 @@ class LibraryWorkflowTests(unittest.TestCase):
             return {'movies': [{'name': name, 'tmdbId': ids[name]}], 'tmdbIds': [ids[name]]}, None
 
         self.media.get_movie_inventory.side_effect = fetch
-        self.app.tmdb_service.find_collection_gaps.return_value = ([], None)
+        self.app.tmdb_service.find_collection_gaps.return_value = MovieScanResult()
         self.app.tmdb_service.notification_gaps.return_value = []
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = self.app
@@ -172,7 +173,7 @@ class LibraryWorkflowTests(unittest.TestCase):
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = self.app
         scheduler._record_last_run = Mock()
-        self.app.tmdb_service.find_collection_gaps.return_value = ([], None)
+        self.app.tmdb_service.find_collection_gaps.return_value = MovieScanResult()
         self.app.tvdb_service.find_franchise_gaps.return_value = []
         scheduler._run_movie_scan(['Empty'], 'plex')
         self.assertEqual(self.app.tmdb_service.persist_last_scan.call_args.args[0], [])

@@ -267,22 +267,22 @@ class ScheduleService:
                         seen_movies[key]['libraries'].append(name)
                 owned_ids.update(data.get('tmdbIds', []))
 
-            gaps, error = tmdb.find_collection_gaps(
+            result = tmdb.find_collection_gaps(
                 api_key=api_key, owned_movies=owned_movies, owned_tmdb_ids=owned_ids, show_existing=True,
             )
-            if error:
-                logger.error("Scheduled movie scan failed for %s: %s", library_names, error)
-                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=str(error))
+            if result.error:
+                logger.error("Scheduled movie scan failed for %s: %s", library_names, result.error)
+                self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=result.error)
                 return
 
             # Persist last_scan the same way a manual scan does (shared helper), so
             # the Missing page / incremental Update reflect scheduled runs too.
             tmdb.persist_last_scan(
-                gaps or [], owned_movies, owned_ids, library_names,
-                datetime.now(timezone.utc).isoformat(),
+                result.gaps, owned_movies, owned_ids, library_names,
+                datetime.now(timezone.utc).isoformat(), warning=result.warning,
             )
 
-            missing = [g for g in (gaps or []) if not g.get('owned')]
+            missing = [g for g in result.gaps if not g.get('owned')]
             missing = scan_history.actionable_missing('movie', missing)
             collections = len(set(g['collectionName'] for g in missing)) if missing else 0
             logger.info(
@@ -290,16 +290,23 @@ class ScheduleService:
                 library_names, len(missing), collections,
             )
             self._record_last_run(
-                status='success', libraries=library_names, source=source, server=server, missing=len(missing),
+                status='partial' if result.warning else 'success',
+                libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=collections, total_owned=len(owned_ids),
-                gaps=missing,
+                gaps=missing, message=result.warning,
             )
             if not owned_movies:
                 return
             notification_gaps = tmdb.notification_gaps(missing)
             notification_collections = len({g['collectionName'] for g in notification_gaps})
+            verification = {}
+            if result.warning:
+                verification = {
+                    'checked_movies': len(owned_movies) - result.unchecked_count,
+                    'unchecked_movies': result.unchecked_count,
+                }
             self._app.notification_service.notify_scan_results(
-                len(notification_gaps), notification_collections, label, media_type='movie'
+                len(notification_gaps), notification_collections, label, media_type='movie', **verification,
             )
         except Exception as e:
             logger.exception("Scheduled movie scan crashed unexpectedly")

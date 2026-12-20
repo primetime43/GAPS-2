@@ -10,7 +10,7 @@ export const SCHEDULE_LABELS: Record<ScheduleType, string> = {
 
 export interface ScheduleLastRun {
   timestamp: string;
-  status: 'success' | 'skipped' | 'error';
+  status: 'success' | 'partial' | 'skipped' | 'error';
   library: string;
   libraries?: string[];
   source?: string;

@@ -19,6 +19,7 @@ export interface ScanProgress {
   libraries: string[];
   completed_at: string | null;
   rating_filter_complete?: boolean;
+  scan_warning?: string;
   error: string | null;
 }
 

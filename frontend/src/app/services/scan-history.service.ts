@@ -23,7 +23,7 @@ export interface ScanHistoryEntry {
   libraries: string[];
   totalOwned: number;
   missing: number;
-  status: 'success' | 'skipped' | 'error';
+  status: 'success' | 'partial' | 'skipped' | 'error';
   trigger: 'manual' | 'scheduled';
   message: string;
   hasGaps?: boolean;
@@ -43,6 +43,7 @@ export interface ScanHistoryResponse {
 // shape a live scan returns, so the Missing view can reopen it like a fresh scan.
 export interface ScanHistoryGapsResponse {
   rating_filter_complete?: boolean;
+  scan_warning?: string;
   gaps: any[];
   mediaType: 'movie' | 'tv';
   provider?: 'tvdb' | 'tmdb';

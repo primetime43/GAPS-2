@@ -75,10 +75,10 @@
           <tr *ngFor="let run of pageRows">
             <td>{{ run.timestamp | date:'medium' }}</td>
             <td>{{ labels[run.mediaType || 'movie'] }}</td>
-            <td><span class="badge" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped'" [class.bg-danger]="run.status === 'error'">{{ run.status }}</span></td>
+            <td><span class="badge" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped' || run.status === 'partial'" [class.bg-danger]="run.status === 'error'">{{ run.status }}</span></td>
             <td>{{ run.library || '—' }}<small *ngIf="run.source || run.server" class="d-block text-muted">{{ run.source }}<ng-container *ngIf="run.server"> · {{ run.server }}</ng-container></small></td>
             <td>
-              <ng-container *ngIf="run.status === 'success'">
+              <ng-container *ngIf="run.status === 'success' || run.status === 'partial'">
                 <ng-container *ngIf="run.mediaType === 'episodes'; else titleGaps">{{ run.missing }} incomplete shows</ng-container>
                 <ng-template #titleGaps>{{ run.missing ?? '—' }} missing across {{ run.collections }} {{ run.mediaType === 'tv' ? 'franchise(s)' : 'collection(s)' }}</ng-template>
               </ng-container>
