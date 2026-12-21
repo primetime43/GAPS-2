@@ -8,7 +8,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from flask import Flask
 
 from app.blueprints.schedule import schedule_bp
-from app.services.schedule_service import ScheduleService, _build_trigger, MOVIE_JOB_ID, TV_JOB_ID
+from app.services.schedule_service import HISTORY_KEY, ScheduleService, _build_trigger, MOVIE_JOB_ID, TV_JOB_ID
 
 
 class ScheduleTimezoneTests(unittest.TestCase):
@@ -36,6 +36,16 @@ class ScheduleTimezoneTests(unittest.TestCase):
                     hour=4, minute=15, timezone='America/New_York')
         data.update(changes)
         return self.client.post('/api/schedule', json=data)
+
+    def test_history_recognizes_legacy_partial_episode_runs_without_inventing_coverage(self):
+        legacy = dict(mediaType='episodes', status='success', missing=0, message='1 shows could not be checked.')
+        self.saved[HISTORY_KEY] = [legacy, {**legacy, 'message': ''}]
+        latest, complete = self.client.get('/api/schedule').json['run_history']
+        self.assertEqual(latest['status'], 'partial')
+        self.assertEqual(latest['uncheckedCount'], 1)
+        self.assertNotIn('checkedCount', latest)
+        self.assertEqual(complete['status'], 'success')
+        self.assertEqual(self.saved[HISTORY_KEY][0]['status'], 'success')
 
     def test_saves_local_timezone_for_both_jobs_and_restores_it(self):
         self.assertEqual(self.save().status_code, 200)

@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ScheduleLastRun, SCHEDULE_LABELS } from '../../services/schedule.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
+import { EpisodeRunSummaryComponent } from './episode-run-summary.component';
 
 interface TrendPoint {
   run: ScheduleLastRun;
@@ -23,7 +24,7 @@ interface TrendSeries {
 @Component({
   selector: 'app-schedule-history',
   standalone: true,
-  imports: [CommonModule, FormsModule, TranslatePipe, ResultPaginationComponent],
+  imports: [CommonModule, FormsModule, TranslatePipe, ResultPaginationComponent, EpisodeRunSummaryComponent],
   templateUrl: './schedule-history.component.html',
   styleUrls: ['./schedule-history.component.scss'],
 })
@@ -89,7 +90,7 @@ export class ScheduleHistoryComponent implements OnChanges {
 
   private buildChart(): void {
     const groups = new Map<string, TrendSeries>();
-    // Failed/skipped scans and missing counts are not zero-valued observations.
+    // Only fully verified scans provide comparable missing counts.
     for (const run of [...this.filteredRuns].reverse()) {
       const time = Date.parse(run.timestamp);
       if (run.status !== 'success' || !Number.isFinite(time) || !Number.isInteger(run.missing) || run.missing < 0) continue;

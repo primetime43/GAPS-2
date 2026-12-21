@@ -68,10 +68,15 @@
               {{ 'dashboard.lastScheduledRun' | translate }} {{ schedule.lastRunTime }} —
               <ng-container [ngSwitch]="run.status">
                 <span *ngSwitchCase="'success'">{{ 'dashboard.found' | translate }} <strong>{{ run.missing }}</strong> {{ (schedule.type === 'episodes' ? 'dashboard.incompleteShows' : 'common.missing') | translate }}.</span>
+                <strong *ngSwitchCase="'partial'" class="schedule-warning">{{ 'dashboard.completedWithWarnings' | translate }}</strong>
                 <span *ngSwitchCase="'skipped'">{{ 'dashboard.skipped' | translate }}</span>
                 <span *ngSwitchCase="'error'">{{ 'dashboard.failed' | translate }}</span>
               </ng-container>
-              <span *ngIf="run.message && run.status !== 'success'"> {{ run.message }}</span>
+              @if (schedule.type === 'episodes' && run.status === 'partial') {
+                <app-episode-run-summary [run]="run" />
+              } @else if (run.message && run.status !== 'success') {
+                <span> {{ run.message }}</span>
+              }
             </p>
             <ng-template #noScheduledRuns><p class="schedule-last">{{ 'dashboard.noRecentScheduledRuns' | translate }}</p></ng-template>
           </section>

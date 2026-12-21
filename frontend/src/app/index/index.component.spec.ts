@@ -5,6 +5,7 @@ import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { IndexComponent } from './index.component';
 import { environment } from '../../environments/environment';
 import { TranslatePipe } from '../pipes/translate.pipe';
+import { EpisodeRunSummaryComponent } from '../components/schedule-history/episode-run-summary.component';
 
 describe('IndexComponent', () => {
   let component: IndexComponent;
@@ -13,7 +14,7 @@ describe('IndexComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, RouterTestingModule, TranslatePipe],
+      imports: [HttpClientTestingModule, RouterTestingModule, TranslatePipe, EpisodeRunSummaryComponent],
       declarations: [IndexComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
     }).compileComponents();
@@ -178,7 +179,7 @@ describe('IndexComponent', () => {
     expect(pending.every(request => request.cancelled)).toBeTrue();
   });
 
-  function scheduledRun(mediaType: 'movie' | 'tv', timestamp: string, missing: number, status = 'success') {
+  function scheduledRun(mediaType: 'movie' | 'tv' | 'episodes', timestamp: string, missing: number, status = 'success') {
     return { mediaType, timestamp, missing, status, library: '', collections: 1, message: '' };
   }
 
@@ -235,6 +236,20 @@ describe('IndexComponent', () => {
     expect(rows[1].textContent).toContain('Not scheduled');
     expect(rows[1].textContent).toContain('No recent scheduled runs');
     expect(fixture.nativeElement.querySelectorAll('.schedule-next').length).toBe(0);
+  });
+
+  it('shows verification coverage and scopes zero gaps to verified shows for a partial episode scan', () => {
+    flushInitRequests({ schedule: {
+      episodes: { enabled: true, libraries: ['TV'] },
+      run_history: [{ ...scheduledRun('episodes', '2026-09-01T00:00:00Z', 0, 'partial'), checkedCount: 99,
+        uncheckedCount: 1, message: '1 show could not be checked.' }],
+    } });
+    fixture.detectChanges();
+    const summary = fixture.nativeElement.querySelector('.schedule-row:last-child .schedule-last');
+    expect(summary.textContent).toContain('Completed with warnings');
+    expect(summary.textContent).toContain('99 of 100 TV shows verified.');
+    expect(summary.textContent).toContain('No incomplete shows found among verified TV shows.');
+    expect(summary.textContent.match(/1 show could not be checked\./g)?.length).toBe(1);
   });
 
   it('handles missing next-run times and keeps failed and skipped run details separate', () => {

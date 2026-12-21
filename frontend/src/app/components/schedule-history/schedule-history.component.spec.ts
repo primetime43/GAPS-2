@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ScheduleHistoryComponent } from './schedule-history.component';
 import { ScheduleLastRun } from '../../services/schedule.service';
+import { I18nService } from '../../services/i18n.service';
 
 function run(day: number, missing: number, extra: Partial<ScheduleLastRun> = {}): ScheduleLastRun {
   return { timestamp: `2026-01-${String(day).padStart(2, '0')}T12:00:00Z`, mediaType: 'movie',
@@ -47,6 +48,31 @@ describe('Scheduled scan history', () => {
     expect(component.filteredRuns.length).toBe(5);
     expect(component.yTicks[0].value).toBe(0);
     expect(component.series[0].path).not.toContain('NaN');
+  });
+
+  it('shows translated partial episode results while charting only complete coverage', () => {
+    const episodes = { mediaType: 'episodes', library: 'TV, Archive', libraries: ['TV', 'Archive'] } as const;
+    const group = { ...episodes, libraries: [...episodes.libraries] };
+    fixture.componentRef.setInput('runs', [run(1, 4, group),
+      run(2, 0, { ...group, status: 'partial', uncheckedCount: 1, message: '1 shows could not be checked.' }),
+      run(3, 3, { ...group, status: 'partial', checkedCount: 8, uncheckedCount: 2 })]);
+    const i18n = TestBed.inject(I18nService);
+    i18n.use('fr');
+    try {
+      fixture.detectChanges();
+      const [partial, older, complete] = fixture.nativeElement.querySelectorAll('tbody tr');
+      expect(partial.textContent).toContain('Terminée avec des avertissements');
+      expect(partial.textContent).toContain('Séries TV vérifiées : 8 sur 10.');
+      expect(partial.textContent).toContain('Séries incomplètes parmi les séries TV vérifiées : 3.');
+      expect(partial.textContent).toContain('2 séries n’ont pas pu être vérifiées.');
+      expect(partial.textContent).toContain('TV, Archive');
+      expect(older.textContent).toContain('1 série n’a pas pu être vérifiée.');
+      expect(older.textContent).not.toContain('Séries TV vérifiées :');
+      expect(complete.textContent).toContain('4 séries TV incomplètes');
+      expect(component.series[0].points.map(point => point.run.missing)).toEqual([4]);
+    } finally {
+      i18n.use('en');
+    }
   });
 
   it('keeps media, library selections and servers separate and canonicalizes library order', () => {

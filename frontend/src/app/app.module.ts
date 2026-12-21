@@ -38,6 +38,7 @@ import { LogsComponent } from './components/logs/logs.component';
 import { CompactNumberPipe } from './pipes/compact-number.pipe';
 import { UpdateSettingsComponent } from './components/settings/update-settings/update-settings.component';
 import { TranslatePipe } from './pipes/translate.pipe';
+import { EpisodeRunSummaryComponent } from './components/schedule-history/episode-run-summary.component';
 
 @NgModule({ declarations: [
         AppComponent,
@@ -64,7 +65,7 @@ import { TranslatePipe } from './pipes/translate.pipe';
         CompactNumberPipe,
         UpdateSettingsComponent
     ],
-    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
+    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
         ResultPaginationComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,

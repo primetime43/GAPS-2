@@ -75,14 +75,14 @@
           <tr *ngFor="let run of pageRows">
             <td>{{ run.timestamp | date:'medium' }}</td>
             <td>{{ labels[run.mediaType || 'movie'] }}</td>
-            <td><span class="badge" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped' || run.status === 'partial'" [class.bg-danger]="run.status === 'error'">{{ run.status }}</span></td>
+            <td><span class="badge text-wrap" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped' || run.status === 'partial'" [class.text-dark]="run.status === 'partial'" [class.bg-danger]="run.status === 'error'">{{ run.status === 'partial' ? ('dashboard.completedWithWarnings' | translate) : run.status }}</span></td>
             <td>{{ run.library || '—' }}<small *ngIf="run.source || run.server" class="d-block text-muted">{{ run.source }}<ng-container *ngIf="run.server"> · {{ run.server }}</ng-container></small></td>
             <td>
               <ng-container *ngIf="run.status === 'success' || run.status === 'partial'">
-                <ng-container *ngIf="run.mediaType === 'episodes'; else titleGaps">{{ run.missing }} incomplete shows</ng-container>
+                <app-episode-run-summary *ngIf="run.mediaType === 'episodes'; else titleGaps" [run]="run" />
                 <ng-template #titleGaps>{{ run.missing ?? '—' }} missing across {{ run.collections }} {{ run.mediaType === 'tv' ? 'franchise(s)' : 'collection(s)' }}</ng-template>
               </ng-container>
-              <small *ngIf="run.message" class="d-block text-muted">{{ run.message }}</small>
+              <small *ngIf="run.message && !(run.mediaType === 'episodes' && run.status === 'partial')" class="d-block text-muted">{{ run.message }}</small>
             </td>
           </tr>
         </tbody>

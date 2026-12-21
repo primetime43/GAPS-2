@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -221,8 +222,10 @@ class ScheduleService:
             return
         count = result['incompleteCount']
         unchecked = result['uncheckedCount']
-        self._record_last_run(status='success', missing=count, total_owned=result['checkedCount'],
-                              message=f'{unchecked} shows could not be checked.' if unchecked else '', **context)
+        label = 'show' if unchecked == 1 else 'shows'
+        self._record_last_run(status='partial' if unchecked else 'success', missing=count,
+                              total_owned=result['checkedCount'], unchecked_count=unchecked,
+                              message=f'{unchecked} {label} could not be checked.' if unchecked else '', **context)
         self._app.notification_service.email_tv_completeness(count, unchecked, ', '.join(libraries))
 
     def _run_movie_scan(self, library_names: list[str], source: str):
@@ -421,6 +424,7 @@ class ScheduleService:
         source: str = '',
         server: str = '',
         provider: str | None = None,
+        unchecked_count: int | None = None,
     ) -> None:
         timestamp = datetime.now(timezone.utc).isoformat()
         message = redact_sensitive_text(message)
@@ -437,6 +441,9 @@ class ScheduleService:
             'mediaType': media_type,
             'provider': provider,
         }
+        if media_type == 'episodes' and unchecked_count is not None:
+            entry['checkedCount'] = total_owned
+            entry['uncheckedCount'] = unchecked_count
         try:
             with _HISTORY_LOCK:
                 history = ScheduleService._load_history()
@@ -581,6 +588,14 @@ class ScheduleService:
         movie_job = self._scheduler.get_job(MOVIE_JOB_ID)
         tv_job = self._scheduler.get_job(TV_JOB_ID)
         history = [redact_text_field(entry, 'message') for entry in ScheduleService._load_history()]
+        for entry in history:
+            # Older episode runs saved the warning but still used the success status.
+            message = entry.get('message')
+            if entry.get('mediaType') == 'episodes' and entry.get('status') == 'success' and isinstance(message, str):
+                warning = re.fullmatch(r'([1-9][0-9]*) shows could not be checked\.', message)
+                if warning:
+                    entry['status'] = 'partial'
+                    entry['uncheckedCount'] = int(warning[1])
 
         movie_block = self._block_view(movie, movie_job)
         tv_block = self._block_view(tv, tv_job)

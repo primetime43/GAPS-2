@@ -16,6 +16,8 @@ export interface ScheduleLastRun {
   source?: string;
   server?: string;
   missing: number;
+  checkedCount?: number;
+  uncheckedCount?: number;
   collections: number;
   message: string;
   mediaType?: ScheduleType;

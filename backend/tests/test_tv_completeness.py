@@ -195,7 +195,6 @@ class TvCompletenessTests(unittest.TestCase):
         app.notification_service = Mock()
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = app
-        scheduler._record_last_run = Mock()
         with patch('app.services.tmdb_service.time.sleep'):
             scheduler._run_episode_scan(['TV', 'Archive'], 'jellyfin')
 
@@ -209,6 +208,10 @@ class TvCompletenessTests(unittest.TestCase):
         requests_made = [call.args[0] for call in tmdb._session.get.call_args_list]
         self.assertEqual(requests_made.count('https://tmdb.invalid/tv/1'), 2)
         self.assertEqual(requests_made.count('https://tmdb.invalid/tv/2/season/1'), 2)
+        entry = self.saved[HISTORY_KEY][0]
+        self.assertEqual((entry['status'], entry['checkedCount'], entry['uncheckedCount'], entry['missing']), ('partial', 1, 2, 1))
+        self.assertEqual(entry['libraries'], ['TV', 'Archive'])
+        self.assertEqual(entry['message'], '2 shows could not be checked.')
         app.notification_service.email_tv_completeness.assert_called_once_with(1, 2, 'TV, Archive')
 
     def test_missing_show_and_invalid_season_are_both_counted_as_unchecked(self):
@@ -405,10 +408,40 @@ class TvCompletenessTests(unittest.TestCase):
         with patch.object(app.notification_service, 'notify', return_value=(True, 'Sent')) as notify:
             scheduler._run_episode_scan_job()
         self.assertEqual(scheduler._record_last_run.call_args.kwargs['missing'], 1)
+        self.assertEqual(scheduler._record_last_run.call_args.kwargs['status'], 'partial')
         self.assertEqual(scheduler._record_last_run.call_args.kwargs['media_type'], 'episodes')
         self.assertEqual(notify.call_args.args[0], 'email')
         self.assertIn('Incomplete TV shows: 1', notify.call_args.args[2])
         self.assertIn('Shows that could not be checked: 1', notify.call_args.args[2])
+
+    def test_scheduled_zero_missing_counts_distinguish_partial_complete_and_empty_libraries(self):
+        def fetch(url, **_):
+            if failure_status and url.endswith('/tv/1'):
+                return self.response(failure_status)
+            return self.response(data={'seasons': []})
+
+        self.prepare_episode_scan(fetch)
+        app = Flask(__name__)
+        app.jellyfin_service = self.media
+        app.tv_completeness_service = self.service
+        app.notification_service = Mock()
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = app
+
+        for failure_status, expected in (
+            (404, ('partial', 2, 1, 0)),
+            (429, ('partial', 2, 1, 0)),
+            (None, ('success', 3, 0, 0)),
+            (None, ('success', 0, 0, 0)),
+        ):
+            with self.subTest(failure_status=failure_status, expected=expected), patch('app.services.tmdb_service.time.sleep'):
+                if expected[1] == 0:
+                    self.media.get_shows.side_effect = None
+                    self.media.get_shows.return_value = ([], None)
+                scheduler._run_episode_scan(['TV'], 'jellyfin')
+                entry = self.saved[HISTORY_KEY][0]
+                self.assertEqual(tuple(entry[key] for key in ('status', 'checkedCount', 'uncheckedCount', 'missing')), expected)
+                self.assertEqual(self.service.status(self.scope)['result']['shows'], [])
 
     def test_tmdb_episode_metadata_uses_preferred_language_and_original_fallback(self):
         tmdb = self.make_tmdb()

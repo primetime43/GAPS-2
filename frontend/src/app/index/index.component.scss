@@ -58,6 +58,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--dashboard-accen
   h6 span { font-size: 14px; font-weight: 400; color: var(--dashboard-secondary); margin-left: 8px; }
 }
 .schedule-next { font-size: 14px; }
+.schedule-warning { color: #e9c789; }
 .schedule-error {
   color: #ffbc9a;
   button { background: none; border: 0; color: var(--dashboard-accent); text-decoration: underline; }
