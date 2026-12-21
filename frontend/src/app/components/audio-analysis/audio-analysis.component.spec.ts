@@ -82,6 +82,95 @@ describe('Audio Languages starter configuration', () => {
 });
 
 describe('Audio Languages collection results', () => {
+  it('restores a full collection across libraries without removing an individual rule or resetting results', fakeAsync(() => {
+    const rules = { 'collection/saga': 'Saga', 'item/1': 'First', 'item/old': 'Legacy' };
+    const profile: AudioProfile = { id: 'scope', name: 'French', kind: 'movie', libraries: ['Movies', 'Animation'],
+      preferred: 'fr', required: ['fr'], minimum: 1, multilingual: false, schedule: null, exclusions: rules };
+    const first: AudioItem = { id: '1', title: 'First', library: 'Movies', year: 2020, posterUrl: null,
+      seriesId: null, seriesTitle: null, season: null, episode: null, collections: [{ id: 'saga', name: 'Saga' }],
+      languages: ['en'], missing: ['fr'], unknown: null, status: 'issues', missingPreferred: true, belowMinimum: false };
+    const rows = [first, { ...first, id: '2', title: 'Second', library: 'Animation', year: 2021 },
+      ...Array.from({ length: 51 }, (_, n) => ({ ...first, id: 'm' + n, title: 'Movie ' + n, collections: [] }))];
+    const exclude = jasmine.createSpy('exclude').and.returnValues(throwError(() => ({})),
+      of({ 'item/1': 'First', 'item/old': 'Legacy' }), of({ 'item/1': 'First' }));
+    const exportRows = jasmine.createSpy('exportRows').and.resolveTo();
+    TestBed.configureTestingModule({
+      imports: [AudioAnalysisComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Scope', libraries: [] }) } },
+        { provide: AudioAnalysisService, useValue: {
+          profiles: () => of({ profiles: [profile], languages: [] }),
+          status: () => of({ profile, result: { settings: profile, completedAt: '2026-12-16T10:00:00Z', rows } }),
+          exclude,
+        } },
+        { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        { provide: ExportService, useValue: { exportRows } },
+      ],
+    });
+    const keys = ['gaps2.audio-profile.["plex","Scope"]', 'gaps2.audio-filters.scope', 'gaps2.audio-layout.scope'];
+    keys.forEach(key => localStorage.removeItem(key));
+    const fixture = TestBed.createComponent(AudioAnalysisComponent);
+    try {
+      fixture.detectChanges();
+      flushMicrotasks();
+      fixture.detectChanges();
+      const c = fixture.componentInstance;
+      const root: HTMLElement = fixture.nativeElement;
+      c.filters.query = 'Movie';
+      c.changeFilters();
+      c.setSort('year');
+      c.toggleSortDirection();
+      c.goToPage(2, root);
+      c.showExclusions = true;
+      fixture.detectChanges();
+      expect(c.results.count).toBe(2);
+      expect(root.querySelectorAll('.audio-item').length).toBe(2);
+      expect(root.querySelector('.audio-unavailable')?.textContent).toContain('Legacy');
+      expect(root.querySelector('.audio-collection')?.textContent).toContain('2 libraries');
+      c.filters.grouped = false;
+      c.filters.library = 'Animation';
+      c.changeFilters();
+      c.setSort('issues');
+      fixture.detectChanges();
+      expect(c.results.count).toBe(1);
+      expect(root.querySelector('td.audio-action-cell')?.textContent).toContain('Via collection');
+      const restore = () => {
+        root.querySelector<HTMLButtonElement>('.audio-action-cell button')!.click();
+        fixture.detectChanges();
+        expect(root.querySelector('dialog')?.textContent).toContain('2 movies · Animation, Movies');
+      };
+      restore();
+      root.querySelector<HTMLButtonElement>('dialog .btn-outline-light')!.click();
+      expect(exclude).not.toHaveBeenCalled();
+      void c.exportResults('csv');
+      flushMicrotasks();
+      expect(exportRows.calls.mostRecent().args[0][0].Exclusions).toBe('Saga');
+      for (const remaining of [1, 0]) {
+        restore();
+        root.querySelector<HTMLButtonElement>('dialog .btn-warning')!.click();
+        fixture.detectChanges();
+        expect(exclude).toHaveBeenCalledWith('plex', 'scope', 'collection/saga', false);
+        expect(c.results.count).toBe(remaining);
+      }
+      c.resetFilters();
+      fixture.detectChanges();
+      expect(c.results.count).toBe(1);
+      root.querySelector<HTMLButtonElement>('.audio-unavailable button')!.click();
+      fixture.detectChanges();
+      expect(c.exclusions).toEqual({ 'item/1': 'First' });
+      c.showExclusions = false;
+      fixture.detectChanges();
+      expect(c.page).toBe(2);
+      expect(c.sort).toBe('year');
+      expect(c.sortDirection).toBe('desc');
+      expect(c.filters.query).toBe('Movie');
+    } finally {
+      fixture.destroy();
+      keys.forEach(key => localStorage.removeItem(key));
+    }
+  }));
+
   it('returns to issues only when a collection is reopened after explicitly showing all movies', fakeAsync(() => {
     const profile: AudioProfile = { id: 'test', name: 'Movies', kind: 'movie', libraries: ['Movies'], preferred: 'en',
       required: [], minimum: 1, multilingual: false, schedule: null, exclusions: {} };
@@ -121,11 +210,18 @@ describe('Audio Languages collection results', () => {
       view.dispatchEvent(new Event('change'));
       fixture.detectChanges();
       const toggle = page.querySelector<HTMLButtonElement>('.audio-group-toggle')!;
-      const rowCount = () => page.querySelectorAll('.audio-group-details .audio-item').length;
+      const rowCount = () => page.querySelectorAll('.audio-result-list .audio-item').length;
+      expect(page.querySelectorAll('.audio-table thead').length).toBe(1);
+      expect(page.querySelectorAll('.page-picker').length).toBe(2);
+      expect(rowCount()).toBe(1);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      toggle.click();
+      fixture.detectChanges();
+      expect(rowCount()).toBe(0);
       toggle.click();
       fixture.detectChanges();
       expect(rowCount()).toBe(1);
-      page.querySelector<HTMLButtonElement>('.audio-group-details button[aria-pressed]')!.click();
+      page.querySelector<HTMLButtonElement>('.audio-result-list button[aria-pressed]')!.click();
       fixture.detectChanges();
       expect(rowCount()).toBe(2);
       toggle.click();
@@ -133,8 +229,8 @@ describe('Audio Languages collection results', () => {
       toggle.click();
       fixture.detectChanges();
       expect(rowCount()).toBe(1);
-      expect(page.querySelector('.audio-group-details')?.textContent).toContain('Missing English');
-      expect(page.querySelector('.audio-group-details')?.textContent).not.toContain('English available');
+      expect(page.querySelector('.audio-result-list')?.textContent).toContain('Missing English');
+      expect(page.querySelector('.audio-result-list')?.textContent).not.toContain('English available');
       expect(page.querySelector('.audio-result-list > table')).not.toBeNull();
       fixture.componentInstance.setDisplay('cards');
       fixture.detectChanges();
@@ -157,6 +253,70 @@ describe('Audio Languages collection results', () => {
 });
 
 describe('Audio Languages TV results', () => {
+  it('restores a season separately from episode rules and keeps the show action scoped', fakeAsync(() => {
+    const rules = { 'item/pilot': 'Pilot', 'show/bb/season/2': 'Breaking Bad', 'show/other': 'Other' };
+    const profile: AudioProfile = { id: 'tv-rules', name: 'TV rules', kind: 'tv', libraries: ['TV'], preferred: 'fr',
+      required: ['fr'], minimum: 1, multilingual: false, schedule: null, exclusions: rules };
+    const pilot: AudioItem = { id: 'pilot', title: 'Pilot', library: 'TV', year: 2008, posterUrl: null,
+      seriesId: 'bb', seriesTitle: 'Breaking Bad', season: 1, episode: 1, collections: [], languages: ['fr'],
+      missing: [], unknown: null, status: 'compliant', missingPreferred: false, belowMinimum: false };
+    const rows = [pilot, { ...pilot, season: 2, id: 'later', title: 'Later' },
+      { ...pilot, seriesId: 'other', seriesTitle: 'Other', id: 'other', season: null }];
+    const exclude = jasmine.createSpy('exclude').and.returnValues(
+      of({ 'item/pilot': 'Pilot', 'show/other': 'Other' }), of({ 'item/pilot': 'Pilot' }));
+    TestBed.configureTestingModule({
+      imports: [AudioAnalysisComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Shows', libraries: [] }) } },
+        { provide: AudioAnalysisService, useValue: {
+          profiles: () => of({ profiles: [profile], languages: [] }),
+          status: () => of({ profile, result: { settings: profile, completedAt: '2026-12-16T10:00:00Z', rows } }),
+          exclude,
+        } },
+        { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(AudioAnalysisComponent);
+    try {
+      fixture.detectChanges();
+      flushMicrotasks();
+      const c = fixture.componentInstance;
+      c.showExclusions = true;
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      const click = (selector: string) => {
+        root.querySelector<HTMLButtonElement>(selector)!.click();
+        fixture.detectChanges();
+      };
+      expect(c.episodeNumber({ ...pilot, season: null })).toBe('E01');
+      expect(c.episodeNumber({ ...pilot, episode: null })).toBe('');
+      expect(root.textContent).toContain('1 episode · 1 season');
+      click('.audio-group-toggle');
+      expect(root.querySelectorAll('.audio-season-toggle').length).toBe(2);
+      const season = root.querySelector<HTMLButtonElement>('.audio-season-row .audio-action-cell button')!;
+      season.closest('tr')!.querySelector<HTMLButtonElement>('.audio-season-toggle')!.click();
+      fixture.detectChanges();
+      expect(root.querySelector('.audio-episodes:not([hidden])')?.textContent).toContain('Via season');
+      expect(root.querySelector('.audio-episodes .audio-action-cell button')).toBeNull();
+      click('.audio-season-row .audio-action-cell button');
+      expect(exclude).toHaveBeenCalledWith('plex', 'tv-rules', 'show/bb/season/2', false);
+      expect(root.querySelectorAll('.audio-season-toggle').length).toBe(1);
+      click('.audio-group-table-row .audio-action-cell button');
+      expect(exclude).toHaveBeenCalledWith('plex', 'tv-rules', 'show/other', false);
+      expect(c.exclusions).toEqual({ 'item/pilot': 'Pilot' });
+      click('.audio-season-toggle');
+      expect(root.querySelector('.audio-episodes')?.textContent).toContain('S01E01');
+      c.showExclusions = false;
+      fixture.detectChanges();
+      expect(c.results.count).toBe(2);
+      expect(root.querySelector('.audio-season-toggle')).toBeNull();
+    } finally {
+      fixture.destroy();
+      localStorage.removeItem('gaps2.audio-profile.["plex","Shows"]');
+    }
+  }));
+
   it('combines review filters and restores excluded episodes through the results tabs', fakeAsync(() => {
     const profile: AudioProfile = { id: 'test-tv', name: 'French TV', kind: 'tv', libraries: ['TV'], preferred: 'fr',
       required: [], minimum: 1, multilingual: false, schedule: null,
@@ -223,11 +383,20 @@ describe('Audio Languages TV results', () => {
       expect(Array.from(page.querySelectorAll<HTMLAnchorElement>('.audio-result-list a[target="_blank"]')).map(link => link.href))
         .toEqual(['https://example.test/show', 'https://example.test/season', 'https://example.test/episode']);
 
-      const tabs = '[aria-labelledby="audio-results"] > .segmented-control';
+      const tabs = '[aria-labelledby="audio-results"] .segmented-control[aria-label="Last scan results"]';
       click(tabs + ' button:last-child');
-      expect(page.querySelector('#audio-view')).toBeNull();
+      flushMicrotasks();
+      fixture.detectChanges();
+      expect(page.querySelector<HTMLSelectElement>('#audio-view')?.value).toBe('matching');
+      expect(page.querySelectorAll('.page-picker').length).toBe(2);
+      expect(page.querySelectorAll('.audio-result-list thead').length).toBe(1);
+      click('.audio-exclusion-table .audio-group-toggle');
+      click('.audio-exclusion-table .audio-season-toggle');
       const exclusionTable = page.querySelector<HTMLTableElement>('.audio-exclusion-table')!;
-      expect(exclusionTable.textContent).toContain('Example Show · Season 1 · Excluded episode');
+      expect(exclusionTable.querySelector('.audio-group-toggle')?.textContent).toContain('Example Show');
+      expect(exclusionTable.querySelector('.audio-season-toggle')?.textContent).toContain('Season 1');
+      expect(exclusionTable.querySelector('.audio-item')?.textContent).toContain('S01E02');
+      expect(exclusionTable.querySelector('.audio-item')?.textContent).toContain('Excluded episode');
       expect(exclusionTable.textContent).toContain('Audio metadata unavailable');
       expect(exclusionTable.querySelector('tbody .audio-library-cell')?.textContent).toContain('TV');
       expect(exclusionTable.querySelector('tbody .audio-status-cell')?.textContent).toContain('Needs review');
@@ -246,13 +415,13 @@ describe('Audio Languages TV results', () => {
           frame.style.width = originalWidth;
         }
       }
-      click('.audio-exclusion-table button');
+      click('.audio-exclusion-table .audio-item .audio-action-cell button');
       expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
-      click('.audio-exclusion-table button');
+      click('.audio-exclusion-table .audio-item .audio-action-cell button');
       expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/2', false);
       expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Legacy exclusion');
       expect(page.querySelector('.audio-exclusion-table')?.textContent).not.toContain('Excluded episode');
-      click('.audio-exclusion-table button');
+      click('.audio-unavailable button');
       expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/legacy', false);
       expect(page.querySelector('.audio-exclusion-table')).toBeNull();
       click(tabs + ' button:first-child');

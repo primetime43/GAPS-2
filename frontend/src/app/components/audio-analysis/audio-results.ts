@@ -22,6 +22,10 @@ export const DEFAULT_AUDIO_FILTERS: AudioFilters = {
 };
 
 export interface AudioGroup {
+  unavailable?: AudioExclusion;
+  excludedSeasons?: number;
+  excludedEpisodes?: number;
+  libraries: string[];
   key: string;
   exclusion: string;
   title: string;
@@ -132,7 +136,7 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
       const groupKey = JSON.stringify([membership.key.startsWith('collection/') ? '' : item.library, membership.key]);
       if (!groups.has(groupKey)) {
         groups.set(groupKey, {
-          key: groupKey, exclusion: membership.key, title: membership.title, library: item.library,
+          key: groupKey, libraries: [], exclusion: membership.key, title: membership.title, library: item.library,
           year: membership.key.startsWith('collection/') ? null : item.year, posterUrl: membership.poster,
           webUrl: null, status: 'compliant',
           languages: [], count: 0, issues: 0, undetermined: 0, inconsistent: false,
@@ -157,6 +161,7 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     if (filters.inconsistent && !group.inconsistent) continue;
     const libraryItems = filters.library ? all.filter(item => item.library === filters.library) : all;
     if (!libraryItems.length) continue;
+    group.libraries = [...new Set(all.map(item => item.library))].sort();
     group.library = [...new Set(libraryItems.map(item => item.library))].sort().join(', ');
     const matchesTitle = group.title.toLocaleLowerCase().includes(query);
     const matches = libraryItems.filter(item => {
@@ -178,7 +183,11 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
       filters.view === 'matching' || item.status === filters.view
       || (filters.view === 'issues' && item.status === 'undetermined'));
     if (!group.rows.length) continue;
-    if (group.exclusion.startsWith('collection/')) group.collectionRows = all;
+    if (group.exclusion.startsWith('collection/')) {
+      group.collectionRows = all;
+      group.year = all.reduce<number | null>((year, item) =>
+        item.year !== null && (year === null || item.year < year) ? item.year : year, null);
+    }
     group.count = all.length;
     group.status = all.some(item => item.status === 'issues') ? 'issues'
       : all.some(item => item.status === 'undetermined') ? 'undetermined' : 'compliant';
@@ -210,6 +219,55 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     issues: displayed.filter(item => item.status === 'issues').length,
     undetermined: displayed.filter(item => item.status === 'undetermined').length,
   };
+}
+
+// Index direct and inherited rules separately from the rows displayed in each group.
+export function excludedAudio(result: AudioResult, entries: AudioExclusion[], filters: AudioFilters,
+                               sort: AudioSort, direction: 'asc' | 'desc') {
+  const excluded = new Map<string, AudioItem>();
+  const rules = new Map<string, AudioExclusion[]>();
+  for (const entry of entries) {
+    for (const item of entry.rows) {
+      const key = audioItemIdentity(item);
+      excluded.set(key, item);
+      const matching = rules.get(key) ?? [];
+      matching.push(entry);
+      rules.set(key, matching);
+    }
+  }
+
+  const rows = [...excluded.values()].map(item => {
+    if (result.settings.kind === 'tv') return item;
+    const sources = rules.get(audioItemIdentity(item))!;
+    if (sources.some(rule => rule.scope === 'movie')) return item;
+    // Do not place an inherited exclusion under an unrelated collection.
+    return { ...item, collections: item.collections.filter(collection =>
+      sources.some(rule => rule.key === 'collection/' + collection.id)) };
+  });
+  const results = audioResults({ ...result, rows }, filters, {}, sort, direction);
+  if (result.settings.kind === 'tv') {
+    const keys = new Set(entries.map(entry => entry.key));
+    for (const group of results.groups) {
+      group.excludedSeasons = group.seasons.filter(season => keys.has(season.key)).length;
+      group.excludedEpisodes = group.rows.filter(item => keys.has(itemKey(item))).length;
+    }
+  }
+  const query = filters.query.trim().toLocaleLowerCase();
+  if (!filters.library && !filters.available && !filters.missing && !filters.missingPreferred &&
+      !filters.monolingual && !filters.multilingualWithoutPreferred && filters.languageCount === null &&
+      !filters.inconsistent && !filters.unknown && (filters.view === 'matching' || filters.view === 'all')) {
+    for (const entry of entries) {
+      if (entry.rows.length || !entry.label.toLocaleLowerCase().includes(query)) continue;
+      results.groups.push({
+        key: entry.key, exclusion: entry.key, title: entry.label, unavailable: entry,
+        library: '', libraries: [], year: null, posterUrl: null, webUrl: null,
+        status: 'undetermined', languages: [], count: 0, issues: 0, undetermined: 0,
+        inconsistent: false, rows: [], collectionRows: [], seasons: [],
+      });
+    }
+    sortAudioGroups(results.groups, sort, direction);
+  }
+  return { results, rules };
 }
 
 function seasonKey(series: string, item: AudioItem): string {

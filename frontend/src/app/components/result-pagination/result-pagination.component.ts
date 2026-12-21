@@ -8,7 +8,7 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
     @if (lastPage() > 1 || (showSinglePage() && total() > 0)) {
       <nav class="d-flex flex-wrap align-items-center gap-2" [attr.aria-label]="'pagination.results' | translate">
         <span class="text-muted small" aria-live="polite">
-          {{ 'pagination.range' | translate:{ first: firstEntry(), last: lastEntry(), total: total() } }}
+          {{ rangeLabel() | translate:{ first: firstEntry(), last: lastEntry(), total: total() } }}
         </span>
         <div class="btn-group btn-group-sm" data-bs-theme="dark" role="group" [attr.aria-label]="'pagination.controls' | translate">
           <button type="button" class="btn btn-outline-light" [title]="'pagination.first' | translate"
@@ -41,6 +41,7 @@ export class ResultPaginationComponent {
   readonly total = input.required<number>();
   readonly pageSize = input.required<number>();
   readonly page = input.required<number>();
+  readonly rangeLabel = input('pagination.range');
   readonly showSinglePage = input(false);
   readonly pageChange = output<number>();
   readonly lastPage = computed(() => Math.max(1, Math.ceil(this.total() / this.pageSize())));

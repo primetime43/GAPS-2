@@ -75,7 +75,7 @@
           <option [value]="option.value" [disabled]="!sortAvailable(option.value)">{{ option.label }}</option>
         }
       </select>
-      @if (sortBy !== 'default' && sortBy !== 'relevance') {
+      @if (sortingGroups || (sortBy !== 'default' && sortBy !== 'relevance')) {
         @let directionHint = 'discovery.reverseSort' | translate:{
           current: (directionLabel(effectiveSortDirection) | translate),
           next: (directionLabel(reversedSortDirection) | translate)

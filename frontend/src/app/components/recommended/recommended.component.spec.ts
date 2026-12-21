@@ -776,8 +776,7 @@ describe('RecommendedComponent', () => {
 
     const page: HTMLElement = fixture.nativeElement;
     expect(page.querySelector('.result-library')).not.toBeNull();
-    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
-    fixture.detectChanges();
+    expect(page.querySelector('.collection-table-toggle')?.getAttribute('aria-expanded')).toBe('true');
     expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
     expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
     expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
@@ -787,8 +786,7 @@ describe('RecommendedComponent', () => {
     component.resultLibrary = 'Archive';
     component.applyFilter();
     fixture.detectChanges();
-    page.querySelector<HTMLButtonElement>('.collection-table-toggle')!.click();
-    fixture.detectChanges();
+    expect(page.querySelector('.collection-table-toggle')?.getAttribute('aria-expanded')).toBe('true');
     expect(page.querySelector('.result-table')?.textContent).toContain('Undated show');
     expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([1, 0, 1]);
 
@@ -829,8 +827,12 @@ describe('RecommendedComponent', () => {
     expect(component.allGaps.length).toBe(1);
     expect(component.resultView).toBe('table');
     const toggle = fixture.nativeElement.querySelector('.collection-table-toggle');
-    expect(toggle.querySelector('.collection-table-poster img')?.getAttribute('src')).toBe('/aliens.jpg');
-    expect(fixture.nativeElement.querySelector('.result-table')).toBeNull();
+    expect(toggle.querySelector('.collection-table-poster')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.nativeElement.querySelector('.result-row-poster img').getAttribute('src')).toBe('/aliens.jpg');
+    toggle.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.result-row-title')).toBeNull();
     toggle.click();
     fixture.detectChanges();
     const table = fixture.nativeElement.querySelector('.result-table');
@@ -858,15 +860,18 @@ describe('RecommendedComponent', () => {
 
     const page: HTMLElement = fixture.nativeElement;
     const [first, second] = Array.from(page.querySelectorAll<HTMLButtonElement>('.collection-table-toggle'));
-    expect(first.getAttribute('aria-expanded')).toBe('false');
-    expect(page.querySelectorAll('.result-table').length).toBe(0);
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(second.getAttribute('aria-expanded')).toBe('true');
+    expect(page.querySelectorAll('.result-row-title').length).toBe(3);
+    expect(page.querySelector('select.result-sort option[value="default"]')?.textContent?.trim()).toBe('Collection');
+    expect(page.querySelectorAll('.result-section img').length).toBe(0);
+    expect(page.querySelector('.result-row-poster img')?.getAttribute('src')).toBe('/first-collection.jpg');
+    first.click();
+    second.click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+    expect(page.querySelectorAll('.result-row-title').length).toBe(0);
     expect(first.textContent).toContain('2 titles');
-    const firstPoster = first.querySelector<HTMLImageElement>('.collection-table-poster img')!;
-    expect(firstPoster.getAttribute('src')).toBe('/first-collection.jpg');
-    firstPoster.dispatchEvent(new Event('error'));
-    expect(firstPoster.hidden).toBeTrue();
-    expect(first.querySelector('.collection-table-poster')?.textContent).toContain('No image');
-    expect(second.querySelector('.collection-table-poster img')).toBeNull();
     const ignoreAll = spyOn(component, 'ignoreCollection');
     page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
     expect(ignoreAll).toHaveBeenCalled();
@@ -875,12 +880,12 @@ describe('RecommendedComponent', () => {
     first.click();
     second.click();
     fixture.detectChanges();
-    expect(page.querySelectorAll('.result-table tbody tr').length).toBe(3);
+    expect(page.querySelectorAll('.result-table .result-row-title').length).toBe(3);
     expect(second.getAttribute('aria-expanded')).toBe('true');
 
     first.click();
     fixture.detectChanges();
-    expect(page.querySelector('#' + first.getAttribute('aria-controls'))?.querySelector('table')).toBeNull();
+    expect(page.querySelector('#' + first.getAttribute('aria-controls'))!.querySelector('.result-row-title')).toBeNull();
     expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
 
     component.resultView = 'cards';
@@ -889,6 +894,25 @@ describe('RecommendedComponent', () => {
     component.resultView = 'table';
     fixture.detectChanges();
     expect(page.querySelector('.result-table')?.textContent).toContain('Second movie');
+  });
+
+  it('sorts whole movie collections before paging without rearranging the card stacks', () => {
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'Zulu', groupName: 'Z' }),
+      ...Array.from({ length: 51 }, (_, i) => gap({ id: i + 2, name: String(i), groupName: 'A' })),
+    ];
+    component.setView('all');
+    component.setResultSort('default');
+    expect(component.visibleGroups.map(group => group.name)).toEqual(['A']);
+    component.tablePage = 2;
+    expect(component.visibleGroups.map(group => group.name)).toEqual(['A', 'Z']);
+    expect(component.isGroupOpen(component.visibleGroups[0])).toBeTrue();
+    component.setResultSortDirection('desc');
+    expect(component.visibleGroups.map(group => group.name)).toEqual(['Z', 'A']);
+    component.setResultSortDirection('asc');
+    component.setResultView('cards');
+    expect(component.visibleGroups.map(group => group.name)).toEqual(['Z', 'A']);
   });
 
   it('previews the full group and keeps clicked stacks open independently', () => {
@@ -1091,6 +1115,101 @@ describe('RecommendedComponent', () => {
     }
   });
 
+  it('keeps each movie exactly once across page boundaries with synchronized top and bottom pagers', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.setResultSort('name');
+    const page: HTMLElement = fixture.nativeElement;
+    for (const size of [0, 1, 49, 50, 51, 100, 101, 1001]) {
+      component.allGaps = Array.from({ length: size }, (_, i) =>
+        gap({ id: i + 1, name: String(i).padStart(4, '0'), groupName: i % 2 ? 'B' : 'A' }));
+      component.setView('all');
+      const ids: number[] = [];
+      for (let offset = 0; offset < size; offset += 50) {
+        component.tablePage = offset / 50 + 1;
+        ids.push(...component.visibleGroups.flatMap(group => group.gaps.map(movie => movie.id)));
+      }
+      expect(ids).toEqual(component.allGaps.map(movie => movie.id));
+      expect(component.resultEntryCount).toBe(size);
+      if (size === 100) {
+        fixture.detectChanges();
+        expect(page.querySelectorAll('app-result-pagination').length).toBe(2);
+        expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+        expect(page.querySelectorAll('.result-row-title').length).toBe(50);
+        page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+        expect(component.pendingGroupExclusion?.ids).toEqual(ids.filter(id => id % 2 === 1));
+        component.pendingGroupExclusion = null;
+      }
+    }
+  });
+
+  it('keeps the collection context and page after a failed bulk exclusion in global order', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    component.allGaps = Array.from({ length: 51 }, (_, i) =>
+      gap({ id: i + 1, name: String(i).padStart(2, '0'), groupName: i % 2 ? 'B' : 'A', libraries: ['Cinema'] }));
+    component.setView('all');
+    component.setResultSort('name');
+    component.tablePage = 2;
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('.result-libraries')?.textContent).toContain('Library · Cinema');
+    const failed = new Subject<void>();
+    recommendationService.addIgnoredBulk.and.returnValue(failed);
+    page.querySelector<HTMLButtonElement>('.collection-ignore-btn')!.click();
+    expect(component.pendingGroupExclusion?.name).toBe('A');
+    component.onGroupExclusionConfirm();
+    expect(recommendationService.addIgnoredBulk).toHaveBeenCalledOnceWith(
+      Array.from({ length: 26 }, (_, i) => 2 * i + 1));
+    failed.error(new Error('offline'));
+    fixture.detectChanges();
+    expect(component.ignoredIds.size).toBe(0);
+    expect(component.tablePage).toBe(2);
+    expect(page.querySelector('.table-movie-link')?.textContent).toContain('50');
+    expect(component.groupExclusionSaving).toBeFalse();
+    expect(component.errorMessage).toBeTruthy();
+  });
+
+  it('filters excluded movies by genre and rating while retaining unknown legacy data', () => {
+    component.allGaps = [
+      gap({ id: 1, year: 2010, genreIds: [3], tmdbRating: 8, libraries: ['Cinema'] }),
+      gap({ id: 2, year: 2010, genreIds: [3], tmdbRating: 4 }),
+      gap({ id: 3, year: 2010, genreIds: [5], tmdbRating: 9 }),
+    ];
+    component.ignoredIds = new Set([1, 2, 3, 4]);
+    component.ratingSource = 'tmdb';
+    component.minRating = 6;
+    component.genreFilter = 3;
+    component.displayExclusions();
+    expect(component.visibleGroups.flatMap(group => group.gaps.map(movie => movie.id))).toEqual([1, 4]);
+    expect(component.exclusionCount).toBe(2);
+    expect(component.ratingHiddenCount).toBe(1);
+    component.setView('all');
+    expect(component.resultEntryCount).toBe(0);
+  });
+
+  it('orders movie ratings and votes across groups, keeping missing metadata last', () => {
+    component.setResultView('table');
+    component.ratingSource = 'tmdb';
+    component.allGaps = [
+      gap({ id: 1, groupName: 'A', tmdbRating: 8, tmdbVotes: 99 }),
+      gap({ id: 2, groupName: 'A', tmdbRating: 6, tmdbVotes: 12 }),
+      gap({ id: 3, groupName: 'B', tmdbRating: 7, tmdbVotes: 58 }),
+      gap({ id: 4, groupName: 'B' }),
+    ];
+    const ids = () => component.visibleGroups.flatMap(group => group.gaps.map(movie => movie.id));
+    component.setResultSort('rating');
+    component.setResultSortDirection('desc');
+    expect(ids()).toEqual([1, 3, 2, 4]);
+    component.setResultSort('votes');
+    component.setResultSortDirection('asc');
+    expect(ids()).toEqual([2, 3, 1, 4]);
+  });
+
   it('paginates table rows across group boundaries and resets on search', () => {
     fixture.detectChanges();
     component.hasServer = true;
@@ -1102,15 +1221,17 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
 
     const page: HTMLElement = fixture.nativeElement;
-    const picker = page.querySelector<HTMLSelectElement>('app-result-pagination select')!;
+    const [picker, bottom] = Array.from(page.querySelectorAll<HTMLSelectElement>('app-result-pagination select'));
     const ids = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.id));
     expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 1));
     picker.value = '2';
     picker.dispatchEvent(new Event('change'));
     fixture.detectChanges();
     expect(ids()).toEqual(Array.from({ length: 50 }, (_, index) => index + 51));
-    page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="Last page"]')!.click();
+    expect(bottom.value).toBe('2');
+    bottom.closest('app-result-pagination')!.querySelector<HTMLButtonElement>('button[aria-label="Last page"]')!.click();
     fixture.detectChanges();
+    expect(picker.value).toBe('3');
     expect(ids()).toEqual([101, 102, 103, 104, 105]);
     page.querySelector<HTMLButtonElement>('app-result-pagination button[aria-label="First page"]')!.click();
     expect(component.tablePage).toBe(1);
@@ -1121,11 +1242,13 @@ describe('RecommendedComponent', () => {
     expect(ids()).toEqual([104]);
     fixture.detectChanges();
     expect(picker.disabled).toBeTrue();
+    expect(bottom.disabled).toBeTrue();
+    expect(bottom.value).toBe('1');
     expect(getComputedStyle(picker).backgroundColor).toBe('rgb(38, 38, 38)');
     expect(getComputedStyle(picker).color).toBe('rgb(181, 181, 181)');
   });
 
-  it('sorts movie tables by title across collections while retaining separate tables and group actions', () => {
+  it('sorts movies across collections in one table with scoped group actions', () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.scanMode = true;
@@ -1142,7 +1265,11 @@ describe('RecommendedComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const tableTitles = () => Array.from(page.querySelectorAll('.result-table .result-row-title a'), link => link.textContent!.trim());
     expect(tableTitles()).toEqual(['Alpha', 'Bravo', 'Zulu']);
-    expect(page.querySelectorAll('.result-table').length).toBe(3);
+    expect(page.querySelectorAll('.result-table').length).toBe(1);
+    expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+    expect(page.querySelectorAll('.result-row-actions .collection-ignore-btn').length).toBe(3);
+    expect(page.querySelector('.result-row-actions .collection-ignore-btn')?.textContent?.trim()).toBe('Exclude collection');
+    expect(page.querySelector('.result-row-title button')).toBeNull();
     expect(Array.from(page.querySelectorAll('.collection-table-title'), title => title.textContent)).toEqual(['A', 'B', 'A']);
 
     component.sortDirection = 'desc';
@@ -1171,6 +1298,7 @@ describe('RecommendedComponent', () => {
     component.displayExclusions();
     fixture.detectChanges();
     expect(tableTitles()).toEqual(['Zulu', 'Alpha']);
+    expect(page.querySelector('.result-row-actions .collection-ignore-btn')?.textContent?.trim()).toBe('Restore collection');
     expect(page.querySelectorAll('.result-table').length).toBe(1);
   });
 
@@ -1252,7 +1380,7 @@ describe('RecommendedComponent', () => {
     expect(visible()).toEqual([49, 52]);
   });
 
-  it('sorts only the selected movie collection when clicking Year', async () => {
+  it('sorts all movies from the Year header and synchronizes the selector', async () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.scanMode = true;
@@ -1266,7 +1394,7 @@ describe('RecommendedComponent', () => {
     component.setView('all');
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    page.querySelectorAll<HTMLButtonElement>('.collection-table-toggle').forEach(button => button.click());
+    expect(page.querySelectorAll('.result-section').length).toBe(2);
     fixture.detectChanges();
     const yearButton = () => page.querySelector<HTMLButtonElement>('[data-sort="year"]')!;
     expect(page.querySelector('[data-sort="name"]')?.textContent).toContain('Movie');
@@ -1276,19 +1404,19 @@ describe('RecommendedComponent', () => {
     yearButton().click();
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(years()).toEqual([2000, 2024, 2018, 2010]);
+    expect(years()).toEqual([2000, 2010, 2018, 2024]);
     expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    expect(page.querySelectorAll('[data-sort="year"]')[1].closest('th')?.getAttribute('aria-sort')).toBe('none');
-    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('default');
+    expect(page.querySelectorAll('[data-sort="year"]').length).toBe(1);
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
 
     yearButton().click();
     fixture.detectChanges();
-    expect(years()).toEqual([2024, 2000, 2018, 2010]);
+    expect(years()).toEqual([2024, 2018, 2010, 2000]);
     expect(yearButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
-    expect(preferencesService.save).not.toHaveBeenCalled();
+    expect(preferencesService.save).toHaveBeenCalled();
   });
 
-  it('reverses the years only in the clicked table when the global sort splits a collection', () => {
+  it('reverses all years when the global sort splits a collection', () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.scanMode = true;
@@ -1307,17 +1435,87 @@ describe('RecommendedComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const sectionYears = () => Array.from(page.querySelectorAll('.result-table'), table =>
       Array.from(table.querySelectorAll('.result-row-year'), cell => Number(cell.textContent)));
-    expect(sectionYears()).toEqual([[1980, 1983], [1986], [2015, 2017]]);
+    expect(sectionYears()).toEqual([[1980, 1983, 1986, 2015, 2017]]);
 
     page.querySelector<HTMLButtonElement>('[data-sort="year"]')!.click();
     fixture.detectChanges();
-    expect(sectionYears()).toEqual([[1983, 1980], [1986], [2015, 2017]]);
+    expect(sectionYears()).toEqual([[2017, 2015, 1986, 1983, 1980]]);
     expect(Array.from(page.querySelectorAll('[data-sort="year"]'), button =>
-      button.closest('th')?.getAttribute('aria-sort'))).toEqual(['descending', 'ascending', 'ascending']);
-    expect(component.sortDirection).toBe('asc');
+      button.closest('th')?.getAttribute('aria-sort'))).toEqual(['descending']);
+    expect(component.sortDirection).toBe('desc');
   });
 
-  it('sorts titles only in the clicked TV table, including when a franchise has multiple tables', async () => {
+  for (const provider of ['tmdb', 'tvdb'] as const) {
+    it(`keeps both pagers and the full ${provider} group scope when sorting across pages`, () => {
+      fixture.detectChanges();
+      component.hasServer = true;
+      component.setMediaType('tv', false);
+      component.tvProvider = provider;
+      component.scanMode = true;
+      component.setResultView('table');
+      component.allGaps = component['normalizeGaps'](Array.from({ length: 51 }, (_, i) => ({
+        tvdbId: 100 + i, tmdbId: 200 + i, name: String(i).padStart(2, '0'), year: 2020,
+        franchiseName: i % 2 ? 'JAG' : 'Breaking Bad',
+        recommendationSource: i % 2 ? 'NCIS' : 'Dexter', libraries: ['Shows'],
+      })));
+      component.setView('missing');
+      component.setResultSort('default');
+      fixture.detectChanges();
+      const page: HTMLElement = fixture.nativeElement;
+      const isTmdb = provider === 'tmdb';
+      const group = isTmdb ? 'Recommended from Dexter' : 'Breaking Bad';
+      const [top, bottom] = Array.from(page.querySelectorAll<HTMLSelectElement>('.page-picker'));
+      expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+      expect(page.querySelectorAll('.collection-table-toggle').length).toBe(2);
+      expect(page.querySelector('.collection-table-toggle')?.textContent).toContain(group);
+      expect(page.querySelector('.result-sort option[value="default"]')?.textContent?.trim())
+        .toBe(isTmdb ? 'Source show' : 'Franchise');
+      expect(page.querySelector('.result-row-title')?.textContent).toContain(isTmdb ? 'Shows · TMDB' : 'Shows · TheTVDB');
+      component.setResultSort('name');
+      fixture.detectChanges();
+      expect(page.querySelectorAll('.result-row-title').length).toBe(50);
+      expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+      bottom.value = '2';
+      bottom.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(top.value).toBe('2');
+      expect(page.querySelector('.result-row-title')?.textContent).toContain(group);
+      const action = page.querySelector<HTMLButtonElement>('.result-row-actions .collection-ignore-btn')!;
+      action.click();
+      expect(component.pendingGroupExclusion?.name).toBe(group);
+      expect(tvdbService.addIgnoredBulk).not.toHaveBeenCalled();
+      tvdbService.addIgnoredBulk.and.returnValue(of({}));
+      component.onGroupExclusionConfirm();
+      expect(tvdbService.addIgnoredBulk).toHaveBeenCalledOnceWith(
+        Array.from({ length: 26 }, (_, i) => (isTmdb ? 200 : 100) + 2 * i), provider);
+      component.displayExclusions();
+      fixture.detectChanges();
+      expect(page.querySelectorAll('.result-row-title').length).toBe(26);
+      expect(page.querySelectorAll('.page-picker:disabled').length).toBe(2);
+      expect(page.querySelectorAll('.result-table thead').length).toBe(1);
+    });
+  }
+
+  it('keeps repeated TMDB recommendations and counts the exclusion rule once', () => {
+    component.setMediaType('tv', false);
+    component.tvProvider = 'tmdb';
+    component.setResultView('table');
+    component.allGaps = component['normalizeGaps'](['Breaking Bad', 'Ozark'].map((source, i) => ({
+      name: 'Better Call Saul', year: 2015, tmdbId: 42, tvdbId: 123,
+      recommendationSource: source, libraries: [i ? 'Archive' : 'Shows'],
+    })));
+    component.ignoredIds = new Set([42]);
+    component.displayExclusions();
+    expect(component.resultEntryCount).toBe(2);
+    expect(component.exclusionCount).toBe(1);
+    expect(component.visibleGroups.map(group => group.name)).toEqual(['Recommended from Breaking Bad', 'Recommended from Ozark']);
+    component.resultLibrary = 'Archive';
+    component.applyFilter();
+    expect(component.resultEntryCount).toBe(1);
+    expect(component.visibleGroups[0].name).toBe('Recommended from Ozark');
+  });
+
+  it('sorts all TV rows from a single header without reordering them by franchise', async () => {
     fixture.detectChanges();
     component.hasServer = true;
     component.setMediaType('tv', false);
@@ -1343,22 +1541,23 @@ describe('RecommendedComponent', () => {
     titleButton().click();
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(titles()).toEqual([['Alpha', 'Zulu'], ['Aaron'], ['Echo', 'Bravo']]);
+    expect(titles()).toEqual([['Aaron', 'Alpha', 'Bravo', 'Echo', 'Zulu']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('year');
+    expect(page.querySelector<HTMLSelectElement>('.result-sort')?.value).toBe('name');
 
     titleButton().click();
     fixture.detectChanges();
-    expect(titles()).toEqual([['Zulu', 'Alpha'], ['Aaron'], ['Echo', 'Bravo']]);
+    expect(titles()).toEqual([['Zulu', 'Echo', 'Bravo', 'Alpha', 'Aaron']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('descending');
 
+    component.setResultSort('year');
     component.setResultSortDirection('asc');
     fixture.detectChanges();
-    expect(titles()).toEqual([['Bravo', 'Echo'], ['Aaron'], ['Alpha', 'Zulu']]);
+    expect(titles()).toEqual([['Bravo', 'Echo', 'Aaron', 'Alpha', 'Zulu']]);
     expect(titleButton().closest('th')?.getAttribute('aria-sort')).toBe('none');
   });
 
-  it('sorts the current table without moving movies between pages', () => {
+  it('sorts movies before pagination and returns to the first page', () => {
     component.setResultView('table');
     component.allGaps = [
       ...Array.from({ length: 52 }, (_, index) => gap({
@@ -1370,12 +1569,12 @@ describe('RecommendedComponent', () => {
     component.tablePage = 2;
     const names = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.name));
     expect(names()).toEqual(['Title 02', 'Title 01', 'Other collection']);
-    component.toggleTableSort(component.visibleGroups[0], 'name');
-    expect(component.tablePage).toBe(2);
-    expect(names()).toEqual(['Title 01', 'Title 02', 'Other collection']);
-    component.tablePage = 1;
-    expect(names()[0]).toBe('Title 52');
-    expect(names().at(-1)).toBe('Title 03');
+    component.toggleTableSort('name');
+    expect(component.tablePage).toBe(1);
+    expect(names()[0]).toBe('Other collection');
+    expect(names().at(-1)).toBe('Title 49');
+    component.tablePage = 2;
+    expect(names()).toEqual(['Title 50', 'Title 51', 'Title 52']);
   });
 
   it('remembers result and exclusion pages and clamps the exclusion page after restoration', () => {

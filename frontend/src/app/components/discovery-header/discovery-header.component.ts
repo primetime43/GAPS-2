@@ -54,6 +54,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() search = '';
   @Input() searchPlaceholder = 'discovery.filterByTitle';
   @Input() sortBy: Sort;
+  @Input() groupSortLabel: string | null = null;
   @Input() sortDirection?: SortDirection;
   @Input() sortOptions: ReadonlyArray<{ value: string; label: string }> = DISCOVERY_SORT_OPTIONS;
   @Input() showImdbRatings = false;
@@ -97,8 +98,12 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   }
 
 
+  get sortingGroups(): boolean {
+    return !!this.groupSortLabel && this.sortBy === 'default';
+  }
+
   get effectiveSortDirection(): SortDirection {
-    return this.sortDirection ?? (this.sortBy === 'name' ? 'asc' : 'desc');
+    return this.sortDirection ?? (this.sortBy === 'name' || this.sortingGroups ? 'asc' : 'desc');
   }
 
   get reversedSortDirection(): SortDirection {
@@ -107,7 +112,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
 
   directionLabel(direction: SortDirection): string {
     const ascending = direction === 'asc';
-    if (this.sortBy === 'name') return ascending ? 'discovery.sort.az' : 'discovery.sort.za';
+    if (this.sortBy === 'name' || this.sortingGroups) return ascending ? 'discovery.sort.az' : 'discovery.sort.za';
     if (this.sortBy === 'year') return ascending ? 'discovery.sort.oldest' : 'discovery.sort.newest';
     if (this.sortBy === 'missingCount') return ascending ? 'discovery.sort.fewestMissing' : 'discovery.sort.mostMissing';
     return ascending ? 'discovery.sort.lowHigh' : 'discovery.sort.highLow';
@@ -121,6 +126,7 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   }
 
   private sortLabel(option: { value: string; label: string }): string {
+    if (this.groupSortLabel && option.value === 'default') return this.groupSortLabel;
     if (this.mediaType === 'tv' && option.value === 'relevance') return 'discovery.sort.relevance';
     if (this.ratingsAvailable && option.value === 'rating') {
       return this.effectiveRatingSource === 'imdb' ? 'discovery.sort.ratingImdb' : 'discovery.sort.ratingTmdb';

@@ -46,3 +46,20 @@
   .result-sort { flex: 1; width: auto; min-width: 0; }
   .rating-filter-button, .result-controls > .dropdown { width: 100%; }
 }
+
+:host(.gap-results-header) .btn-outline-secondary {
+  --bs-btn-color: #c4d6db;
+}
+
+@media (max-width: 575.98px) {
+  :host(.gap-results-header) .result-toolbar > .segmented-control.ms-auto {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+
+    .btn {
+      min-height: 2.75rem;
+      overflow-wrap: anywhere;
+    }
+  }
+}
