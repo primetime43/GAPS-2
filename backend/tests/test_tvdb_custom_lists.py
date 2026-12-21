@@ -151,7 +151,7 @@ class TvdbCustomListsTests(unittest.TestCase):
         )
 
     def test_full_scans_do_not_automatically_choose_custom_lists(self):
-        gaps = self.service.find_franchise_gaps([{'tvdbId': 72241}], {72241})
+        gaps = self.service.find_franchise_gaps([{'tvdbId': 72241}], {72241}).gaps
         self.assertEqual(gaps, [])
         self.service._request.assert_not_called()
 
@@ -163,7 +163,7 @@ class TvdbCustomListsTests(unittest.TestCase):
         gaps = self.service.find_franchise_gaps([
             {'tvdbId': 72241, 'libraries': ['Anime', 'TV']},
             {'tvdbId': 2, 'libraries': ['Archive', 'TV']},
-        ], {72241, 2})
+        ], {72241, 2}).gaps
 
         self.assertEqual([(g['tvdbId'], g['libraries']) for g in gaps], [
             (3, ['Anime', 'Archive', 'TV']),

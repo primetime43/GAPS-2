@@ -18,11 +18,52 @@ it cannot change the manual scan's progress. A real (int) generation is guarded
 — writes apply only while it's still the active scan.
 """
 
+import logging
 import threading
 
 from app.services import config_store
 from app.services.media_servers import scan_scope
 from app.services.redaction import redact_sensitive_text
+
+logger = logging.getLogger(__name__)
+_SCAN_SNAPSHOT_WRITE_LOCK = threading.Lock()
+
+
+def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str | None = None) -> None:
+    """Keep the latest results and preserve a verified snapshot through partial runs."""
+    try:
+        with _SCAN_SNAPSHOT_WRITE_LOCK:
+            previous = config_store.get(key)
+            if previous is None and warning and legacy_key:
+                legacy = config_store.get(legacy_key)
+                if isinstance(legacy, dict) and (legacy.get('provider') or 'tvdb') == snapshot.get('provider'):
+                    previous = legacy
+            if not isinstance(previous, dict):
+                previous = {}
+            if (previous.get('completed_at') or '') > snapshot['completed_at']:
+                return
+            if warning:
+                snapshot['scan_warning'] = warning
+                verified = previous.get('last_verified') if previous.get('scan_warning') else previous
+                if verified:
+                    snapshot['last_verified'] = verified
+            config_store.put(key, snapshot)
+    except OSError as error:
+        logger.warning('Failed to persist %s: %s', key, error)
+
+
+def gap_scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict], problems: list[str]) -> str:
+    if not problems:
+        return ''
+    missing = sum(not gap['owned'] for gap in gaps)
+    examples = '; '.join(problems[:5])
+    warning = (
+        f'Scan completed with warnings. {checked} of {checked + unchecked} {items} checked, '
+        f'{unchecked} unchecked, {missing} missing {items} verified. {examples}'
+    )
+    if len(problems) > 5:
+        warning += f' (+{len(problems) - 5} more lookup failures)'
+    return redact_sensitive_text(warning)
 
 
 class ScanProgressTracker:

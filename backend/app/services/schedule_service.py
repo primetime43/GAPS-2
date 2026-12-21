@@ -360,8 +360,6 @@ class ScheduleService:
                 )
                 return
 
-            warning = ''
-            verification = {}
             if provider == 'tmdb':
                 result = tmdb.find_tv_recommendation_gaps(owned_shows, owned_ids, show_existing=True)
                 if result.error:
@@ -371,25 +369,13 @@ class ScheduleService:
                         message=result.error, media_type='tv', provider=provider,
                     )
                     return
-                gaps = result.gaps
-                warning = result.warning
-                if warning:
-                    verification = {'checked_items': result.checked_count, 'unchecked_items': result.unchecked_count}
                 tmdb.persist_last_tv_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
             else:
-                gaps = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
-                try:
-                    config_store.put('last_tv_scan_tvdb', {
-                        'provider': 'tvdb',
-                        'gaps': gaps,
-                        'total_owned': len(owned_ids),
-                        'libraries': library_names,
-                        'completed_at': datetime.now(timezone.utc).isoformat(),
-                    })
-                except OSError as e:
-                    logger.warning("Failed to persist last_tv_scan: %s", e)
+                result = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
+                tvdb.persist_last_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
 
-            missing = [g for g in (gaps or []) if not g.get('owned')]
+            warning = result.warning
+            missing = [g for g in result.gaps if not g.get('owned')]
             missing = scan_history.actionable_missing('tv', missing, provider)
             group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
             franchises = len({g.get(group_key) for g in missing}) if missing else 0
@@ -405,6 +391,11 @@ class ScheduleService:
             )
             if not owned_shows:
                 return
+            verification = {}
+            if warning:
+                verification = {'checked_items': result.checked_count, 'unchecked_items': result.unchecked_count}
+                if provider == 'tvdb':
+                    verification['provider'] = provider
             self._app.notification_service.notify_scan_results(
                 len(missing), franchises, label, media_type='tv', **verification,
             )

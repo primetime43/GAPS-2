@@ -14,7 +14,7 @@ import requests
 from app.models.language import normalize_language
 from app.services import config_store, scan_history
 from app.services.redaction import redact_sensitive_text
-from app.services.scan_progress import ScanProgressTracker
+from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,6 @@ _EXTERNAL_ID_WORKERS = 16
 # refetches regardless.
 _POPULAR_CACHE_TTL_SECONDS = 24 * 60 * 60
 _METADATA_RETRY_WAIT_LIMIT = 10
-_SCAN_SNAPSHOT_WRITE_LOCK = threading.Lock()
 
 
 class TmdbMetadataError(RuntimeError):
@@ -882,40 +881,7 @@ class TmdbService:
             'library_provenance_complete': True,
             'tmdb_lookup_complete': not warning,
         }
-        self._persist_gap_scan('last_scan', snapshot, warning)
-
-    @staticmethod
-    def _persist_gap_scan(key: str, snapshot: dict, warning: str) -> None:
-        """Keep the latest results and preserve a verified snapshot through partial runs."""
-        try:
-            with _SCAN_SNAPSHOT_WRITE_LOCK:
-                previous = config_store.get(key)
-                if not isinstance(previous, dict):
-                    previous = {}
-                if (previous.get('completed_at') or '') > snapshot['completed_at']:
-                    return
-                if warning:
-                    snapshot['scan_warning'] = warning
-                    verified = previous.get('last_verified') if previous.get('scan_warning') else previous
-                    if verified:
-                        snapshot['last_verified'] = verified
-                config_store.put(key, snapshot)
-        except OSError as e:
-            logger.warning("Failed to persist %s: %s", key, e)
-
-    @staticmethod
-    def _scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict], problems: list[str]) -> str:
-        if not problems:
-            return ''
-        missing = sum(not gap['owned'] for gap in gaps)
-        examples = '; '.join(problems[:5])
-        warning = (
-            f'Scan completed with warnings. {checked} of {checked + unchecked} {items} checked, '
-            f'{unchecked} unchecked, {missing} missing {items} verified. {examples}'
-        )
-        if len(problems) > 5:
-            warning += f' (+{len(problems) - 5} more lookup failures)'
-        return redact_sensitive_text(warning)
+        persist_gap_scan('last_scan', snapshot, warning)
 
     def _run_scan(
         self,
@@ -1135,7 +1101,7 @@ class TmdbService:
         gaps.sort(key=lambda gap: (gap['collectionName'], gap['year'], gap['tmdbId']))
 
         checked = len(owned_movies) - unchecked
-        warning = self._scan_warning('movies', checked, unchecked, gaps, problems)
+        warning = gap_scan_warning('movies', checked, unchecked, gaps, problems)
         if unknown_ownership:
             warning += ' Missing results are unavailable until TMDB can identify the affected owned movies.'
         return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
@@ -1269,7 +1235,7 @@ class TmdbService:
             gap.get('recommendationSource', '').casefold(), str(gap.get('year', '')),
         ))
         unchecked = len(failures)
-        warning = self._scan_warning('shows', checked, unchecked, gaps, problems)
+        warning = gap_scan_warning('shows', checked, unchecked, gaps, problems)
         return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
 
     @property
@@ -1304,7 +1270,7 @@ class TmdbService:
     def persist_last_tv_scan(
         self, result: TmdbGapScanResult, owned_tmdb_ids: set[int], libraries: list[str], completed_at: str,
     ) -> None:
-        self._persist_gap_scan('last_tv_scan_tmdb', {
+        persist_gap_scan('last_tv_scan_tmdb', {
             'provider': 'tmdb',
             'gaps': result.gaps,
             'total_owned': len(owned_tmdb_ids),

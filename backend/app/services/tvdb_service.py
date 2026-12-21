@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextvars import copy_context
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import requests
@@ -13,7 +14,7 @@ import requests
 from app.models.language import normalize_language
 from app.services import config_store, scan_history
 from app.services.redaction import redact_sensitive_text
-from app.services.scan_progress import ScanProgressTracker
+from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,18 @@ _PREFERENCE_TO_TVDB_LANGUAGE = {
 
 class TvdbScanError(RuntimeError):
     """Required TheTVDB data could not be retrieved."""
+
+    def __init__(self, message: str, *, authentication_failed: bool = False):
+        super().__init__(message)
+        self.authentication_failed = authentication_failed
+
+
+@dataclass
+class TvdbFranchiseScanResult:
+    gaps: list[dict] = field(default_factory=list)
+    warning: str = ''
+    checked_count: int = 0
+    unchecked_count: int = 0
 
 
 class TvdbService:
@@ -88,7 +101,7 @@ class TvdbService:
         # same way it polls the movie scan. Three progress phases (shows,
         # franchises, titles) keep the bar moving across the scan.
         self._scan = ScanProgressTracker(
-            extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0},
+            extra_fields={'phase': 'shows', 'current_show': '', 'franchises_found': 0, 'scan_warning': ''},
             seed_key='last_tv_scan_tvdb',
             seed_provider='tvdb',
         )
@@ -193,14 +206,18 @@ class TvdbService:
                 self._token = token
                 self._token_at = time.time()
             else:
-                logger.warning("TheTVDB login failed: %s", error)
+                logger.warning("TheTVDB login failed: %s", redact_sensitive_text(error or 'authentication unavailable'))
                 self._token = None
             return self._token
 
-    def _request(self, path: str, params: dict | None = None) -> requests.Response | None:
+    def _request(
+        self, path: str, params: dict | None = None, *, required: bool = False,
+    ) -> requests.Response | None:
         """Authenticated GET against the TVDB API with one auto re-auth on 401."""
         token = self._get_token()
         if not token:
+            if required:
+                raise TvdbScanError('authentication unavailable', authentication_failed=True)
             return None
         url = f'{self._base_url}{path}'
         for attempt in (1, 2):
@@ -214,9 +231,14 @@ class TvdbService:
                 )
             except requests.exceptions.RequestException as e:
                 logger.warning("TheTVDB request to %s failed (%s)", path, type(e).__name__)
+                if required:
+                    reason = 'request timed out' if isinstance(e, requests.Timeout) else 'connection unavailable'
+                    raise TvdbScanError(reason) from None
                 return None
             if 300 <= resp.status_code < 400:
                 logger.warning('TheTVDB returned an unexpected redirect (HTTP %d).', resp.status_code)
+                if required:
+                    raise TvdbScanError(f'unexpected redirect (HTTP {resp.status_code})')
                 return None
             if resp.status_code == 401 and attempt == 1:
                 token = self._get_token(force=True)
@@ -328,10 +350,12 @@ class TvdbService:
     def _extended_data(
         self, path: str, entries_key: str, *, required: bool, params: dict | None = None,
     ) -> dict | None:
-        response = self._request(path, params=params)
+        response = self._request(path, params=params, required=required)
         if response is None:
             error = 'no response available'
         elif response.status_code != 200:
+            if required and response.status_code in (401, 403):
+                raise TvdbScanError(f'HTTP {response.status_code}', authentication_failed=True)
             error = f'HTTP {response.status_code}'
         else:
             data = self._response_data(response)
@@ -436,7 +460,7 @@ class TvdbService:
         owned_series_ids: set[int],
         show_existing: bool = False,
         generation: int | None = None,
-    ) -> list[dict]:
+    ) -> TvdbFranchiseScanResult:
         """For each owned series, find official franchise members not in the library.
 
         TheTVDB lookups are issued concurrently so a large library scans in
@@ -447,44 +471,61 @@ class TvdbService:
         def superseded() -> bool:
             return not self._scan.is_current(generation)
 
-        series_ids = [s['tvdbId'] for s in owned_shows if isinstance(s.get('tvdbId'), int)]
-        id_to_name = {s['tvdbId']: s.get('name', '') for s in owned_shows
-                      if isinstance(s.get('tvdbId'), int)}
-        libraries_by_show = {s['tvdbId']: s.get('libraries', []) for s in owned_shows
-                             if isinstance(s.get('tvdbId'), int)}
+        owned = {show['tvdbId']: show for show in owned_shows if isinstance(show.get('tvdbId'), int)}
+        owned_series_ids.update(owned)
+        seeds_by_list: dict[int, set[int]] = {}
         libraries_by_list: dict[int, set[str]] = {}
         relevant_lists: list[dict] = []  # list-base dicts, deduped
         series_metadata: dict[int, dict | None] = {}
+        unchecked_shows: set[int] = set()
         failures: list[str] = []
+        denied = threading.Event()
 
         def set_phase(phase: str, total: int) -> None:
             self._scan.update(generation, phase=phase, total=total, processed=0)
 
-        def lookup_result(future, description: str) -> dict | None:
+        def lookup(getter, item_id: int) -> dict | None:
+            if denied.is_set() or superseded():
+                return None
+            try:
+                return getter(item_id, required=True)
+            except TvdbScanError as error:
+                if error.authentication_failed:
+                    denied.set()
+                raise
+
+        def lookup_result(future, describe_failure: Callable[[], tuple[str, set[int]]]) -> dict | None:
             try:
                 return future.result()
             except TvdbScanError as error:
+                description, affected = describe_failure()
+                if error.authentication_failed:
+                    raise TvdbScanError(redact_sensitive_text(
+                        f'TheTVDB denied the scan. Check the TheTVDB credentials. {description} ({error}).'
+                    )) from None
+                unchecked_shows.update(affected)
                 failures.append(f'{description} ({error})')
                 return None
+
+        def library_suffix(libraries) -> str:
+            return f' in {", ".join(sorted(libraries))}' if libraries else ''
 
         # Phase 1: fetch each owned show's extended record (which carries its
         # franchise lists) in parallel. Each phase has its own count, so the
         # denominator stays meaningful instead of growing as work is discovered.
-        set_phase('shows', len(series_ids))
+        set_phase('shows', len(owned))
         processed = 0
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(self._get_series_extended, sid, required=True): sid for sid in series_ids}
+            futures = {ex.submit(lookup, self._get_series_extended, sid): sid for sid in owned}
             for fut in as_completed(futures):
                 if superseded():
-                    return []
+                    return TvdbFranchiseScanResult()
                 processed += 1
                 sid = futures[fut]
-                name = id_to_name[sid]
-                libraries = ', '.join(libraries_by_show[sid])
+                name = owned[sid].get('name') or ''
+                libraries = owned[sid].get('libraries') or []
                 label = f'owned show "{name}" (series {sid})' if name else f'owned series {sid}'
-                if libraries:
-                    label += f' in {libraries}'
-                meta = lookup_result(fut, label)
+                meta = lookup_result(fut, lambda: (label + library_suffix(libraries), {sid}))
                 series_metadata[sid] = meta
                 self._scan.update(generation, processed=processed,
                                   current_show=name)
@@ -497,72 +538,98 @@ class TvdbService:
                     if list_id not in libraries_by_list:
                         libraries_by_list[list_id] = set()
                         relevant_lists.append(lst)
-                    libraries_by_list[list_id].update(libraries_by_show[sid])
+                    libraries_by_list[list_id].update(libraries)
+                    seeds_by_list.setdefault(list_id, set()).add(sid)
                 self._scan.update(generation, franchises_found=len(relevant_lists))
 
         if superseded():
-            return []
+            return TvdbFranchiseScanResult()
 
         # Phase 2: fetch each relevant franchise's member list in parallel.
         set_phase('franchises', len(relevant_lists))
         processed = 0
         members_by_list: list[tuple[dict, dict]] = []
+        verified_empty_list = False
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
             futures = {
-                ex.submit(self._get_list_members, lst['id'], required=True): lst for lst in relevant_lists
+                ex.submit(lookup, self._get_list_members, lst['id']): lst for lst in relevant_lists
             }
             for fut in as_completed(futures):
                 if superseded():
-                    return []
+                    return TvdbFranchiseScanResult()
                 processed += 1
                 lst = futures[fut]
-                members = lookup_result(fut, f'franchise list {lst["id"]}')
+                list_id = lst['id']
+                label = f'franchise list {list_id} "{lst["name"]}"' + library_suffix(libraries_by_list[list_id])
+                members = lookup_result(fut, lambda: (label, seeds_by_list[list_id]))
                 self._scan.update(generation, processed=processed)
-                if members and len(members.get('series', [])) >= 2:
+                if members is None:
+                    continue
+                if len(members.get('series', [])) >= 2:
+                    # A verified list can establish membership for an owned
+                    # show whose own metadata did not load.
+                    for sid in members['series']:
+                        if sid in owned and series_metadata[sid] is None:
+                            seeds_by_list[list_id].add(sid)
+                            libraries_by_list[list_id].update(owned[sid].get('libraries') or [])
                     members_by_list.append((lst, members))
+                else:
+                    verified_empty_list = True
 
         # Determine which member series still need metadata (cached ones are free).
-        needed: set[int] = set()
-        for _lst, members in members_by_list:
+        needed: dict[int, list[dict]] = {}
+        for lst, members in members_by_list:
             for sid in members.get('series', []):
                 if sid in owned_series_ids and not show_existing:
                     continue
                 if sid not in series_metadata:
-                    needed.add(sid)
+                    needed.setdefault(sid, []).append(lst)
+
+        def describe_member(sid: int) -> tuple[str, set[int]]:
+            lists = needed[sid]
+            affected = set().union(*(seeds_by_list[lst['id']] for lst in lists))
+            libraries = set().union(*(libraries_by_list[lst['id']] for lst in lists))
+            franchises = ', '.join(f'"{lst["name"]}" (list {lst["id"]})' for lst in lists)
+            return f'franchise member series {sid} in {franchises}' + library_suffix(libraries), affected
 
         # Phase 3: prefetch member metadata in parallel.
         set_phase('titles', len(needed))
         processed = 0
         with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(self._get_series_extended, sid, required=True): sid for sid in needed}
+            futures = {ex.submit(lookup, self._get_series_extended, sid): sid for sid in needed}
             for fut in as_completed(futures):
                 if superseded():
-                    return []
+                    return TvdbFranchiseScanResult()
                 processed += 1
                 sid = futures[fut]
-                series_metadata[sid] = lookup_result(fut, f'franchise member series {sid}')
+                series_metadata[sid] = lookup_result(fut, lambda: describe_member(sid))
                 self._scan.update(generation, processed=processed)
 
         if superseded():
-            return []
+            return TvdbFranchiseScanResult()
         self._save_cache()
-        if failures:
-            examples = '; '.join(sorted(failures)[:5])
-            count = len(failures)
-            raise TvdbScanError(redact_sensitive_text(
-                f'TheTVDB scan incomplete. Failed lookups: {count}. {examples}.'
-            ))
 
         # Build gaps from the records verified by this scan.
         gaps: list[dict] = []
         for lst, members in members_by_list:
+            if owned_series_ids.issuperset(members['series']):
+                verified_empty_list = True
             libraries = sorted(libraries_by_list[lst['id']])
             for gap in self._collect_list_gaps(lst, members, owned_series_ids, show_existing, series_metadata.get):
                 gap['libraries'] = libraries
                 gaps.append(gap)
 
         gaps.sort(key=lambda g: (g['franchiseName'], str(g['year'])))
-        return gaps
+        checked = len(owned) - len(unchecked_shows)
+        failures.sort()
+        if failures and not checked and not verified_empty_list and not any(not gap['owned'] for gap in gaps):
+            raise TvdbScanError(redact_sensitive_text(
+                f'TheTVDB could not verify any franchises. {"; ".join(failures[:5])}.'
+            ))
+        warning = gap_scan_warning('shows', checked, len(unchecked_shows), gaps, failures)
+        return TvdbFranchiseScanResult(
+            gaps=gaps, warning=warning, checked_count=checked, unchecked_count=len(unchecked_shows),
+        )
 
     @staticmethod
     def _collect_list_gaps(
@@ -714,7 +781,8 @@ class TvdbService:
 
     @property
     def scan_progress(self) -> dict:
-        return self._scan.snapshot
+        snapshot = self._scan.snapshot
+        return self._scan.completed_snapshot if snapshot['status'] == 'done' else snapshot
 
     @property
     def last_completed_scan(self) -> dict:
@@ -744,6 +812,17 @@ class TvdbService:
         """Stop the running scan. Returns True if a scan was running."""
         return self._scan.cancel()
 
+    def persist_last_scan(
+        self, result: TvdbFranchiseScanResult, owned_series_ids: set[int], libraries: list[str], completed_at: str,
+    ) -> None:
+        persist_gap_scan('last_tv_scan_tvdb', {
+            'provider': 'tvdb',
+            'gaps': result.gaps,
+            'total_owned': len(owned_series_ids),
+            'libraries': libraries,
+            'completed_at': completed_at,
+        }, result.warning, legacy_key='last_tv_scan')
+
     def _run_scan(
         self,
         owned_shows: list[dict],
@@ -753,30 +832,23 @@ class TvdbService:
         generation: int,
     ) -> None:
         try:
-            gaps = self.find_franchise_gaps(owned_shows, owned_series_ids, show_existing, generation)
+            result = self.find_franchise_gaps(owned_shows, owned_series_ids, show_existing, generation)
             completed_at = datetime.now(timezone.utc).isoformat()
             # A newer scan or a cancel superseded us — leave their state alone.
-            if not self._scan.finish(generation, gaps=gaps,
+            self._scan.update(generation, scan_warning=result.warning)
+            if not self._scan.finish(generation, gaps=result.gaps,
                                      total_owned=len(owned_series_ids), completed_at=completed_at):
                 return
-            try:
-                config_store.put('last_tv_scan_tvdb', {
-                    'provider': 'tvdb',
-                    'gaps': gaps,
-                    'total_owned': len(owned_series_ids),
-                    'libraries': libraries,
-                    'completed_at': completed_at,
-                })
-            except OSError as e:
-                logger.warning("Failed to persist last_tv_scan: %s", e)
-            missing_gaps = [g for g in gaps if not g.get('owned')]
+            self.persist_last_scan(result, owned_series_ids, libraries, completed_at)
+            missing_gaps = [g for g in result.gaps if not g.get('owned')]
             scan_history.record(
                 media_type='tv',
                 libraries=libraries,
                 total_owned=len(owned_series_ids),
                 missing=len(missing_gaps),
-                status='success',
+                status='partial' if result.warning else 'success',
                 trigger='manual',
+                message=result.warning,
                 completed_at=completed_at,
                 gaps=missing_gaps,
             )

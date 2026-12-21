@@ -108,14 +108,16 @@ class NotificationService:
 
     def notify_scan_results(
         self, gaps_count: int, collections_count: int, library: str, media_type: str = 'movie', *,
-        checked_items: int = 0, unchecked_items: int = 0,
+        checked_items: int = 0, unchecked_items: int = 0, provider: str | None = None,
     ) -> None:
         """Send scan results to all enabled services."""
         item = 'shows' if media_type == 'tv' else 'movies'
         group = 'franchises' if media_type == 'tv' else 'collections'
         if unchecked_items:
             title = 'GAPS Scan Completed with Warnings'
-            scope = 'TV recommendation' if media_type == 'tv' else 'Movie'
+            scope = 'Movie'
+            if media_type == 'tv':
+                scope = 'TV franchise' if provider == 'tvdb' else 'TV recommendation'
             message = (
                 f'{scope} scan for "{library}"\n'
                 f'{item.capitalize()} involved: {checked_items + unchecked_items}\n'

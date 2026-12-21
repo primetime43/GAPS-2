@@ -1885,6 +1885,25 @@ describe('RecommendedComponent', () => {
     expect(fixture.nativeElement.querySelector('.alert-warning[role="status"]')?.textContent).toContain(warning);
   });
 
+  it('restores verified TheTVDB results with the warning from a partial scan', () => {
+    dashboardLink('tv');
+    tvdbService.getConfig.and.returnValue(of({ enabled: true, api_key: '', pin: '', language: 'eng' }));
+    const warning = 'Scan completed with warnings. 1 show unchecked.';
+    tvdbService.getScanProgress.and.returnValue(of({
+      status: 'done', phase: 'titles', processed: 1, total: 1, current_show: '', franchises_found: 1,
+      gaps: [{
+        tvdbId: 42, name: 'Verified missing show', year: 2020, posterUrl: null, overview: '',
+        franchiseName: 'Verified franchise', owned: false,
+      }],
+      total_owned: 2, libraries: ['Shows'], completed_at: '2026-09-24T00:00:00Z',
+      error: null, scan_warning: warning,
+    }));
+    fixture.detectChanges();
+    expect(tvdbService.getScanProgress).toHaveBeenCalledWith('tvdb', false);
+    expect(component.allGaps[0].name).toBe('Verified missing show');
+    expect(fixture.nativeElement.querySelector('.alert-warning[role="status"]')?.textContent).toContain(warning);
+  });
+
   it('replaces stale cached results with an empty completed dashboard scan', () => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({

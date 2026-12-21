@@ -9,6 +9,7 @@ from app.blueprints.recommendations import recommendations_bp
 from app.blueprints.tvdb import tvdb_bp
 from app.services.schedule_service import ScheduleService
 from app.services.tmdb_service import TmdbGapScanResult
+from app.services.tvdb_service import TvdbFranchiseScanResult
 
 
 class LibraryWorkflowTests(unittest.TestCase):
@@ -168,18 +169,16 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.assertEqual(tv_args['owned_shows'], [])
         self.assertEqual(tv_args['owned_series_ids'], set())
 
-    @patch('app.services.schedule_service.config_store.put')
-    def test_scheduled_scans_store_empty_results_when_the_library_is_emptied(self, put):
+    def test_scheduled_scans_store_empty_results_when_the_library_is_emptied(self):
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = self.app
         scheduler._record_last_run = Mock()
         self.app.tmdb_service.find_collection_gaps.return_value = TmdbGapScanResult()
-        self.app.tvdb_service.find_franchise_gaps.return_value = []
+        self.app.tvdb_service.find_franchise_gaps.return_value = TvdbFranchiseScanResult()
         scheduler._run_movie_scan(['Empty'], 'plex')
         self.assertEqual(self.app.tmdb_service.persist_last_scan.call_args.args[0], [])
         scheduler._run_tv_scan(['Empty'], 'plex')
-        self.assertEqual(put.call_args.args[0], 'last_tv_scan_tvdb')
-        self.assertEqual(put.call_args.args[1]['gaps'], [])
+        self.assertEqual(self.app.tvdb_service.persist_last_scan.call_args.args[0].gaps, [])
         self.assertEqual([call.kwargs['status'] for call in scheduler._record_last_run.call_args_list],
                          ['success', 'success'])
         self.app.notification_service.notify_scan_results.assert_not_called()
