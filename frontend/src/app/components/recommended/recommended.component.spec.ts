@@ -957,6 +957,140 @@ describe('RecommendedComponent', () => {
     expect(component.filteredGroups[0].gaps.map(item => item.id)).toEqual([1]);
   });
 
+  for (const provider of ['movie', 'tvdb', 'tmdb'] as const) {
+    it(`filters ${provider} exclusions by library while preserving shared and historical titles`, () => {
+      if (provider !== 'movie') {
+        component.setMediaType('tv', false);
+        component.tvProvider = provider;
+      }
+      component.setResultView('table');
+      component.allGaps = [
+        gap({ id: 1, name: 'Match B', groupName: 'Shared group', libraries: ['Movies'] }),
+        gap({ id: 2, name: 'Match C', groupName: 'Shared group', libraries: ['Animated'] }),
+        gap({ id: 3, name: 'Match A', groupName: 'Shared group', libraries: ['Movies', 'Animated'] }),
+        gap({ id: 4, name: 'Other title', groupName: 'Shared group', libraries: ['Movies'] }),
+        gap({ id: 5, name: 'Match result', groupName: 'Unexcluded', libraries: ['Movies'] }),
+      ];
+      component.ignoredIds = new Set([1, 2, 3, 4, 99]);
+      component.selectedLibraries = ['Animated'];
+      component.resultLibrary = 'Movies';
+      component.setView('all');
+      expect(component.filteredGroups.flatMap(group => group.gaps.map(item => item.id))).toEqual([5]);
+
+      component.displayExclusions();
+      component.searchFilter = 'match';
+      component.setResultSort('name');
+      const visibleIds = () => component.visibleGroups.flatMap(group => group.gaps.map(item => item.id));
+      expect(visibleIds()).toEqual([3, 1]);
+      expect(component.exclusionCount).toBe(2);
+      expect(component.resultEntryCount).toBe(2);
+      expect(component.resultLibrary).toBe('Movies');
+      expect(component.selectedLibraries).toEqual(['Animated']);
+
+      component.setView('all');
+      expect(component.resultLibrary).toBe('Movies');
+      component.displayExclusions();
+      component.resultLibrary = 'Animated';
+      component.applyFilter();
+      expect(visibleIds()).toEqual([3, 2]);
+
+      component.resultLibrary = '';
+      component.searchFilter = '';
+      component.applyFilter();
+      const shared = component.filteredGroups.find(group => group.name === 'Shared group');
+      expect(shared?.gaps.map(item => item.id)).toEqual([3, 1, 2, 4]);
+      expect(visibleIds()).toContain(99);
+    });
+  }
+
+  it('restores only titles in the filtered collection, including those on other pages', () => {
+    component.setResultView('table');
+    component.allGaps = [
+      ...Array.from({ length: 51 }, (_, index) => gap({
+        id: index + 1, name: `Title ${index + 1}`, groupName: 'Collection', libraries: ['Movies'],
+      })),
+      gap({ id: 51, name: 'Title 51', groupName: 'Another occurrence', libraries: ['Animated'] }),
+      gap({ id: 52, name: 'Out of scope', groupName: 'Collection', libraries: ['Animated'] }),
+    ];
+    const matchingIds = Array.from({ length: 51 }, (_, index) => index + 1);
+    component.ignoredIds = new Set([...matchingIds, 52, 99]);
+    component.resultLibrary = 'Movies';
+    component.displayExclusions();
+    expect(component.resultEntryCount).toBe(51);
+    component.tablePage = 2;
+    expect(component.visibleGroups[0].gaps.map(item => item.id)).toEqual([51]);
+
+    const failed = new Subject<any>();
+    recommendationService.removeIgnoredBulk.and.returnValues(failed, of({}));
+    component.unignoreCollection(component.visibleGroups[0], new Event('click'));
+    expect(component.groupExclusionMessage).toContain('Restore 51 excluded titles in “Collection”?');
+    expect(component.groupExclusionMessage).toContain('including Animated, Movies');
+    component.onGroupExclusionConfirm();
+    expect(recommendationService.removeIgnoredBulk).toHaveBeenCalledOnceWith(matchingIds);
+    failed.error(new Error('offline'));
+    expect(component.ignoredIds).toEqual(new Set([...matchingIds, 52, 99]));
+    expect(component.tablePage).toBe(2);
+
+    component.unignoreCollection(component.visibleGroups[0], new Event('click'));
+    component.onGroupExclusionConfirm();
+    expect(component.ignoredIds).toEqual(new Set([52, 99]));
+    expect(component.exclusionCount).toBe(0);
+    expect(component.tablePage).toBe(1);
+  });
+
+  it('warns before restoring a shared title and shows unattributed exclusions in All Libraries', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.setResultView('table');
+    const shared = gap({ id: 1, name: 'Shared title', groupName: 'Collection', libraries: ['Movies', 'Animated'] });
+    component.allGaps = [
+      shared, gap({ id: 2, name: 'Animated title', groupName: 'Collection', libraries: ['Animated'] }),
+    ];
+    component.ignoredIds = new Set([1, 2, 99]);
+    component.resultLibrary = 'Movies';
+    component.setResultSort('name');
+    component.displayExclusions();
+    recommendationService.removeIgnored.and.returnValue(of({}));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const page: HTMLElement = fixture.nativeElement;
+    const frame = window.frameElement as HTMLElement | null;
+    const originalWidth = frame?.style.width;
+    try {
+      for (const width of [null, 390]) {
+        if (width && !frame) continue;
+        if (width) {
+          frame!.style.width = `${width}px`;
+          expect(window.innerWidth).toBe(width);
+        }
+        expect(page.querySelector<HTMLSelectElement>('.result-library')?.value).toBe('Movies');
+        expect(page.querySelector('.result-table')?.textContent).toContain('Shared title');
+        expect(page.querySelector('.result-table')?.textContent).not.toContain('Animated title');
+      }
+      page.querySelector<HTMLButtonElement>('.result-row-actions button')!.click();
+      expect(component.groupExclusionMessage).toContain('Restore “Shared title”?');
+      expect(component.groupExclusionMessage).toContain('including Animated, Movies');
+      expect(recommendationService.removeIgnored).not.toHaveBeenCalled();
+      component.onGroupExclusionConfirm();
+      expect(recommendationService.removeIgnored).toHaveBeenCalledOnceWith(1);
+
+      component.setView('all');
+      expect(component.filteredGroups[0].gaps).toEqual([shared]);
+      component.displayExclusions();
+      component.resultLibrary = '';
+      component.applyFilter();
+      fixture.detectChanges();
+      expect(page.textContent).toContain('Library information unavailable');
+      const historical = component.visibleGroups.flatMap(group => group.gaps).find(item => item.id === 99)!;
+      component.toggleIgnore(historical, new Event('click'));
+      expect(recommendationService.removeIgnored).toHaveBeenCalledWith(99);
+      expect(component.ignoredIds).toEqual(new Set([2]));
+    } finally {
+      if (frame) frame.style.width = originalWidth ?? '';
+    }
+  });
+
   it('paginates table rows across group boundaries and resets on search', () => {
     fixture.detectChanges();
     component.hasServer = true;
@@ -1006,7 +1140,7 @@ describe('RecommendedComponent', () => {
     component.setResultSort('name');
     fixture.detectChanges();
     const page: HTMLElement = fixture.nativeElement;
-    const tableTitles = () => Array.from(page.querySelectorAll('.result-table tbody th'), cell => cell.textContent!.trim());
+    const tableTitles = () => Array.from(page.querySelectorAll('.result-table .result-row-title a'), link => link.textContent!.trim());
     expect(tableTitles()).toEqual(['Alpha', 'Bravo', 'Zulu']);
     expect(page.querySelectorAll('.result-table').length).toBe(3);
     expect(Array.from(page.querySelectorAll('.collection-table-title'), title => title.textContent)).toEqual(['A', 'B', 'A']);

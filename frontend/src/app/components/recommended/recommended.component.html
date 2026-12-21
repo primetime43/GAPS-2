@@ -19,11 +19,12 @@
 ></app-confirm-modal>
 
 @if (pendingGroupExclusion; as action) {
+  @let actionLabel = (action.individualRestore ? 'recommended.unignore' : action.excluded ? 'recommended.ignoreAll' : 'recommended.unignoreAll') | translate;
   <app-confirm-modal
     [visible]="true"
-    [title]="(action.excluded ? 'recommended.ignoreAll' : 'recommended.unignoreAll') | translate"
+    [title]="actionLabel"
     [message]="groupExclusionMessage"
-    [confirmText]="(action.excluded ? 'recommended.ignoreAll' : 'recommended.unignoreAll') | translate"
+    [confirmText]="actionLabel"
     [cancelText]="'common.cancel' | translate"
     type="warning"
     (confirmed)="onGroupExclusionConfirm()"
@@ -489,6 +490,9 @@
                     <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="rec-title-link" [title]="gap.name">
                       {{ gap.name }}
                     </a>
+                    @if (showExclusions && !gap.libraries?.length) {
+                      <small class="d-block text-muted">{{ 'recommended.exclusionLibraryUnavailable' | translate }}</small>
+                    }
                     <div class="result-card-meta">
                       <span class="rec-year">{{ gap.year }}</span>
                       <span *ngIf="gap.owned" class="result-card-status">{{ 'discovery.view.owned' | translate }}</span>
@@ -558,6 +562,9 @@
                   </td>
                   <th scope="row" class="result-row-title">
                     <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
+                    @if (showExclusions && !gap.libraries?.length) {
+                      <small class="d-block text-muted fw-normal">{{ 'recommended.exclusionLibraryUnavailable' | translate }}</small>
+                    }
                   </th>
                   <td class="result-row-year">{{ gap.year }}</td>
                   <td class="result-row-status">{{ (gap.owned ? 'common.owned' : (isIgnored(gap) ? 'recommended.excluded' : 'common.missing')) | translate }}</td>

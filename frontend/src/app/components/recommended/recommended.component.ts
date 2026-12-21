@@ -56,10 +56,13 @@ const TABLE_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
 };
 
 interface GroupExclusion {
-  groupName: string;
+  name: string;
   ids: number[];
   excluded: boolean;
   context: string;
+  library: string;
+  individualRestore?: boolean;
+  sharedLibraries?: string[];
 }
 
 interface CompletedScan {
@@ -1550,6 +1553,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     event.stopPropagation();
     if (this.groupExclusionSaving || this.pendingGroupExclusion) return;
     if (this.ignoredIds.has(gap.id)) {
+      const sharedLibraries = this.sharedRestoreLibraries([gap.id]);
+      if (sharedLibraries.length) {
+        this.pendingGroupExclusion = {
+          name: gap.name, ids: [gap.id], excluded: false, context: this.scanContextKey(),
+          library: this.resultLibrary, individualRestore: true, sharedLibraries,
+        };
+        return;
+      }
       this.ignoredIds.delete(gap.id);
       this.ignoreRemove(gap.id).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
         error: () => {
@@ -1625,35 +1636,62 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       : this.ignoredIds.has(gap.id));
     const ids = [...new Set(candidates.map(gap => gap.id))];
     if (ids.length) {
-      this.pendingGroupExclusion = { groupName: group.name, ids, excluded, context: this.scanContextKey() };
+      this.pendingGroupExclusion = {
+        name: group.name, ids, excluded, context: this.scanContextKey(), library: this.resultLibrary,
+        sharedLibraries: excluded ? [] : this.sharedRestoreLibraries(ids),
+      };
     }
+  }
+
+  private sharedRestoreLibraries(ids: number[]): string[] {
+    const requested = new Set(ids);
+    const byTitle = new Map<number, Set<string>>();
+    for (const gap of this.allGaps) {
+      if (!requested.has(gap.id) || !gap.libraries?.length) continue;
+      const libraries = byTitle.get(gap.id) ?? new Set<string>();
+      for (const library of gap.libraries) libraries.add(library);
+      byTitle.set(gap.id, libraries);
+    }
+    const shared = new Set<string>();
+    for (const libraries of byTitle.values()) {
+      if (libraries.size > 1) for (const library of libraries) shared.add(library);
+    }
+    return [...shared].sort();
   }
 
   get groupExclusionMessage(): string {
     const action = this.pendingGroupExclusion;
     if (!action) return '';
     const count = action.ids.length;
-    const key = action.excluded
+    let key = action.excluded
       ? (count === 1 ? 'recommended.confirmExcludeOneInGroup' : 'recommended.confirmExcludeInGroup')
       : (count === 1 ? 'recommended.confirmRestoreOneInGroup' : 'recommended.confirmRestoreInGroup');
-    return this.i18n.translate(key, { name: action.groupName, count });
+    if (action.individualRestore) key = 'recommended.confirmRestoreTitle';
+    const message = this.i18n.translate(key, { name: action.name, count });
+    return action.sharedLibraries?.length
+      ? message + ' ' + this.i18n.translate('recommended.restoreSharedScope', { libraries: action.sharedLibraries.join(', ') })
+      : message;
   }
 
   onGroupExclusionConfirm(): void {
     const action = this.pendingGroupExclusion;
     this.pendingGroupExclusion = null;
-    if (!action || this.groupExclusionSaving || action.context !== this.scanContextKey()) return;
+    if (!action || this.groupExclusionSaving || action.context !== this.scanContextKey()
+        || action.library !== this.resultLibrary) return;
 
     const ids = action.ids.filter(id => this.ignoredIds.has(id) !== action.excluded);
     if (!ids.length) return;
     if (ids.length !== action.ids.length) {
-      this.pendingGroupExclusion = { ...action, ids };
+      this.pendingGroupExclusion = {
+        ...action, ids, sharedLibraries: action.excluded ? [] : this.sharedRestoreLibraries(ids),
+      };
       return;
     }
 
     this.errorMessage = '';
     this.groupExclusionSaving = true;
-    const request = action.excluded ? this.ignoreAddBulk(ids) : this.ignoreRemoveBulk(ids);
+    const request = action.individualRestore ? this.ignoreRemove(ids[0])
+      : action.excluded ? this.ignoreAddBulk(ids) : this.ignoreRemoveBulk(ids);
     request.pipe(
       takeUntil(this.mediaChanged$), takeUntil(this.destroy$),
       finalize(() => { this.groupExclusionSaving = false; }),
@@ -1802,11 +1840,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           : `https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/${id}`,
       });
     }
-    this.exclusionCount = exclusions.filter(matchesSearch).length;
+    const libraryExclusions = exclusions.filter(matchesLibrary);
+    this.exclusionCount = libraryExclusions.filter(matchesSearch).length;
     let filtered = scoped.filter(g => !this.ignoredIds.has(g.id));
     this.tvResultCount = filtered.filter(matchesSearch).length;
     if (this.showExclusions) {
-      filtered = exclusions;
+      filtered = libraryExclusions;
     } else if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
