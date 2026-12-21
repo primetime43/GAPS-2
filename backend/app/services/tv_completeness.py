@@ -212,7 +212,6 @@ class TvCompletenessService:
 
         today = date.today()
         unchecked_details = []
-        first_technical_failure = None
         with self._lock:
             self._progress[scope] = {'processed': 0, 'total': len(inventory), 'currentShow': ''}
         with ThreadPoolExecutor(max_workers=5) as pool:
@@ -236,8 +235,6 @@ class TvCompletenessService:
                         detail += f' · Season {season}'
                     detail = redact_sensitive_text(f'{detail} · {failure}')
                     unchecked_details.append(detail)
-                    if failure.status != 404 and first_technical_failure is None:
-                        first_technical_failure = detail
                     continue
                 checked += 1
                 seasons = metadata['seasons']
@@ -249,8 +246,15 @@ class TvCompletenessService:
                                         'seasons': episode_seasons})
         if media.get_active_server() is not active:
             raise CompletenessError('The media server connection changed during the scan. Run it again.')
-        if not checked and first_technical_failure:
-            raise CompletenessError(f'TMDB could not verify any shows. {first_technical_failure}')
+        if not checked and unchecked:
+            count = len(unchecked)
+            label = 'show' if count == 1 else 'shows'
+            message = f'The episode scan could not verify any shows. {count} {label} could not be checked.'
+            if unchecked_details:
+                message += ' ' + '; '.join(unchecked_details[:5])
+                if len(unchecked_details) > 5:
+                    message += f' (+{len(unchecked_details) - 5} more)'
+            raise CompletenessError(message)
         return {
             'libraries': libraries,
             'checkedCount': checked,
