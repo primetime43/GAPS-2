@@ -2196,6 +2196,18 @@ describe('RecommendedComponent', () => {
     ])));
   }
 
+  it('handles the first TV click when the initial navigation already ended', () => {
+    const router = TestBed.inject(Router);
+    const events = new Subject<NavigationEnd>();
+    let url = '/recommended';
+    spyOnProperty(router, 'events').and.returnValue(events);
+    spyOnProperty(router, 'url').and.callFake(() => url);
+    fixture.detectChanges();
+    url = '/recommended?type=tv';
+    events.next(new NavigationEnd(2, url, url));
+    expect(component.mediaType).toBe('tv');
+  });
+
   it('loads the configured ignored list and completed results once when switching tabs', () => {
     const router = TestBed.inject(Router);
     const events = new Subject<NavigationEnd>();

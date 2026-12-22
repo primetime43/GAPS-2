@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, NgZone } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
-import { catchError, filter, finalize, map, skip, switchMap, takeUntil } from 'rxjs/operators';
+import { catchError, filter, finalize, map, switchMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
@@ -555,10 +555,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     // This route is reused (ReusableRouteStrategy), so navigating back into
     // /recommended?scan=<id> doesn't re-run ngOnInit — re-read the param here too.
+    // NavigationEnd may already have fired before ngOnInit.
+    const initialNavigationId = this.router.currentNavigation()?.id;
     this.router.events.pipe(
       filter((e): e is NavigationEnd => e instanceof NavigationEnd),
       filter(e => e.urlAfterRedirects.split(/[?#]/)[0] === '/recommended'),
-      skip(1),
+      filter(e => e.id !== initialNavigationId),
       takeUntil(this.destroy$),
     ).subscribe(() => {
       this.captureSavedScanParam();
