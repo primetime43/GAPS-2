@@ -90,14 +90,48 @@ export class AudioAnalysisComponent {
 
   get rangeLabel(): string {
     if (this.results.groups.some(group => group.unavailable)) return 'pagination.range';
-    if (this.result?.settings.kind === 'tv') return 'pagination.shows';
-    if (!this.groupedMovies) return 'audio.movieRange';
+    if (this.result?.settings.kind === 'tv') return this.grouped ? 'pagination.shows' : 'audio.episodeRange';
+    if (!this.grouped) return 'audio.movieRange';
     return this.results.groups.every(group => group.exclusion.startsWith('collection/'))
       ? 'audio.collectionRange' : 'audio.groupRange';
   }
 
-  get groupedMovies(): boolean {
-    return this.result?.settings.kind === 'movie' && (this.filters.grouped || this.filters.inconsistent);
+  get grouped(): boolean {
+    return this.filters.grouped || this.filters.inconsistent;
+  }
+
+  setGrouped(grouped: boolean): void {
+    if (this.grouped === grouped || this.filters.inconsistent) return;
+    this.filters.grouped = grouped;
+    this.changeFilters();
+  }
+
+  get expandableGroups(): AudioGroup[] {
+    return this.pageGroups.filter(group => !group.unavailable &&
+      (this.result?.settings.kind === 'tv' || group.exclusion.startsWith('collection/')));
+  }
+
+  get anyGroupOpen(): boolean {
+    return this.expandableGroups.some(group => this.display === 'table' && this.result?.settings.kind === 'movie'
+      ? !this.collapsedCollections.has(group.key) : this.openGroups.has(group.key));
+  }
+
+  togglePageGroups(): void {
+    const collapse = this.anyGroupOpen;
+    for (const { key } of this.expandableGroups) {
+      this.completeCollections.delete(key);
+      if (collapse) {
+        this.openGroups.delete(key);
+        this.collapsedCollections.add(key);
+      } else {
+        this.openGroups.add(key);
+        this.collapsedCollections.delete(key);
+      }
+    }
+  }
+
+  collectionNames(item: AudioItem): string {
+    return item.collections.map(collection => collection.name || this.i18n.translate('audio.unnamedCollection')).join(', ');
   }
 
   private get view() { return this.showExclusions ? this.excludedView : this.scanView; }
@@ -240,7 +274,7 @@ export class AudioAnalysisComponent {
     const filters = this.filters;
     return [filters.library, filters.available, filters.missing, filters.languageCount !== null,
       filters.missingPreferred, filters.monolingual, filters.multilingualWithoutPreferred,
-      filters.unknown, filters.inconsistent, this.result?.settings.kind === 'movie' && !filters.grouped]
+      filters.unknown, filters.inconsistent]
       .filter(Boolean).length;
   }
 
@@ -558,7 +592,7 @@ export class AudioAnalysisComponent {
   }
 
   resetFilters(): void {
-    this.view.filters = { ...DEFAULT_AUDIO_FILTERS };
+    this.view.filters = { ...DEFAULT_AUDIO_FILTERS, grouped: this.filters.grouped };
     this.changeFilters();
   }
 
@@ -712,7 +746,7 @@ export class AudioAnalysisComponent {
   }
 
   private emptyResults(): ReturnType<typeof audioResults> {
-    return { groups: [], count: 0, issues: 0, undetermined: 0 };
+    return { groups: [], count: 0, issues: 0, undetermined: 0, collections: 0, standalone: 0 };
   }
 
   private newSettings(profile?: AudioProfile): AudioSettings {

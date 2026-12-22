@@ -120,14 +120,15 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
   const groups = new Map<string, AudioGroup>();
   const items = new Map<string, AudioItem[]>();
   const query = filters.query.trim().toLocaleLowerCase();
+  const grouped = filters.grouped || filters.inconsistent;
   for (const item of result.rows) {
     if (Object.hasOwn(exclusions, itemKey(item))) continue;
     const series = item.seriesId ? `show/${item.seriesId}` : '';
     if (series && (Object.hasOwn(exclusions, series) || Object.hasOwn(exclusions, seasonKey(series, item)))) continue;
     if (item.collections.some(collection => Object.hasOwn(exclusions, `collection/${collection.id}`))) continue;
-    const memberships = result.settings.kind === 'tv'
+    const memberships = grouped && result.settings.kind === 'tv'
       ? [{ key: series || itemKey(item), title: item.seriesTitle || '', poster: item.posterUrl }]
-      : (filters.grouped || filters.inconsistent) && item.collections.length
+      : grouped && item.collections.length
         ? item.collections.map(collection => ({
           key: `collection/${collection.id}`, title: collection.name, poster: collection.posterUrl ?? null,
         }))
@@ -166,6 +167,7 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     const matchesTitle = group.title.toLocaleLowerCase().includes(query);
     const matches = libraryItems.filter(item => {
       if (query && !matchesTitle && !item.title.toLocaleLowerCase().includes(query)
+          && !item.seriesTitle?.toLocaleLowerCase().includes(query)
           && !(group.exclusion.startsWith('item/') && item.collections.some(collection =>
             collection.name.toLocaleLowerCase().includes(query)))) return false;
       if (filters.available && !item.languages.includes(filters.available)) return false;
@@ -215,6 +217,8 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
   sortAudioGroups(displayedGroups, sort, direction);
   return {
     groups: displayedGroups,
+    collections: displayedGroups.filter(group => group.exclusion.startsWith('collection/')).length,
+    standalone: displayed.filter(item => !item.collections.length && !item.seriesId).length,
     count: displayed.length,
     issues: displayed.filter(item => item.status === 'issues').length,
     undetermined: displayed.filter(item => item.status === 'undetermined').length,

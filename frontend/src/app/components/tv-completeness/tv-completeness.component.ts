@@ -23,11 +23,6 @@ interface EpisodeTableShow extends IncompleteShow {
   exclusion?: { wholeShow: boolean; episodeCount: number };
 }
 
-interface EpisodeTableExpansion {
-  show: string;
-  seasons: Set<number>;
-}
-
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
@@ -63,8 +58,8 @@ export class TvCompletenessComponent implements OnInit {
   }
   readonly pageSize = 50;
   includeSpecials = this.loadIncludeSpecials();
-  private readonly resultsExpansion: EpisodeTableExpansion = { show: '', seasons: new Set() };
-  private readonly exclusionsExpansion: EpisodeTableExpansion = { show: '', seasons: new Set() };
+  private readonly resultsExpansion = new Map<string, Set<number>>();
+  private readonly exclusionsExpansion = new Map<string, Set<number>>();
   showExclusions = false;
   excludedShows: EpisodeTableShow[] = [];
   readonly episodeViews = EPISODE_VIEWS;
@@ -112,6 +107,12 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   get visibleShows(): EpisodeTableShow[] {
+    const shows = this.filteredShows;
+    if (this.episodeView !== 'owned' || !this.status?.result?.includesOwnedEpisodes) return shows;
+    return shows.filter(show => show.seasons.some(season => season.episodes.length > season.missingCount));
+  }
+
+  private get filteredShows(): EpisodeTableShow[] {
     const query = this.query.trim().toLowerCase();
     return this.incompleteShows.filter(show =>
       (!this.library || show.library === this.library) && show.name.toLowerCase().includes(query));
@@ -145,8 +146,14 @@ export class TvCompletenessComponent implements OnInit {
     });
   }
 
-  get missingTotal(): number {
-    return this.visibleShows.reduce((sum, show) => sum + show.missingEpisodeCount, 0);
+  get episodeCounts(): Record<EpisodeView, number> {
+    let owned = 0;
+    let missing = 0;
+    for (const show of this.filteredShows) {
+      missing += show.missingEpisodeCount;
+      for (const season of show.seasons) owned += season.episodes.length - season.missingCount;
+    }
+    return { all: owned + missing, owned, missing };
   }
 
   episodeCode(season: number, episode: number): string {
@@ -170,22 +177,19 @@ export class TvCompletenessComponent implements OnInit {
     try { localStorage.setItem(INCLUDE_SPECIALS_KEY, String(include)); } catch { /* storage can be disabled */ }
   }
 
-  private get expansion(): EpisodeTableExpansion {
+  get expansion() {
     return this.showExclusions ? this.exclusionsExpansion : this.resultsExpansion;
   }
 
-  get expandedShow(): string {
-    return this.expansion.show;
-  }
-
-  get expandedSeasons(): Set<number> {
-    return this.expansion.seasons;
+  selectView(view: EpisodeView): void {
+    if (this.episodeView !== view) this.resultsPage = 1;
+    this.episodeView = view;
+    this.showExclusions = false;
   }
 
   goToPage(page: number, anchor: HTMLElement): void {
     this.page = page;
-    this.expansion.show = '';
-    this.expandedSeasons.clear();
+    this.expansion.clear();
     anchor.scrollIntoView({ block: 'start' });
   }
 
@@ -194,13 +198,12 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   toggleShow(key: string): void {
-    this.expansion.show = this.expandedShow === key ? '' : key;
-    this.expandedSeasons.clear();
+    if (!this.expansion.delete(key)) this.expansion.set(key, new Set());
   }
 
-  toggleSeason(number: number): void {
-    if (this.expandedSeasons.has(number)) this.expandedSeasons.delete(number);
-    else this.expandedSeasons.add(number);
+  toggleSeason(key: string, number: number): void {
+    const seasons = this.expansion.get(key);
+    if (seasons && !seasons.delete(number)) seasons.add(number);
   }
 
   seasonRows(show: IncompleteShow) {

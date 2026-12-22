@@ -1454,6 +1454,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.tableSortOrder(sort) === 'ascending' ? 'desc' : 'asc';
   }
 
+  get movieFilterCount(): number {
+    return [this.minRating > 0, this.minVoteCount > 0, this.genreFilter != null, !!this.resultLibrary]
+      .filter(Boolean).length;
+  }
+
+  resetMovieFilters(): void {
+    this.searchFilter = '';
+    this.resultLibrary = '';
+    this.genreFilter = null;
+    this.minRating = 0;
+    this.minVoteCount = 0;
+    this.onResultFilterChange();
+  }
+
   onResultFilterChange(): void {
     this.applyFilter();
     this.saveMissingFilters();

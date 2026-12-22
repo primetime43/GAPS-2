@@ -412,12 +412,11 @@
 }
 
 .audio-season-row {
-  --bs-table-bg: #333;
+  --bs-table-bg: var(--result-table-group);
 }
 
-.audio-season-row:hover,
-.audio-season-open {
-  --bs-table-bg: #393f3e;
+.audio-season-row:hover {
+  --bs-table-bg: #303030;
 }
 
 .audio-season-toggle {
@@ -533,6 +532,7 @@
 
 
 .audio-chevron {
+  color: #00bc8c;
   width: .45rem;
   height: .45rem;
   border-right: 2px solid currentColor;
@@ -542,20 +542,40 @@
 
 [aria-expanded="true"] > .audio-chevron { transform: rotate(45deg); }
 
+.audio-movies > tbody + tbody > tr:first-child,
+.audio-shows > tbody + .audio-show-group > tr:first-child {
+  border-top: var(--group-boundary, var(--result-group-divider));
+}
+
+.audio-membership {
+  display: block;
+  color: #73e5c8;
+  overflow-wrap: anywhere;
+}
+
+.audio-movies.audio-flat > tbody + tbody > tr:first-child {
+  border-top: 1px solid #414141;
+}
+
 .audio-movies {
   --bs-table-bg: #262626;
   --bs-table-border-color: #414141;
 
-  thead { --bs-table-bg: #303030; }
+  thead {
+    --bs-table-bg: var(--result-table-header);
+    --bs-table-color: #bbb;
+  }
+
+  .audio-item > td:first-child { padding-inline-start: 1.05rem; }
 
   .audio-collection > th {
     width: auto;
-    border-inline-start: 3px solid #00bc8c;
-    background: #27322f;
+    padding: .375rem .8rem .375rem .9rem;
+    background: var(--result-table-group);
   }
 
   .audio-group-toggle {
-    color: #73e5c8;
+    color: #fff;
     flex-wrap: wrap;
     gap: .3rem .6rem;
     small { margin-inline-start: auto; font-weight: normal; }
@@ -564,10 +584,6 @@
   .audio-row-actions {
     flex-direction: column;
     align-items: flex-end;
-  }
-
-  @media (min-width: 768px) {
-    tbody:not(:last-child) tr:last-child > td { border-bottom: 1px solid #414141; }
   }
 }
 
@@ -582,6 +598,8 @@
 
 @media (max-width: 767.98px) {
   .has-audio-results {
+    .audio-grouping { width: 100%; }
+    .audio-fold { margin-inline-start: auto; }
     .audio-section-heading .audio-toolbar-actions { width: 100%; justify-content: space-between; }
     .audio-section-heading .segmented-control:first-child { order: 1; width: 100%; }
     .audio-results-toolbar .audio-toolbar-actions {
@@ -612,8 +630,10 @@
       display: grid;
       grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
       gap: .2rem .65rem;
-      padding: .65rem;
-      border-bottom: 1px solid #414141;
+      padding: .65rem .65rem .65rem 1.05rem;
+      background: var(--bs-table-bg);
+      &:last-child { border-bottom: 0; }
+      &:not(:last-child) { border-bottom: 1px solid #414141; }
     }
 
     .audio-item > td { grid-column: 2; border: 0; padding: 0; }
@@ -641,13 +661,17 @@
   --bs-table-bg: #262626;
   --bs-table-border-color: #414141;
 
-  thead { --bs-table-bg: #303030; }
-  .audio-expanded { --bs-table-bg: #303837; }
-  .audio-chevron { flex: none; color: #73e5c8; }
+  thead {
+    --bs-table-bg: var(--result-table-header);
+    --bs-table-color: #bbb;
+  }
+  .audio-group-table-row > td:first-child { padding-inline-start: 1.05rem; }
+  .audio-expanded { --bs-table-bg: var(--result-table-group); }
+  .audio-chevron { flex: none; }
   .audio-group-toggle { gap: .55rem; }
   .audio-language-cell, .audio-status-cell { overflow-wrap: break-word; }
   .audio-season-toggle { margin-inline-end: .75rem; }
-  .audio-season-chevron { color: #73e5c8; }
+  .audio-season-chevron { color: #00bc8c; }
   @media (min-width: 992px) {
     thead th:first-child { width: 31%; }
     thead th:nth-child(2) { width: max(15%, 8.5rem); }
@@ -664,25 +688,18 @@
 
   .audio-season-row > th, .audio-episodes .audio-title-cell {
     position: relative;
-    padding-inline-start: calc(.5rem + var(--indent));
+    padding-inline-start: calc(1.125rem + var(--indent));
     vertical-align: middle;
     width: auto;
-
-    &::before {
-      content: '';
-      position: absolute;
-      inset: 0 auto -1px .5rem;
-      border-inline-start: 2px solid var(--guide);
-    }
   }
 
   .audio-episodes .audio-title-cell {
-    padding-inline-start: calc(.5rem + 2 * var(--indent));
+    padding-inline-start: calc(1.125rem + 2 * var(--indent));
     &::after {
       content: '';
       position: absolute;
       top: 0;
-      left: calc(.5rem + var(--indent));
+      left: calc(1.125rem + var(--indent));
       height: calc(100% + 1px);
       width: calc(var(--indent) - 4px);
       border-inline-start: 1px solid var(--guide);
@@ -699,7 +716,6 @@
 
   .audio-item strong { font-weight: normal; }
   .audio-item strong span { white-space: nowrap; }
-  tbody + tbody .audio-group-table-row > td { border-top: 2px solid #596663; }
 }
 
 @media (max-width: 991.98px) {
@@ -715,10 +731,10 @@
       background: var(--bs-table-bg);
     }
     td { padding: 0; border: 0; }
-    tbody + tbody .audio-group-table-row > td { border-top: 0; }
-    tbody + tbody tr.audio-group-table-row { border-top: 2px solid #596663; }
+    tr.audio-group-table-row:not(.audio-expanded) { border-bottom: 0; }
 
     tr.audio-group-table-row {
+      padding-inline-start: 1.05rem;
       grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
       .audio-title-cell, .audio-table-title { display: contents; }
       .audio-poster { grid-column: 1; grid-row: 1 / span 5; align-self: start; }
@@ -739,13 +755,13 @@
     .btn { max-width: 100%; padding-inline: .35rem; white-space: normal; }
     tr.audio-season-row > th {
       grid-column: 1;
-      padding: .6rem 0 .6rem calc(.5rem + var(--indent));
+      padding: .6rem 0 .6rem calc(1.125rem + var(--indent));
     }
     .audio-season-toggle { gap: .2rem .5rem; }
     .audio-item .audio-table-title { display: block; }
     .audio-item > td:not(.audio-action-cell) {
       grid-column: 1;
-      padding-inline-start: calc(.5rem + 2 * var(--indent));
+      padding-inline-start: calc(1.125rem + 2 * var(--indent));
     }
     .audio-item .audio-title-cell { padding-top: .5rem; }
     .audio-item .audio-status-cell { padding-bottom: .5rem; }

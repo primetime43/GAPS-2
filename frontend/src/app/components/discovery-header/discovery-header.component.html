@@ -86,45 +86,27 @@
         </button>
       }
     </div>
-    <div *ngIf="ratingsAvailable || showRatingLimits || hasExtraFilters" class="dropdown">
-      <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
-              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
-        {{ 'discovery.ratingsFilters' | translate }}
+    @if (inlineFilterCount !== null) {
+      <button type="button" class="btn btn-outline-light rating-filter-button" [attr.aria-controls]="idPrefix + 'Filters'"
+              [attr.aria-expanded]="filtersOpen" (click)="filtersOpen = !filtersOpen">
+        {{ 'discovery.filters' | translate }} @if (inlineFilterCount) { ({{ inlineFilterCount }}) }
       </button>
-      <div class="dropdown-menu dropdown-menu-dark dropdown-menu-end p-3 rating-filter-menu">
-        <ng-container *ngIf="ratingsAvailable">
-          <label class="form-label small mb-1" [for]="idPrefix + 'RatingSource'">{{ 'discovery.ratingSource' | translate }}</label>
-          <select class="form-select form-select-sm dark-select mb-2" [id]="idPrefix + 'RatingSource'"
-                  [ngModel]="effectiveRatingSource" (ngModelChange)="ratingSourceChange.emit($event)">
-            <option *ngIf="mediaType === 'movie' && allowTmdbSource" value="tmdb">{{ 'discovery.tmdbOnly' | translate }}</option>
-            <option value="imdb">{{ 'discovery.imdbOnly' | translate }}</option>
-          </select>
-          <p class="text-muted small mb-3">Rating and vote-count sorting{{ showRatingLimits ? ', and both minimums,' : '' }} use {{ ratingSourceLabel }} only. Missing values sort last.</p>
-        </ng-container>
-        <div *ngIf="ratingsAvailable" class="text-muted small mb-2">{{ 'discovery.showRatings' | translate }}</div>
-        <div *ngIf="ratingsAvailable" class="form-check mb-2">
-          <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowImdb'"
-                 [ngModel]="showImdbRatings" (ngModelChange)="showImdbRatingsChange.emit($event)">
-          <label class="form-check-label" [for]="idPrefix + 'ShowImdb'">{{ 'discovery.imdbRatings' | translate }}</label>
+      @if (inlineFilterCount || search) {
+        <button type="button" class="btn btn-outline-light reset-filters" (click)="resetFilters.emit()">
+          {{ 'discovery.resetFilters' | translate }}
+        </button>
+      }
+    } @else if (ratingsAvailable || showRatingLimits || hasExtraFilters) {
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle rating-filter-button" type="button"
+                data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+          {{ 'discovery.ratingsFilters' | translate }}
+        </button>
+        <div class="dropdown-menu dropdown-menu-dark dropdown-menu-end p-3 rating-filter-menu">
+          <ng-container *ngTemplateOutlet="ratingFields"></ng-container>
         </div>
-        <div *ngIf="ratingsAvailable && mediaType === 'movie' && allowTmdbRatings" class="form-check mb-3">
-          <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowTmdb'"
-                 [ngModel]="showTmdbRatings" (ngModelChange)="showTmdbRatingsChange.emit($event)">
-          <label class="form-check-label" [for]="idPrefix + 'ShowTmdb'">{{ 'discovery.tmdbRatings' | translate }}</label>
-        </div>
-        <ng-container *ngIf="showRatingLimits">
-          <label class="form-label small mb-1" [for]="idPrefix + 'MinRating'">{{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.ratingRange' | translate }}</label>
-          <input [id]="idPrefix + 'MinRating'" class="form-control form-control-sm dark-input mb-2" type="number"
-                 min="0" max="10" step="0.1" [ngModel]="minRating" (ngModelChange)="changeMinRating($event)">
-          <label class="form-label small mb-1" [for]="idPrefix + 'MinVotes'">{{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.votes' | translate }}</label>
-          <input [id]="idPrefix + 'MinVotes'" class="form-control form-control-sm dark-input" type="number"
-                 min="0" step="1" [ngModel]="minVoteCount" (ngModelChange)="changeMinVotes($event)">
-        </ng-container>
-        <p *ngIf="ratingHelp" class="text-muted small mt-2 mb-0">{{ ratingHelp }}</p>
-        <hr *ngIf="hasExtraFilters && (ratingsAvailable || showRatingLimits)" class="dropdown-divider">
-        <ng-content select="[toolbar-filters]"></ng-content>
       </div>
-    </div>
+    }
     <div *ngIf="showLinkProvider" class="link-preference d-flex align-items-center gap-2">
       <label [for]="idPrefix + 'LinkProvider'" class="text-muted small mb-0">{{ 'discovery.openIn' | translate }}</label>
       <select [id]="idPrefix + 'LinkProvider'" class="form-select dark-select"
@@ -133,6 +115,70 @@
       </select>
     </div>
   </div>
+
+  @if (!loading && inlineFilterCount !== null) {
+    <section class="movie-filters p-3 mb-3" [id]="idPrefix + 'Filters'" [hidden]="!filtersOpen"
+             [attr.aria-label]="'discovery.filters' | translate">
+      <ng-container *ngTemplateOutlet="ratingFields"></ng-container>
+    </section>
+  }
+
+  <ng-template #ratingFields>
+    <div [class.movie-filter-fields]="inlineFilterCount !== null">
+      <div *ngIf="ratingsAvailable">
+        <label class="form-label small mb-1" [for]="idPrefix + 'RatingSource'">{{ (inlineFilterCount === null ? 'discovery.ratingSource' : 'discovery.source') | translate }}</label>
+        <select class="form-select form-select-sm dark-select mb-2" [id]="idPrefix + 'RatingSource'"
+                [ngModel]="effectiveRatingSource" (ngModelChange)="ratingSourceChange.emit($event)">
+          <option *ngIf="mediaType === 'movie' && allowTmdbSource" value="tmdb">{{ inlineFilterCount === null ? ('discovery.tmdbOnly' | translate) : 'TMDB' }}</option>
+          <option value="imdb">{{ inlineFilterCount === null ? ('discovery.imdbOnly' | translate) : 'IMDb' }}</option>
+        </select>
+        <p *ngIf="inlineFilterCount === null" class="text-muted small mb-3">Rating and vote-count sorting{{ showRatingLimits ? ', and both minimums,' : '' }} use {{ ratingSourceLabel }} only. Missing values sort last.</p>
+      </div>
+      <div *ngIf="showRatingLimits">
+        <label class="form-label small mb-1" [for]="idPrefix + 'MinRating'">
+          @if (inlineFilterCount === null) {
+            {{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.ratingRange' | translate }}
+          } @else {
+            {{ 'discovery.minRating' | translate }}
+          }
+        </label>
+        <input [id]="idPrefix + 'MinRating'" class="form-control form-control-sm dark-input mb-2" type="number"
+               min="0" max="10" step="0.1" [ngModel]="minRating" (ngModelChange)="changeMinRating($event)">
+      </div>
+      <div *ngIf="showRatingLimits">
+        <label class="form-label small mb-1" [for]="idPrefix + 'MinVotes'">
+          @if (inlineFilterCount === null) {
+            {{ 'discovery.minimum' | translate }} {{ ratingSourceLabel }} {{ 'discovery.votes' | translate }}
+          } @else {
+            {{ 'discovery.minVotes' | translate }}
+          }
+        </label>
+        <input [id]="idPrefix + 'MinVotes'" class="form-control form-control-sm dark-input" type="number"
+               min="0" step="1" [ngModel]="minVoteCount" (ngModelChange)="changeMinVotes($event)">
+      </div>
+      @if (inlineFilterCount !== null) {
+        <ng-content select="[movie-filters]"></ng-content>
+      }
+    </div>
+    <div [class.movie-rating-display]="inlineFilterCount !== null">
+      <div *ngIf="ratingsAvailable" class="text-muted small mb-2">{{ (inlineFilterCount === null ? 'discovery.showRatings' : 'discovery.displayRatings') | translate }}</div>
+      <div *ngIf="ratingsAvailable" class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowImdb'"
+               [ngModel]="showImdbRatings" (ngModelChange)="showImdbRatingsChange.emit($event)">
+        <label class="form-check-label" [for]="idPrefix + 'ShowImdb'">{{ 'discovery.imdbRatings' | translate }}</label>
+      </div>
+      <div *ngIf="ratingsAvailable && mediaType === 'movie' && allowTmdbRatings" class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" [id]="idPrefix + 'ShowTmdb'"
+               [ngModel]="showTmdbRatings" (ngModelChange)="showTmdbRatingsChange.emit($event)">
+        <label class="form-check-label" [for]="idPrefix + 'ShowTmdb'">{{ 'discovery.tmdbRatings' | translate }}</label>
+      </div>
+    </div>
+    @if (ratingHelp) {
+      <p class="text-muted small mt-2 mb-0">{{ ratingHelp | translate:{ source: ratingSourceLabel } }}</p>
+    }
+    <hr *ngIf="hasExtraFilters && (ratingsAvailable || showRatingLimits)" class="dropdown-divider">
+    <ng-content select="[toolbar-filters]"></ng-content>
+  </ng-template>
 
   <div *ngIf="!loading && (showImdbRatings || effectiveRatingSource === 'imdb') && allCount && imdbState" class="imdb-status text-muted small d-flex align-items-center flex-wrap gap-2 mb-3" role="status">
     <ng-container *ngIf="imdbState.loading">

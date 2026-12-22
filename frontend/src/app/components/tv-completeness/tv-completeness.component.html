@@ -1,5 +1,6 @@
 <main class="container top-margin pb-5">
   @let result = status?.result;
+  @let counts = episodeCounts;
   @let showCount = visibleCount;
   <app-missing-tabs active="episodes"></app-missing-tabs>
 
@@ -74,7 +75,7 @@
             } @else if (result) {
               <p class="text-muted small mb-0">
                 {{ result.checkedCount | number }} {{ (result.checkedCount === 1 ? 'tvCompleteness.showChecked' : 'tvCompleteness.showsChecked2') | translate }}
-                · {{ (missingTotal === 1 ? 'tvCompleteness.missingOne' : 'tvCompleteness.missingTotal') | translate:{ count: missingTotal } }}
+                · {{ (counts.missing === 1 ? 'tvCompleteness.missingOne' : 'tvCompleteness.missingTotal') | translate:{ count: counts.missing } }}
                 @if (result.uncheckedCount) {
                   {{ result.uncheckedCount | number }} {{ (result.uncheckedCount === 1 ? 'tvCompleteness.showCouldNotBeChecked' : 'tvCompleteness.showsCouldNotBeChecked') | translate }}
                 }
@@ -91,10 +92,18 @@
               }
             }
           </div>
-          <div class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
-            <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-light]="showExclusions"
-              [attr.aria-pressed]="!showExclusions" (click)="displayExclusions(false)">{{ 'tvCompleteness.results' | translate }}</button>
-            <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-light]="!showExclusions"
+          <div class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
+            @if (result?.includesOwnedEpisodes) {
+              @for (view of episodeViews; track view) {
+                @let active = !showExclusions && episodeView === view;
+                <button type="button" class="btn episode-view" [class.btn-primary]="active" [class.btn-outline-secondary]="!active"
+                  [attr.aria-pressed]="active" (click)="selectView(view)">{{ episodeViewKey(view) | translate }} ({{ counts[view] | number }})</button>
+              }
+            } @else {
+              <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-secondary]="showExclusions"
+                [attr.aria-pressed]="!showExclusions" (click)="displayExclusions(false)">{{ 'tvCompleteness.results' | translate }}</button>
+            }
+            <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-secondary]="!showExclusions"
               [attr.aria-pressed]="showExclusions" (click)="displayExclusions(true)">{{ 'tvCompleteness.exclusions' | translate }} ({{ scanStatus.exclusions.length }})</button>
           </div>
         </div>
@@ -142,9 +151,10 @@
                 </thead>
                 <tbody>
                   @for (show of (shows | slice:(page - 1) * pageSize:page * pageSize); track show.tmdbId + '/' + show.library) {
+                    @let showIndex = $index;
                     @let key = show.tmdbId + '/' + show.library;
                     @let expandable = !showExclusions || show.seasons.length > 0;
-                    @let open = expandable && expandedShow === key;
+                    @let open = expandable && expansion.has(key);
                     @let affected = show.exclusion?.wholeShow ? '—' : (show.affectedSeasonCount | number);
                     <tr class="show-row" [class.show-open]="open" [class.expandable]="expandable" (click)="expandable && toggleShow(key)">
                       <th scope="row">
@@ -171,16 +181,6 @@
                               target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()"
                               [attr.aria-label]="'tvCompleteness.openOnTmdb' | translate:{ title: show.name }">TMDB</a>
                           </div>
-                          @if (open && !showExclusions && result?.includesOwnedEpisodes) {
-                            <div class="episode-status-filter btn-group btn-group-sm segmented-control" role="group"
-                              (click)="$event.stopPropagation()" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
-                              @for (view of episodeViews; track view) {
-                                <button type="button" class="btn" [class.btn-primary]="episodeView === view"
-                                  [class.btn-outline-light]="episodeView !== view" [attr.aria-pressed]="episodeView === view"
-                                  (click)="episodeView = view">{{ episodeViewKey(view) | translate }}</button>
-                              }
-                            </div>
-                          }
                         </div>
                       </th>
                       <td class="d-none d-md-table-cell text-muted">{{ show.library || ('tvCompleteness.unknownLibrary' | translate) }}</td>
@@ -220,15 +220,15 @@
                             </thead>
                             @for (row of seasonRows(show); track row.season.number) {
                               @let season = row.season;
-                              @let seasonOpen = expandedSeasons.has(season.number);
+                              @let seasonOpen = expansion.get(key)?.has(season.number) ?? false;
                               @let seasonLabel = season.number === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: season.number });
                               <tbody>
-                                <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.episodes.length && toggleSeason(season.number)">
+                                <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.episodes.length && toggleSeason(key, season.number)">
                                   <th scope="row">
                                     <button type="button" class="season-toggle"
                                       [disabled]="!row.episodes.length"
                                       [attr.aria-expanded]="seasonOpen"
-                                      [attr.aria-controls]="seasonOpen ? 'season-episodes-' + season.number : null">
+                                      [attr.aria-controls]="seasonOpen ? 'season-episodes-' + showIndex + '-' + season.number : null">
                                       <span *ngIf="row.episodes.length" class="show-chevron" aria-hidden="true"></span>
                                       <span class="season-title">
                                         <span>{{ seasonLabel }}</span>
@@ -261,7 +261,7 @@
                                 </tr>
                               </tbody>
                               @if (seasonOpen) {
-                                <tbody class="season-episodes" [id]="'season-episodes-' + season.number" [attr.aria-label]="seasonLabel">
+                                <tbody class="season-episodes" [id]="'season-episodes-' + showIndex + '-' + season.number" [attr.aria-label]="seasonLabel">
                                   @for (episode of row.episodes; track episode.number) {
                                     <tr>
                                       <td>

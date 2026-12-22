@@ -67,6 +67,9 @@ export class DiscoveryHeaderComponent<Sort extends string, Link extends string> 
   @Input() allowTmdbSource = true;
   @Input() ratingsAvailable = true;
   @Input() hasExtraFilters = false;
+  @Input() inlineFilterCount: number | null = null;
+  @Output() resetFilters = new EventEmitter<void>();
+  filtersOpen = false;
   @Input() ratingHelp = 'discovery.minimumHelp';
   @Input() linkProvider: Link;
   @Input() linkOptions: ReadonlyArray<{ value: string; label: string }> = [

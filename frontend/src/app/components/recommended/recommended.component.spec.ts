@@ -754,6 +754,42 @@ describe('RecommendedComponent', () => {
     expect(item.posterUrl).toBeNull();
   }));
 
+  it('counts movie filters and resets them without changing the rating or sort preferences', () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.mediaType = 'movie';
+    component.setResultView('table');
+    component.allGaps = [
+      gap({ id: 1, name: 'First', libraries: ['Movies'], tmdbRating: 8, tmdbVotes: 420 }),
+      gap({ id: 2, name: 'Second', libraries: ['Archive'], tmdbRating: 5, tmdbVotes: 200 }),
+    ];
+    component.searchFilter = 'First';
+    component.resultLibrary = 'Movies';
+    component.minRating = 7;
+    component.minVoteCount = 100;
+    component.showTmdbRatings = true;
+    component.ratingSource = 'tmdb';
+    component.sortBy = 'year';
+    component.view = 'all';
+    component.applyFilter();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const toggle = root.querySelector<HTMLButtonElement>('.rating-filter-button')!;
+    expect(toggle.textContent).toContain('(3)');
+    toggle.click();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLElement>('#recFilters')!.hidden).toBeFalse();
+    expect(root.querySelectorAll('.result-table .rating-chip.tmdb').length).toBe(1);
+    root.querySelector<HTMLButtonElement>('.reset-filters')!.click();
+    fixture.detectChanges();
+    expect(component.movieFilterCount).toBe(0);
+    expect(component.searchFilter).toBe('');
+    expect(component.sortBy).toBe('year');
+    expect(component.showTmdbRatings).toBeTrue();
+    expect(root.querySelectorAll('.result-table .rating-chip.tmdb').length).toBe(2);
+  });
+
   it('remembers TV table mode separately and filters TV franchise rows and counts by library', () => {
     fixture.detectChanges();
     component.hasServer = true;

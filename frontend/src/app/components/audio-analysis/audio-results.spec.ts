@@ -21,6 +21,24 @@ function result(rows: AudioItem[], kind: 'movie' | 'tv' = 'movie'): AudioResult 
 }
 
 describe('Audio analysis result filters', () => {
+  it('lists episodes independently, searches by show and retains inherited exclusions', () => {
+    const show = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
+    const scan = result([
+      item({ ...show, episode: 1, title: 'Pilot' }),
+      item({ ...show, episode: 2, id: '2', title: 'Choice', languages: ['en'] }),
+    ], 'tv');
+    const filters = { ...DEFAULT_AUDIO_FILTERS, grouped: false, query: 'breaking' };
+    const flat = audioResults(scan, filters, {});
+    expect(flat.groups.map(g => g.title)).toEqual(['Choice', 'Pilot']);
+    expect(flat.groups.every(g => g.rows.length === 1)).toBeTrue();
+    const rules = { 'show/bb/season/1': 'Season one' };
+    expect(audioResults(scan, filters, rules).count).toBe(0);
+    const excluded = excludedAudio(scan, audioExclusions(scan, rules, 'tv'), filters, 'title', 'asc');
+    expect(excluded.results.groups.length).toBe(2);
+    expect([...excluded.rules.values()].every(entries => entries[0].scope === 'season')).toBeTrue();
+    expect(audioResults(scan, { ...filters, inconsistent: true }, {}).groups[0].count).toBe(2);
+  });
+
   it('paginates excluded episodes by show and library and preserves independent season rules', () => {
     const base = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
     const scan = result([

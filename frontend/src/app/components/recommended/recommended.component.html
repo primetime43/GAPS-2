@@ -263,12 +263,12 @@
         [groupSortLabel]="resultView === 'table' ? groupSortLabel : null" [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [sortDirection]="sortDirection" (sortDirectionChange)="setResultSortDirection($event)"
         [showRatingLimits]="mediaType === 'movie'" [ratingsAvailable]="mediaType === 'movie'"
-        [hasExtraFilters]="mediaType === 'movie' && availableGenres.length > 0"
+        [inlineFilterCount]="mediaType === 'movie' ? movieFilterCount : null" (resetFilters)="resetMovieFilters()"
         [(ratingSource)]="ratingSource" (ratingSourceChange)="onRatingSourceChange()"
         [imdbState]="mediaType === 'movie' ? imdbRatings : null" (retryImdb)="loadImdbRatings(true)"
         [(minRating)]="minRating" (minRatingChange)="onRatingFilterChange()"
         [(minVoteCount)]="minVoteCount" (minVoteCountChange)="onRatingFilterChange()"
-        [ratingHelp]="mediaType === 'movie' ? 'Set either minimum to 0 to ignore it. Owned and unreleased titles stay visible. Unknown values do not fail a minimum.' : ''"
+        [ratingHelp]="mediaType === 'movie' ? 'recommended.movieRatingHelp' : ''"
         [showLinkProvider]="mediaType === 'movie'" [(linkProvider)]="externalLinkProvider" (linkProviderChange)="onLinkProviderChange()">
           <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && allGaps.length && !imdbRatingsLoaded"
                   class="btn btn-sm btn-outline-warning"
@@ -293,20 +293,31 @@
             [class.btn-outline-secondary]="resultView !== 'table'" [attr.aria-pressed]="resultView === 'table'"
             (click)="setResultView('table')">{{ 'recommended.table' | translate }}</button>
         </div>
-        <div toolbar-filters>
-          <div *ngIf="mediaType === 'movie' && availableGenres.length">
-            <label class="form-label small mb-1 mt-2 d-block">{{ 'actors.genre' | translate }}</label>
-            <select class="form-select form-select-sm dark-select"
-              [(ngModel)]="genreFilter" (ngModelChange)="onResultFilterChange()">
-              <option [ngValue]="null">{{ 'actors.allGenres' | translate }}</option>
-              <option *ngFor="let gen of availableGenres" [ngValue]="gen.id">{{ gen.name }}</option>
-            </select>
-          </div>
-        </div>
-
+        <ng-container movie-filters>
+          @if (mediaType === 'movie' && availableGenres.length) {
+            <div>
+              <label class="form-label small mb-1" for="recGenre">{{ 'actors.genre' | translate }}</label>
+              <select id="recGenre" class="form-select form-select-sm dark-select" [(ngModel)]="genreFilter"
+                      (ngModelChange)="onResultFilterChange()">
+                <option [ngValue]="null">{{ 'discovery.view.all' | translate }}</option>
+                <option *ngFor="let gen of availableGenres" [ngValue]="gen.id">{{ gen.name }}</option>
+              </select>
+            </div>
+          }
+          @if (mediaType === 'movie' && scanMode && resultLibraries.length > 1) {
+            <div class="movie-library">
+              <label class="form-label small mb-1" for="recLibrary">{{ 'common.library' | translate }}</label>
+              <select id="recLibrary" class="form-select form-select-sm dark-select result-library"
+                      [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
+                <option value="">{{ 'recommended.resultLibraries' | translate }}</option>
+                <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
+              </select>
+            </div>
+          }
+        </ng-container>
       </app-discovery-header>
 
-      <div *ngIf="(scanMode || mediaType === 'tv') && resultLibraries.length > 1" class="mb-3">
+      <div *ngIf="mediaType === 'tv' && resultLibraries.length > 1" class="mb-3">
         <select class="form-select form-select-sm dark-select result-library" data-bs-theme="dark"
           [attr.aria-label]="'recommended.filterByLibrary' | translate" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
           <option value="">{{ 'recommended.resultLibraries' | translate }}</option>
@@ -347,7 +358,7 @@
       <!-- Search filter -->
       <div *ngIf="ratingFilterActive" class="rating-filter-summary mb-3" role="status">
         <span>{{ 'recommended.ratingLimits' | translate:{ source: (ratingSource === 'imdb' ? 'IMDb' : 'TMDB'), rating: minRating, votes: (minVoteCount | number) } }}</span>
-        <span>{{ ratingHiddenCount | number }} {{ ratingHiddenCount === 1 ? 'title hidden' : 'titles hidden' }} by these limits</span>
+        <span>{{ (ratingHiddenCount === 1 ? 'recommended.oneHiddenByRating' : 'recommended.hiddenByRating') | translate:{ count: (ratingHiddenCount | number) } }}</span>
         <button type="button" class="btn btn-sm btn-outline-light" (click)="clearRatingFilter()">{{ 'recommended.showAll' | translate }}</button>
       </div>
       <!-- Active genre filter — visible so it isn't silently hiding results -->
@@ -358,6 +369,19 @@
                   (click)="clearGenreFilter()">✕</button>
         </span>
       </div>
+
+      <ng-template #resultRatings let-gap>
+        <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
+          <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
+            <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb"> {{ gap.imdbRating | number:'1.1-1' }}
+            <span class="rating-votes">({{ gap.imdbVotes | compactNumber }})</span>
+          </span>
+          <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="(gap.tmdbVotes | number) + ' votes on TMDB'">
+            <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB"> {{ gap.tmdbRating | number:'1.1-1' }}
+            <span class="rating-votes">({{ gap.tmdbVotes | compactNumber }})</span>
+          </span>
+        </div>
+      </ng-template>
 
       <ng-template #resultPager>
         @if (resultView === 'table') {
@@ -455,6 +479,7 @@
               </tr>
             </thead>
             <tbody *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByResultGroup"
+              [class.result-group-open]="!globalTableSort && isGroupOpen(group)"
               [id]="'result-table-' + groupIndex">
               @if (!globalTableSort) {
                 <tr class="result-section">
@@ -483,6 +508,9 @@
                       </small>
                     } @else if (gap.libraries?.length) {
                       <small class="result-libraries">{{ 'common.library' | translate }} · {{ gap.libraries?.join(' · ') }}</small>
+                    }
+                    @if (mediaType === 'movie') {
+                      <ng-container *ngTemplateOutlet="resultRatings; context: { $implicit: gap }"></ng-container>
                     }
                     @if (showExclusions && !gap.libraries?.length) {
                       <small class="d-block text-muted fw-normal">{{ 'recommended.exclusionLibraryUnavailable' | translate }}</small>
@@ -574,16 +602,7 @@
                       <span *ngIf="gap.owned" class="result-card-status">{{ 'discovery.view.owned' | translate }}</span>
                       <span *ngIf="isIgnored(gap)" class="result-card-status">{{ 'recommended.excluded' | translate }}</span>
                     </div>
-                    <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
-                      <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
-                        <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb"> {{ gap.imdbRating | number:'1.1-1' }}
-                        <span class="rating-votes">({{ gap.imdbVotes | compactNumber }})</span>
-                      </span>
-                      <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="(gap.tmdbVotes | number) + ' votes on TMDB'">
-                        <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB"> {{ gap.tmdbRating | number:'1.1-1' }}
-                        <span class="rating-votes">({{ gap.tmdbVotes | compactNumber }})</span>
-                      </span>
-                    </div>
+                    <ng-container *ngTemplateOutlet="resultRatings; context: { $implicit: gap }"></ng-container>
                   </div>
                   <div class="result-card-actions" *ngIf="!gap.owned || isIgnored(gap)">
                     <button type="button" class="btn btn-sm btn-outline-secondary result-card-ignore"

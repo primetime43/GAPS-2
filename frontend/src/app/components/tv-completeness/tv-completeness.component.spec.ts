@@ -117,16 +117,54 @@ describe('TV completeness', () => {
     page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
     fixture.detectChanges();
     expect(page.querySelector('.season-episodes .episode-number')?.textContent).toContain('S02E03');
-    const filters = page.querySelectorAll<HTMLButtonElement>('.show-open .episode-status-filter button');
+    const filters = page.querySelectorAll<HTMLButtonElement>('.episode-results .segmented-control .episode-view');
     expect(filters.length).toBe(3);
     filters[0].click();
     fixture.detectChanges();
     expect(page.querySelector('.show-toggle')?.getAttribute('aria-expanded')).toBe('true');
     expect(page.querySelector('.season-episodes')?.textContent).toContain('Owned Return');
-    expect(page.querySelector('.episode-details .episode-status-filter')).toBeNull();
+    expect(page.querySelector('.show-table .episode-view')).toBeNull();
     const pagers = page.querySelectorAll('app-result-pagination nav');
     expect(pagers.length).toBe(2);
     pagers.forEach(nav => expect(nav.textContent).toContain('Shows 1–2 of 2'));
+  }));
+
+  it('keeps identical seasons independent across libraries and global episode views', fakeAsync(() => {
+    const first = status.result!.shows[0];
+    const second = { ...first, library: 'Archive', seasons: [
+      { ...first.seasons[2], episodes: first.seasons[2].episodes.slice(1) },
+    ] };
+    service.status.and.returnValue(of({ ...status, result: { ...status.result!, shows: [first, second] } }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const views = page.querySelectorAll<HTMLButtonElement>('.episode-view');
+    expect(Array.from(views, button => button.textContent?.trim())).toEqual(['All (4)', 'Owned (2)', 'Missing (2)']);
+    page.querySelectorAll<HTMLButtonElement>('.show-toggle').forEach(button => button.click());
+    fixture.detectChanges();
+    const seasons = page.querySelectorAll<HTMLButtonElement>('.season-toggle');
+    expect(seasons.length).toBe(2);
+    seasons.forEach(button => button.click());
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.season-episodes').length).toBe(2);
+    expect(seasons[0].getAttribute('aria-controls')).not.toBe(seasons[1].getAttribute('aria-controls'));
+    seasons[1].click();
+    fixture.detectChanges();
+    expect(seasons[0].getAttribute('aria-expanded')).toBe('true');
+    views[1].click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.show-row').length).toBe(1);
+    expect(page.querySelector('.season-episodes')?.textContent).toContain('Owned Return');
+    views[2].click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.show-open').length).toBe(2);
+    expect(page.querySelectorAll('.season-episodes').length).toBe(1);
+    page.querySelector<HTMLButtonElement>('.show-toggle')!.click();
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.show-open').length).toBe(1);
+    expect(service.scan).not.toHaveBeenCalled();
   }));
 
   it('keeps shared rules in each library and does not lose older or special exclusions', fakeAsync(() => {
@@ -206,7 +244,8 @@ describe('TV completeness', () => {
     page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
     fixture.detectChanges();
     expect(page.querySelector('.season-episodes')?.textContent).toContain('Aired Episode');
-    expect(page.querySelector('.episode-status-filter')).toBeNull();
+    expect(page.querySelector('.show-table .episode-view')).toBeNull();
+    expect(page.querySelectorAll('.episode-view').length).toBe(0);
     page.querySelector<HTMLButtonElement>('.episode-action button')!.click();
     fixture.detectChanges();
     expect(service.setExclusion).toHaveBeenCalledOnceWith('jellyfin',
@@ -460,11 +499,11 @@ describe('TV completeness', () => {
       buttons.find(button => button.textContent?.trim() === label)!.click();
       fixture.detectChanges();
     };
-    click('Owned');
+    click('Owned (2)');
     expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
     expect(fixture.nativeElement.textContent).not.toContain('Aired Episode');
     expect(fixture.nativeElement.querySelector('.episode-action button')).toBeNull();
-    click('Missing');
+    click('Missing (2)');
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
     expect(fixture.nativeElement.textContent).not.toContain('Owned Premiere');
     click('Exclude');
@@ -479,9 +518,9 @@ describe('TV completeness', () => {
     click('Restore');
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, false);
     expect(fixture.nativeElement.textContent).toContain('No monitoring exclusions.');
-    click('Results');
+    click('Missing (2)');
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
-    click('All');
+    click('All (4)');
     expect(fixture.nativeElement.textContent).toContain('Owned Premiere');
     expect(service.scan).not.toHaveBeenCalled();
   }));

@@ -41,7 +41,8 @@
 
 .show-table > thead,
 .episode-table > thead {
-  --bs-table-bg: #303030;
+  --bs-table-bg: var(--result-table-header);
+  --bs-table-color: #bbb;
   font-size: .875rem;
 }
 
@@ -54,6 +55,43 @@
   border-bottom: 0;
 }
 
+.show-row ~ .show-row {
+  border-top: var(--result-group-divider);
+}
+
+// Separate open groups from both neighbours, including adjacent open groups.
+.show-row ~ .show-open,
+.show-open + tr + .show-row {
+  border-top: 11px solid #151515;
+
+  @media (min-width: 768px) {
+    > * {
+      position: relative;
+
+      &::after {
+        content: '';
+        position: absolute;
+        inset: -7px 0 auto;
+        border-top: var(--result-group-divider);
+        pointer-events: none;
+      }
+    }
+  }
+
+  @media (max-width: 767.98px) {
+    position: relative;
+    border-top-width: 15px;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -9px 0 auto;
+      border-top: var(--result-group-divider);
+      pointer-events: none;
+    }
+  }
+}
+
 .show-row.expandable,
 .season-row {
   cursor: pointer;
@@ -61,7 +99,7 @@
 
 .show-row.expandable:hover,
 .show-open {
-  --bs-table-bg: #303837;
+  --bs-table-bg: var(--result-table-group);
 }
 
 .show-toggle,
@@ -84,10 +122,6 @@
   align-items: center;
   gap: .25rem .75rem;
   overflow-wrap: anywhere;
-
-  &:has(.episode-status-filter) > :first-child {
-    grid-row: 1 / 3;
-  }
 }
 
 .show-metadata {
@@ -137,7 +171,7 @@
   flex: none;
   width: .45rem;
   height: .45rem;
-  color: #73e5c8;
+  color: #00bc8c;
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   rotate: -45deg;
@@ -165,21 +199,12 @@
 
 .show-table > tbody .episode-details {
   --bs-table-bg: #202020;
-  padding: 0;
+  padding: 0 0 0 .625rem;
 }
 
 .show-action {
   cursor: default;
   white-space: nowrap;
-}
-
-.episode-status-filter {
-  display: flex;
-  width: fit-content;
-  grid-column: 2;
-  max-width: 100%;
-  cursor: default;
-  .btn { padding-inline: .4rem; }
 }
 
 .episode-table {
@@ -211,14 +236,6 @@
 .episode-table .season-episodes td:first-child {
   position: relative;
   padding-inline-start: calc(.5rem + var(--indent));
-
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0 auto -1px .5rem;
-    border-inline-start: 2px solid var(--guide);
-    pointer-events: none;
-  }
 }
 
 .episode-table .season-episodes td:first-child {
@@ -244,12 +261,11 @@
 }
 
 .season-row {
-  --bs-table-bg: #303936;
+  --bs-table-bg: var(--result-table-group);
 }
 
-.season-row:hover,
-.season-open {
-  --bs-table-bg: #393f3e;
+.season-row:hover {
+  --bs-table-bg: #303030;
 }
 
 .season-title,
@@ -278,9 +294,24 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 991.98px) {
-  .show-cell:has(.episode-status-filter) > :first-child { grid-row: 1; }
-  .episode-status-filter { grid-column: 1 / -1; }
+@media (min-width: 1200px) {
+  .show-table > thead th:first-child { min-width: 385px; }
+}
+
+@media (min-width: 992px) {
+  .show-table > thead th:nth-child(2) { white-space: nowrap; }
+}
+
+@media (max-width: 575.98px) {
+  .episode-results .segmented-control {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    .btn {
+      min-height: 2.75rem;
+      overflow-wrap: anywhere;
+    }
+  }
 }
 
 @media (max-width: 767.98px) {
@@ -309,8 +340,8 @@
     display: grid;
     grid-template-columns: var(--result-poster-width) minmax(0, 1fr);
     gap: .3rem .6rem;
-    padding: .65rem;
-    border-bottom: 1px solid #414141;
+    padding: .65rem .65rem .65rem 1.05rem;
+    &.show-open { border-bottom: 1px solid #414141; }
     background: var(--bs-table-bg);
 
     > th, > .count-col, > .show-action {
@@ -323,10 +354,6 @@
     > th, .show-cell { display: contents; }
     .show-cell > :first-child { grid-column: 1; grid-row: 1 / 4; }
     .show-action:empty { display: none; }
-  }
-
-  .show-open + tr + .show-row {
-    border-top: 2px solid #596663;
   }
 
   .show-missing-count {
@@ -346,11 +373,6 @@
 
   .episode-table {
     overflow-wrap: anywhere;
-  }
-
-  .episode-status-filter {
-    width: 100%;
-    .btn { min-width: 0; }
   }
 
   .episode-table th,

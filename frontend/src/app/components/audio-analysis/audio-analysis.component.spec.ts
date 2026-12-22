@@ -205,6 +205,20 @@ describe('Audio Languages collection results', () => {
       flushMicrotasks();
       fixture.detectChanges();
       const page: HTMLElement = fixture.nativeElement;
+      const clickGrouping = (selector: string) => {
+        page.querySelector<HTMLButtonElement>(selector)!.click();
+        fixture.detectChanges();
+      };
+      clickGrouping('.audio-fold');
+      expect(page.querySelector('.audio-item')).toBeNull();
+      clickGrouping('.audio-fold');
+      expect(page.querySelectorAll('.audio-item').length).toBe(2);
+      clickGrouping('.audio-grouping button:last-child');
+      expect(page.querySelector('.audio-membership')?.textContent).toContain('Example Collection');
+      expect(page.querySelector('.audio-fold')).toBeNull();
+      expect(fixture.componentInstance.rangeLabel).toBe('audio.movieRange');
+      expect(fixture.componentInstance.advancedFilterCount).toBe(0);
+      clickGrouping('.audio-grouping button:first-child');
       const view = page.querySelector<HTMLSelectElement>('#audio-view')!;
       view.value = 'issues';
       view.dispatchEvent(new Event('change'));
@@ -292,6 +306,11 @@ describe('Audio Languages TV results', () => {
       expect(c.episodeNumber({ ...pilot, season: null })).toBe('E01');
       expect(c.episodeNumber({ ...pilot, episode: null })).toBe('');
       expect(root.textContent).toContain('1 episode · 1 season');
+      click('.audio-grouping button:last-child');
+      expect(root.querySelector('.audio-flat .audio-membership')?.textContent).toBeTruthy();
+      expect(c.rangeLabel).toBe('audio.episodeRange');
+      expect(root.querySelector('.audio-flat .audio-action-cell button')).not.toBeNull();
+      click('.audio-grouping button:first-child');
       click('.audio-group-toggle');
       expect(root.querySelectorAll('.audio-season-toggle').length).toBe(2);
       const season = root.querySelector<HTMLButtonElement>('.audio-season-row .audio-action-cell button')!;

@@ -224,6 +224,12 @@
   width: min(100%, 260px);
 }
 
+.movie-library .result-library { width: 100%; }
+
+@media (max-width: 575.98px) {
+  .movie-library { grid-column: 1 / -1; }
+}
+
 .collection-heading {
   display: flex;
   align-items: center;
@@ -236,7 +242,7 @@
 
   .collection-ignore-btn {
     flex: 0 0 auto;
-    min-width: 6.5rem;
+    min-width: 7.1rem;
     margin-left: 0 !important;
     white-space: nowrap;
   }
@@ -595,6 +601,10 @@
   width: 6.5rem;
 }
 
+.result-table .result-row-poster {
+  padding-inline-start: 1.05rem;
+}
+
 .result-table-year {
   width: 7rem;
 }
@@ -614,7 +624,8 @@
 }
 
 .result-table > thead {
-  --bs-table-bg: #303030;
+  --bs-table-bg: var(--result-table-header);
+  --bs-table-color: #bbb;
 }
 
 .result-column-sort {
@@ -723,7 +734,8 @@
     grid-template-rows: auto auto 1fr auto;
     gap: .35rem .85rem;
     min-height: 168px;
-    padding: .75rem;
+    padding: .75rem .75rem .75rem 1.05rem;
+    background: var(--bs-table-bg);
   }
 
   .result-table > tbody > tr:last-child > * {
@@ -769,6 +781,10 @@
 }
 
 .result-table {
+  > tbody + tbody > tr:first-child {
+    border-top: var(--group-boundary, var(--result-group-divider));
+  }
+
   .result-row-title {
     overflow-wrap: anywhere;
   }
@@ -780,7 +796,7 @@
   .collection-table-toggle {
     grid-template-columns: auto minmax(0, 1fr) auto;
     padding: .35rem .65rem;
-    color: #73e5c8;
+    color: #fff;
     font-size: .9rem;
   }
 
@@ -796,9 +812,8 @@
   }
 
   .result-section > th {
-    --bs-table-bg: #29312f;
-    padding: 0 .75rem 0 0;
-    border-left: 3px solid #00bc8c;
+    --bs-table-bg: var(--result-table-group);
+    padding: .375rem .8rem .375rem .55rem;
   }
 
   .collection-table-heading {
@@ -817,7 +832,7 @@
     flex-wrap: wrap;
     gap: .25rem .75rem;
     margin: .25rem 0;
-    color: #73e5c8;
+    color: #fff;
   }
 
   .collection-ignore-btn {
@@ -899,7 +914,7 @@
       grid-row: 1 / span 3;
     }
 
-    > tbody > tr:not(.result-section) {
+    > tbody > tr:not(.result-section):not(:last-child) {
       border-bottom: 1px solid #414141;
     }
 
