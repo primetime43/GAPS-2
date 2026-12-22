@@ -456,6 +456,11 @@ describe('TV completeness', () => {
     seasonToggle.click();
     fixture.detectChanges();
 
+    seasonAction.parentElement!.click();
+    fixture.detectChanges();
+    expect(seasonToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(service.setExclusion).not.toHaveBeenCalled();
+
     seasonAction.click();
     fixture.detectChanges();
     expect(service.setExclusion).toHaveBeenCalledOnceWith(

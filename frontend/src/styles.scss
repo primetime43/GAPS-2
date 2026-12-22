@@ -10,6 +10,19 @@
 }
 
 @media (max-width: 767.98px) {
+  :is(.show-table, .audio-table-wrap) button,
+  .gap-results-header .rating-filter-button,
+  [aria-controls="audio-advanced-filters"] {
+    min-height: 2.75rem;
+  }
+
+  :is(app-recommended, app-tv-completeness, app-audio-analysis) app-result-pagination {
+    .btn, .page-picker { min-height: 2.75rem; }
+    .btn { min-width: 2.5rem; }
+    .btn-group { max-width: 100%; }
+    .btn-group .page-picker { min-width: 0; flex-shrink: 1; }
+  }
+
   :root {
     --result-poster-width: clamp(72px, 24vw, 96px);
   }

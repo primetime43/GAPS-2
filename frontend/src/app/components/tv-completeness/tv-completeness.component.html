@@ -250,12 +250,12 @@
                                   </th>
                                   <td class="d-none d-sm-table-cell"></td>
                                   <td class="d-none d-sm-table-cell"></td>
-                                  <td class="text-end season-action">
+                                  <td class="text-end season-action" (click)="$event.stopPropagation()">
                                     <button *ngIf="showExclusions && season.wholeSeason" type="button" class="btn btn-sm btn-outline-light"
-                                      (click)="$event.stopPropagation(); restore(show, season.number)"
+                                      (click)="restore(show, season.number)"
                                       [disabled]="scanning || saving">{{ 'tvCompleteness.restoreSeason' | translate }}</button>
                                     <button *ngIf="!showExclusions && season.missingCount" type="button" class="btn btn-sm btn-outline-light"
-                                      (click)="$event.stopPropagation(); exclude(show, season.number)"
+                                      (click)="exclude(show, season.number)"
                                       [disabled]="scanning || saving">{{ (season.number === 0 ? 'tvCompleteness.excludeSpecials' : 'tvCompleteness.excludeSeason') | translate }}</button>
                                   </td>
                                 </tr>

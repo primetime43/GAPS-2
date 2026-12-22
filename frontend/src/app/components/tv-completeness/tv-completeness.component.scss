@@ -199,7 +199,7 @@
 
 .show-table > tbody .episode-details {
   --bs-table-bg: #202020;
-  padding: 0 0 0 .625rem;
+  padding: 0;
 }
 
 .show-action {
@@ -235,16 +235,16 @@
 .episode-table .season-row > th,
 .episode-table .season-episodes td:first-child {
   position: relative;
-  padding-inline-start: calc(.5rem + var(--indent));
+  padding-inline-start: calc(1.125rem + var(--indent));
 }
 
 .episode-table .season-episodes td:first-child {
-  padding-inline-start: calc(.5rem + 2 * var(--indent));
+  padding-inline-start: calc(1.125rem + 2 * var(--indent));
 
   &::after {
     content: '';
     position: absolute;
-    inset-inline-start: calc(.5rem + var(--indent));
+    inset-inline-start: calc(1.125rem + var(--indent));
     top: 0;
     height: calc(100% + 1px);
     width: calc(var(--indent) - 5px);
