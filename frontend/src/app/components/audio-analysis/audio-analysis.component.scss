@@ -269,6 +269,7 @@
 
   .audio-poster {
     width: var(--cover-width);
+    height: calc(var(--cover-width) * 1.5);
     border: 1px solid #666;
     border-radius: 5px;
     box-shadow: 0 2px 5px rgb(0 0 0 / 35%);
