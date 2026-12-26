@@ -609,6 +609,14 @@ export class AudioAnalysisComponent {
     anchor.scrollIntoView({ block: 'start' });
   }
 
+  posterFailed(image: HTMLImageElement, fallback?: string | null): void {
+    if (fallback && image.getAttribute('src') !== fallback) {
+      image.src = fallback;
+    } else {
+      image.hidden = true;
+    }
+  }
+
   toggleGroup(key: string): void {
     this.completeCollections.delete(key);
     this.toggle(this.openGroups, key);

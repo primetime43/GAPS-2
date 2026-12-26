@@ -91,7 +91,7 @@ describe('Audio Languages collection results', () => {
       languages: ['en'], missing: ['fr'], unknown: null, status: 'issues', missingPreferred: true, belowMinimum: false };
     const rows = [first, { ...first, id: '2', title: 'Second', library: 'Animation', year: 2021 },
       ...Array.from({ length: 51 }, (_, n) => ({ ...first, id: 'm' + n, title: 'Movie ' + n,
-        collections: [{ id: 'c' + n, name: 'Movie collection ' + n }] }))];
+        posterUrl: '/film', collections: [{ id: 'c' + n, name: 'Movie collection ' + n, posterUrl: '/saga' }] }))];
     const exclude = jasmine.createSpy('exclude').and.returnValues(throwError(() => ({})),
       of({ 'item/1': 'First', 'item/old': 'Legacy' }), of({ 'item/1': 'First' }));
     const exportRows = jasmine.createSpy('exportRows').and.resolveTo();
@@ -118,6 +118,15 @@ describe('Audio Languages collection results', () => {
       fixture.detectChanges();
       const c = fixture.componentInstance;
       const root: HTMLElement = fixture.nativeElement;
+      c.setDisplay('cards');
+      fixture.detectChanges();
+      const poster = root.querySelector<HTMLImageElement>('.audio-group-card .audio-group-toggle img')!;
+      expect(poster.getAttribute('src')).toBe('/film');
+      poster.dispatchEvent(new Event('error'));
+      expect(poster.getAttribute('src')).toBe('/saga');
+      poster.dispatchEvent(new Event('error'));
+      expect(poster.hidden).toBeTrue();
+      c.setDisplay('table');
       c.filters.query = 'Movie';
       c.changeFilters();
       c.setSort('year');

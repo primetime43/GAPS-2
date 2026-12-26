@@ -324,9 +324,9 @@
         @if (!previous) {
           <ng-container [ngTemplateOutlet]="resultTabs"></ng-container>
         }
-        <ng-template #poster let-url>
+        <ng-template #poster let-url let-fallback="fallback">
           <span class="audio-poster" aria-hidden="true">
-            @if (url) { <img [src]="url" alt="" loading="lazy" width="72" height="108" (error)="$any($event.target).hidden = true"> }
+            @if (url) { <img #image [src]="url" alt="" loading="lazy" width="72" height="108" (error)="posterFailed(image, fallback)"> }
           </span>
         </ng-template>
 
@@ -749,14 +749,16 @@
           <button type="button" class="audio-group-toggle" [attr.aria-expanded]="openGroups.has(group.key)"
                   [attr.aria-controls]="'audio-group-' + index" (click)="toggleGroup(group.key)">
             @if (display === 'cards') {
-              @if (collection && (group.rows.length > 1 || !group.posterUrl)) {
+              @if (collection && group.rows.length > 1) {
                 <span class="audio-cover-stack" aria-hidden="true">
                   @for (movie of group.rows.slice(0, 3); track audioKey(movie)) {
                     <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: movie.posterUrl }"></ng-container>
                   }
                 </span>
               } @else {
-                <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: group.posterUrl }"></ng-container>
+                @let filmPoster = collection ? group.rows[0]?.posterUrl : null;
+                <ng-container [ngTemplateOutlet]="poster"
+                  [ngTemplateOutletContext]="{ $implicit: filmPoster || group.posterUrl, fallback: filmPoster && group.posterUrl }"></ng-container>
               }
             }
             <span class="audio-item-info">
