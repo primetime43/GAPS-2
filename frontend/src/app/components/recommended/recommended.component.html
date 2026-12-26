@@ -2,7 +2,8 @@
   [visible]="showFreshScanConfirm"
   [title]="'recommended.fullRescanQuestion' | translate"
   [message]="freshScanMessage"
-  confirmText="Full Rescan"
+  [confirmText]="'recommended.fullRescan' | translate"
+  [cancelText]="'common.cancel' | translate"
   type="info"
   (confirmed)="onFreshScanConfirm()"
   (cancelled)="onFreshScanCancel()"
@@ -14,6 +15,7 @@
   [message]="ignoreConfirmationMessage"
   [confirmText]="'recommended.ignore' | translate"
   type="warning"
+  [cancelText]="'common.cancel' | translate"
   (confirmed)="onIgnoreConfirm()"
   (cancelled)="onIgnoreCancel()"
 ></app-confirm-modal>

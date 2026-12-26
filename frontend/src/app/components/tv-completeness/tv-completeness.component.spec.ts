@@ -103,7 +103,7 @@ describe('TV completeness', () => {
     const dialog = fixture.nativeElement.querySelector('dialog[open]') as HTMLDialogElement;
     expect(dialog.textContent).toContain('S02E03');
     dialog.querySelector<HTMLButtonElement>('[autofocus]')!.click();
-    dialog.dispatchEvent(new Event('close'));
+    expect(dialog.open).toBeFalse();
     expect(service.setExclusion).not.toHaveBeenCalled();
     const key = 'gaps-confirm-exclusions.episodes';
     const previous = localStorage.getItem(key);

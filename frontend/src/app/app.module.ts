@@ -43,7 +43,6 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
 @NgModule({ declarations: [
         AppComponent,
         HeaderComponent,
-        ConfirmModalComponent,
         ScanHistoryComponent,
         RecommendedComponent,
         ActorsComponent,
@@ -65,7 +64,7 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
         CompactNumberPipe,
         UpdateSettingsComponent
     ],
-    bootstrap: [AppComponent], imports: [ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
+    bootstrap: [AppComponent], imports: [ConfirmModalComponent, ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
         ResultPaginationComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,

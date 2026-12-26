@@ -1,15 +1,9 @@
-<dialog #confirmDialog class="modal-box" aria-labelledby="episode-confirm"
-        (close)="pendingAction = null">
-  @if (pendingAction; as action) {
-    @let label = (action.exclude ? 'audio.ignore' : 'audio.unignore') | translate;
-    <h5 class="modal-title type-warning" id="episode-confirm">{{ label }}</h5>
-    <p class="modal-message">{{ action.message }}</p>
-    <div class="modal-actions flex-wrap">
-      <button type="button" class="btn-cancel" autofocus (click)="confirmDialog.close()">{{ 'common.cancel' | translate }}</button>
-      <button type="button" class="btn-confirm type-warning" (click)="confirmDialog.close(); confirmAction()">{{ label }}</button>
-    </div>
-  }
-</dialog>
+@if (pendingAction; as action) {
+  @let label = (action.exclude ? 'audio.ignore' : 'audio.unignore') | translate;
+  <app-confirm-modal [visible]="true" [title]="label" [message]="action.message"
+    [confirmText]="label" [cancelText]="'common.cancel' | translate"
+    (confirmed)="confirmAction()" (cancelled)="pendingAction = null"></app-confirm-modal>
+}
 <main class="container top-margin pb-5">
   @let result = status?.result;
   @let counts = episodeCounts;

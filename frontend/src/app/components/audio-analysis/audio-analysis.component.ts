@@ -1,11 +1,12 @@
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { collectionName } from '../../i18n/collection-name';
 import { CommonModule } from '@angular/common';
-import { Component, DestroyRef, ElementRef, inject, viewChild } from '@angular/core';
+import { Component, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timer } from 'rxjs';
+import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import {
@@ -27,7 +28,7 @@ type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -60,7 +61,6 @@ export class AudioAnalysisComponent {
   private readonly scanView = this.newView();
   private excludedView = this.newView();
   private itemRules = new Map<string, AudioExclusion[]>();
-  private readonly collectionDialog = viewChild.required<ElementRef<HTMLDialogElement>>('collectionDialog');
   pendingCollection: { key: string; exclude: boolean; message: string } | null = null;
 
   private newView() {
@@ -170,7 +170,6 @@ export class AudioAnalysisComponent {
     const message = this.i18n.translate(exclude ? 'audio.excludeScope' : 'audio.restoreScope',
       { name: title, scope, profile: this.selectedProfile?.name ?? '' });
     this.pendingCollection = { key, exclude, message };
-    this.collectionDialog().nativeElement.showModal();
   }
 
   confirmCollection(): void {
@@ -487,7 +486,6 @@ export class AudioAnalysisComponent {
       const name = [this.selectedProfile?.name, target].filter(Boolean).join(' · ');
       this.pendingCollection = { key, exclude: excluded, message: this.i18n.translate(
         excluded ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
-      this.collectionDialog().nativeElement.showModal();
       return;
     }
     this.applyExclusion(key, excluded);

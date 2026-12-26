@@ -1,10 +1,11 @@
-<div class="modal-backdrop" *ngIf="visible" (click)="onBackdropClick($event)">
-  <div class="modal-box">
-    <h5 class="modal-title" [ngClass]="'type-' + type">{{ title }}</h5>
+@if (visible) {
+  <dialog #dialog class="modal-box" [attr.aria-label]="title"
+          (cancel)="onCancel()" (click)="onBackdropClick($event)">
+    <h5 class="modal-title" [class]="'type-' + type">{{ title }}</h5>
     <p class="modal-message">{{ message }}</p>
     <div class="modal-actions">
-      <button class="btn-cancel" (click)="onCancel()">{{ cancelText }}</button>
-      <button class="btn-confirm" [ngClass]="'type-' + type" (click)="onConfirm()">{{ confirmText }}</button>
+      <button type="button" class="btn-cancel" autofocus (click)="onCancel()">{{ cancelText }}</button>
+      <button type="button" class="btn-confirm" [class]="'type-' + type" (click)="onConfirm()">{{ confirmText }}</button>
     </div>
-  </div>
-</div>
+  </dialog>
+}

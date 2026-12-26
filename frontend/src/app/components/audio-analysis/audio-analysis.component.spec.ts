@@ -152,6 +152,7 @@ describe('Audio Languages collection results', () => {
       };
       restore();
       root.querySelector<HTMLButtonElement>('dialog .btn-cancel')!.click();
+      fixture.detectChanges();
       expect(exclude).not.toHaveBeenCalled();
       void c.exportResults('csv');
       flushMicrotasks();

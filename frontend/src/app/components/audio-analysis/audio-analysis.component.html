@@ -1,16 +1,10 @@
-<dialog #collectionDialog class="modal-box" aria-labelledby="audio-confirm-title"
-        (close)="pendingCollection = null" (cancel)="pendingCollection = null">
-  @if (pendingCollection; as action) {
-    @let label = (action.key.startsWith('collection/') ? (action.exclude ? 'audio.ignoreCollection' : 'recommended.restoreCollection')
-      : (action.exclude ? 'audio.ignore' : 'audio.unignore')) | translate;
-    <h5 class="modal-title type-warning" id="audio-confirm-title">{{ label }}</h5>
-    <p class="modal-message">{{ action.message }}</p>
-    <div class="modal-actions flex-wrap">
-      <button type="button" class="btn-cancel" autofocus (click)="collectionDialog.close()">{{ 'common.cancel' | translate }}</button>
-      <button type="button" class="btn-confirm type-warning" (click)="collectionDialog.close(); confirmCollection()">{{ label }}</button>
-    </div>
-  }
-</dialog>
+@if (pendingCollection; as action) {
+  @let label = (action.key.startsWith('collection/') ? (action.exclude ? 'audio.ignoreCollection' : 'recommended.restoreCollection')
+    : (action.exclude ? 'audio.ignore' : 'audio.unignore')) | translate;
+  <app-confirm-modal [visible]="true" [title]="label" [message]="action.message"
+    [confirmText]="label" [cancelText]="'common.cancel' | translate"
+    (confirmed)="confirmCollection()" (cancelled)="pendingCollection = null"></app-confirm-modal>
+}
 <main class="container top-margin pb-5">
   <h1 class="h3">{{ 'audio.title' | translate }}</h1>
   @if (error) {

@@ -1,6 +1,6 @@
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { CommonModule } from '@angular/common';
-import { Component, DestroyRef, ElementRef, OnInit, inject, viewChild } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -13,6 +13,7 @@ import { ScanLibrarySelectionService } from '../../services/scan-library-selecti
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
+import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
   CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
@@ -29,7 +30,7 @@ interface EpisodeTableShow extends IncompleteShow {
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -355,13 +356,11 @@ export class TvCompletenessComponent implements OnInit {
       const name = [exclusion.name, scope].filter(Boolean).join(' · ');
       this.pendingAction = { exclusion, exclude, message: this.i18n.translate(
         exclude ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
-      this.confirmDialog().nativeElement.showModal();
       return;
     }
     this.applyExclusion(exclusion, exclude);
   }
 
-  private readonly confirmDialog = viewChild.required<ElementRef<HTMLDialogElement>>('confirmDialog');
 
   confirmAction(): void {
     const action = this.pendingAction;
