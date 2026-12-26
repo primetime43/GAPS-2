@@ -142,14 +142,14 @@ describe('Audio Languages collection results', () => {
         expect(root.querySelector('dialog')?.textContent).toContain('2 movies · Animation, Movies');
       };
       restore();
-      root.querySelector<HTMLButtonElement>('dialog .btn-outline-light')!.click();
+      root.querySelector<HTMLButtonElement>('dialog .btn-cancel')!.click();
       expect(exclude).not.toHaveBeenCalled();
       void c.exportResults('csv');
       flushMicrotasks();
       expect(exportRows.calls.mostRecent().args[0][0].Exclusions).toBe('Saga');
       for (const remaining of [1, 0]) {
         restore();
-        root.querySelector<HTMLButtonElement>('dialog .btn-warning')!.click();
+        root.querySelector<HTMLButtonElement>('dialog .btn-confirm')!.click();
         fixture.detectChanges();
         expect(exclude).toHaveBeenCalledWith('plex', 'scope', 'collection/saga', false);
         expect(c.results.count).toBe(remaining);
@@ -158,6 +158,8 @@ describe('Audio Languages collection results', () => {
       fixture.detectChanges();
       expect(c.results.count).toBe(1);
       root.querySelector<HTMLButtonElement>('.audio-unavailable button')!.click();
+      fixture.detectChanges();
+      root.querySelector<HTMLButtonElement>('dialog[open] .btn-confirm')!.click();
       fixture.detectChanges();
       expect(c.exclusions).toEqual({ 'item/1': 'First' });
       c.showExclusions = false;
@@ -320,9 +322,12 @@ describe('Audio Languages TV results', () => {
       expect(root.querySelector('.audio-episodes:not([hidden])')?.textContent).toContain('Via season');
       expect(root.querySelector('.audio-episodes .audio-action-cell button')).toBeNull();
       click('.audio-season-row .audio-action-cell button');
+      expect(exclude).not.toHaveBeenCalled();
+      click('dialog[open] .btn-confirm');
       expect(exclude).toHaveBeenCalledWith('plex', 'tv-rules', 'show/bb/season/2', false);
       expect(root.querySelectorAll('.audio-season-toggle').length).toBe(1);
       click('.audio-group-table-row .audio-action-cell button');
+      click('dialog[open] .btn-confirm');
       expect(exclude).toHaveBeenCalledWith('plex', 'tv-rules', 'show/other', false);
       expect(c.exclusions).toEqual({ 'item/pilot': 'Pilot' });
       click('.audio-season-toggle');
@@ -436,12 +441,17 @@ describe('Audio Languages TV results', () => {
         }
       }
       click('.audio-exclusion-table .audio-item .audio-action-cell button');
+      expect(page.querySelector('dialog[open]')?.textContent).toContain('S01E02');
+      click('dialog[open] .btn-confirm');
       expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Excluded episode');
       click('.audio-exclusion-table .audio-item .audio-action-cell button');
+      expect(page.querySelector('dialog[open]')?.textContent).toContain('S01E02');
+      click('dialog[open] .btn-confirm');
       expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/2', false);
       expect(page.querySelector('.audio-exclusion-table')?.textContent).toContain('Legacy exclusion');
       expect(page.querySelector('.audio-exclusion-table')?.textContent).not.toContain('Excluded episode');
       click('.audio-unavailable button');
+      click('dialog[open] .btn-confirm');
       expect(exclude).toHaveBeenCalledWith('emby', profile.id, 'item/legacy', false);
       expect(page.querySelector('.audio-exclusion-table')).toBeNull();
       click(tabs + ' button:first-child');

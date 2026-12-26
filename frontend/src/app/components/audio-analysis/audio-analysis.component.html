@@ -1,13 +1,13 @@
-<dialog #collectionDialog class="audio-dialog" aria-labelledby="audio-confirm-title"
+<dialog #collectionDialog class="modal-box" aria-labelledby="audio-confirm-title"
         (close)="pendingCollection = null" (cancel)="pendingCollection = null">
   @if (pendingCollection; as action) {
     @let label = (action.key.startsWith('collection/') ? (action.exclude ? 'audio.ignoreCollection' : 'recommended.restoreCollection')
       : (action.exclude ? 'audio.ignore' : 'audio.unignore')) | translate;
-    <h2 class="h5" id="audio-confirm-title">{{ label }}</h2>
-    <p>{{ action.message }}</p>
-    <div class="d-flex flex-wrap justify-content-end gap-2">
-      <button type="button" class="btn btn-outline-light" autofocus (click)="collectionDialog.close()">{{ 'common.cancel' | translate }}</button>
-      <button type="button" class="btn btn-warning" (click)="collectionDialog.close(); confirmCollection()">{{ label }}</button>
+    <h5 class="modal-title type-warning" id="audio-confirm-title">{{ label }}</h5>
+    <p class="modal-message">{{ action.message }}</p>
+    <div class="modal-actions flex-wrap">
+      <button type="button" class="btn-cancel" autofocus (click)="collectionDialog.close()">{{ 'common.cancel' | translate }}</button>
+      <button type="button" class="btn-confirm type-warning" (click)="collectionDialog.close(); confirmCollection()">{{ label }}</button>
     </div>
   }
 </dialog>

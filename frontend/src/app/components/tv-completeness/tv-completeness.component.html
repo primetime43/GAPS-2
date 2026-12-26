@@ -1,10 +1,12 @@
-<dialog #confirmDialog class="bg-dark text-light border-secondary rounded p-4" aria-labelledby="episode-confirm"
+<dialog #confirmDialog class="modal-box" aria-labelledby="episode-confirm"
         (close)="pendingAction = null">
   @if (pendingAction; as action) {
-    <p id="episode-confirm">{{ action.message }}</p>
-    <div class="d-flex gap-2 justify-content-end">
-      <button type="button" class="btn btn-outline-light" autofocus (click)="confirmDialog.close()">{{ 'common.cancel' | translate }}</button>
-      <button type="button" class="btn btn-warning" (click)="confirmDialog.close(); confirmAction()">{{ (action.exclude ? 'audio.ignore' : 'audio.unignore') | translate }}</button>
+    @let label = (action.exclude ? 'audio.ignore' : 'audio.unignore') | translate;
+    <h5 class="modal-title type-warning" id="episode-confirm">{{ label }}</h5>
+    <p class="modal-message">{{ action.message }}</p>
+    <div class="modal-actions flex-wrap">
+      <button type="button" class="btn-cancel" autofocus (click)="confirmDialog.close()">{{ 'common.cancel' | translate }}</button>
+      <button type="button" class="btn-confirm type-warning" (click)="confirmDialog.close(); confirmAction()">{{ label }}</button>
     </div>
   }
 </dialog>

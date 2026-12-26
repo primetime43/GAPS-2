@@ -88,7 +88,7 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     const dialog = fixture.nativeElement.querySelector('dialog[open]') as HTMLDialogElement;
     expect(dialog.textContent).toContain(fixture.componentInstance.pendingAction!.message);
-    dialog.querySelector<HTMLButtonElement>('.btn-warning')!.click();
+    dialog.querySelector<HTMLButtonElement>('.btn-confirm')!.click();
     fixture.detectChanges();
   }
 

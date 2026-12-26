@@ -1,3 +1,5 @@
+@use '../confirm-modal/confirm-modal.component';
+
 :host {
   display: block;
 }
@@ -240,8 +242,8 @@
 .audio-group-expanded .audio-group-toggle {
   flex: 1 1 15rem;
   > :is(.audio-poster, .audio-cover-stack) {
-    flex: 0 0 5rem;
-    width: 5rem;
+    flex: none;
+    width: min(42cqi, 202px);
     border-radius: .375rem;
   }
 }
@@ -685,17 +687,6 @@
     .audio-item-info { grid-column: 2; }
     .audio-action-cell .btn { max-width: 100%; white-space: normal; }
   }
-}
-
-.audio-dialog {
-  width: min(30rem, 94vw);
-  background: #262626;
-  color: #f8f9fa;
-  border: 1px solid #596663;
-  border-radius: .5rem;
-  overflow-wrap: anywhere;
-
-  &::backdrop { background: #000a; }
 }
 
 .audio-shows {

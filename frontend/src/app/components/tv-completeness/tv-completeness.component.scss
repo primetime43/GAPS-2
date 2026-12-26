@@ -1,3 +1,5 @@
+@use '../confirm-modal/confirm-modal.component';
+
 .scan-details {
   border-top: 1px solid #444;
   margin-top: 16px;
@@ -482,7 +484,7 @@
         align-items: center;
         > th { flex: 1 1 16rem; }
         .show-cell { flex-direction: row; align-items: center; }
-        .show-cell > :first-child { width: 5rem; }
+        .show-cell > :first-child { width: min(42cqi, 202px); }
         > .count-col, > .show-action { width: auto; margin: auto 0 auto auto; }
       }
       > .show-open + tr {

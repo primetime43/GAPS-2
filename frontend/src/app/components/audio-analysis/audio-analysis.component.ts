@@ -478,9 +478,13 @@ export class AudioAnalysisComponent {
   }
 
   setExclusion(key: string, excluded: boolean, title = ''): void {
-    const view = this.result?.settings.kind === 'tv' ? 'audioShows' : 'audioMovies';
-    if (confirmationMode(view) === 'always') {
-      const name = [this.selectedProfile?.name, title || key].filter(Boolean).join(' · ');
+    const view = (this.result?.settings.kind ?? this.selectedProfile?.kind) === 'tv' ? 'audioShows' : 'audioMovies';
+    if (confirmationMode(view) !== 'off') {
+      const item = key.startsWith('item/') ? this.result?.rows.find(row => itemKey(row) === key) : undefined;
+      const target = item?.seriesTitle
+        ? [item.seriesTitle, this.episodeNumber(item), item.title].filter(Boolean).join(' · ')
+        : title || key;
+      const name = [this.selectedProfile?.name, target].filter(Boolean).join(' · ');
       this.pendingCollection = { key, exclude: excluded, message: this.i18n.translate(
         excluded ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
       this.collectionDialog().nativeElement.showModal();
