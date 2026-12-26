@@ -142,9 +142,9 @@
   gap: .625rem;
 }
 
-.audio-card-grid {
+.audio-card-grid:not(.rec-grid) {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
   gap: 1rem;
 }
 
@@ -158,7 +158,17 @@
 }
 
 .audio-card {
+  background: #2d2d2d;
+  border: 1px solid #444;
+  border-radius: 8px;
   gap: 0;
+
+  .audio-card-info {
+    padding: .5rem;
+    font-size: 14px;
+    strong { font-weight: 600; }
+    .small, small { font-size: 12px; }
+  }
   overflow: hidden;
 }
 
@@ -174,14 +184,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: .375rem .5rem;
+  gap: .25rem .375rem;
   margin-top: auto;
-  padding: .5rem .625rem;
-  border-top: 1px solid rgba(255, 255, 255, .1);
+  padding: .25rem .5rem .5rem;
 }
 
 .audio-card-action .btn {
   --bs-btn-border-color: #737b83;
+  font-size: .6875rem;
+  padding: .125rem .375rem;
+  min-height: 1.5rem;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
@@ -198,8 +210,7 @@
   overflow-wrap: anywhere;
 }
 
-.audio-card > .audio-poster,
-.audio-group-card:not(.audio-group-expanded) .audio-group-toggle > .audio-poster {
+.audio-card > .audio-poster {
   flex: none;
   width: 100%;
   border-radius: 0;
@@ -207,45 +218,63 @@
 
 .audio-group-card {
   min-width: 0;
+  background: #262626;
+  border: 1px solid #444;
   border-left: 3px solid #00bc8c;
   border-radius: 8px;
   padding: .625rem;
   overflow-wrap: anywhere;
   container-type: inline-size;
-  .audio-card-action, .audio-card-info { padding-inline: 0; }
-  .audio-card-info { padding-block: 0; }
+  > .audio-group-heading {
+    gap: .25rem;
+    .audio-card-action, .audio-card-info { padding-inline: 0; }
+    .audio-card-info { padding-block: 0; font-size: .75rem; }
+  }
+
   .audio-group-toggle { flex-grow: 0; }
-  .audio-group-toggle strong { color: #00bc8c; }
+  .audio-group-toggle strong { color: #00bc8c; font-weight: 500; line-height: 1.25; }
   .audio-group-toggle:is(:hover, :focus-visible) strong { color: #73e5c8; }
   .audio-group-toggle .audio-item-info { display: flex; flex-direction: column-reverse; gap: .25rem; }
-  .audio-group-toggle .audio-item-info .small { font-size: .8125rem; }
+  .audio-group-toggle .audio-item-info .small { font-size: .75rem; }
   .audio-card-action .btn-outline-warning { --bs-btn-border-color: var(--bs-warning); }
   &:not(.audio-group-expanded) .audio-card-action { padding-bottom: 0; }
 }
 
+.audio-group-card .audio-group-toggle {
+  --cover-width: clamp(3.5rem, 64cqi, 8.25rem);
+  --spread: .95rem;
+
+  .audio-poster {
+    width: var(--cover-width);
+    border: 1px solid #666;
+    border-radius: 5px;
+    box-shadow: 0 2px 5px rgb(0 0 0 / 35%);
+  }
+}
+
 .audio-group-card:not(.audio-group-expanded) .audio-group-toggle {
+  position: relative;
   flex-direction: column;
-  align-items: stretch;
-}
+  align-items: center;
+  gap: .375rem;
+  padding-top: .125rem;
 
-.audio-group-card:not(.audio-group-expanded) .audio-group-toggle > .audio-item-info {
-  padding: 0;
-  font-size: .875rem;
-}
-
-.audio-group-card:not(.audio-group-expanded) .audio-group-toggle > :is(.audio-poster, .audio-cover-stack) {
-  width: clamp(3.5rem, 64cqi, 8.25rem);
-  align-self: center;
-  border-radius: .375rem;
+  .audio-item-info { width: 100%; padding: 0; font-size: .875rem; }
+  .audio-chevron {
+    position: absolute;
+    top: calc(var(--cover-width) * 1.5);
+    right: .25rem;
+    color: #b5b5b5;
+    transform: rotate(45deg);
+  }
+  > .audio-poster { flex: none; margin-bottom: .375rem; }
 }
 
 .audio-group-expanded .audio-group-toggle {
   flex: 1 1 15rem;
-  > :is(.audio-poster, .audio-cover-stack) {
-    flex: none;
-    width: min(42cqi, 202px);
-    border-radius: .375rem;
-  }
+  --cover-width: min(42cqi, 202px);
+  > .audio-poster { flex: none; }
+  .audio-chevron { transform: rotate(225deg); }
 }
 
 .audio-group-expanded {
@@ -268,57 +297,37 @@
 
 .audio-cover-stack {
   position: relative;
-  display: block;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  overflow: hidden;
-  background: #202020;
-}
+  flex: none;
+  width: calc(var(--cover-width) + (var(--cover-count) - 1) * var(--spread));
+  height: calc(var(--cover-width) * 1.5 + .375rem);
+  transition: width .2s ease;
 
-.audio-cover-stack .audio-poster {
-  position: absolute;
-  inset-block-start: 3%;
-  inset-inline-start: 5%;
-  width: 86%;
-  border: 1px solid #495057;
-  z-index: 3;
-  transition: transform .2s ease;
-}
-
-.audio-cover-stack .audio-poster:only-child {
-  width: 100%;
-  inset: 0;
-  border: 0;
-}
-
-.audio-cover-stack .audio-poster:nth-child(2) {
-  z-index: 2;
-  transform: translate(7%, 2%) rotate(4deg);
-}
-
-.audio-cover-stack .audio-poster:nth-child(3) {
-  z-index: 1;
-  transform: translate(12%, 4%) rotate(7deg);
-}
-
-@media (min-width: 400px) and (hover: hover) and (pointer: fine) {
-  .audio-group-toggle:is(:hover, :focus-visible) .audio-cover-stack {
-    .audio-poster:first-child:not(:only-child) {
-      transform: translateX(-21%);
-    }
-
-    .audio-poster:nth-child(2) {
-      transform: none;
-    }
-
-    .audio-poster:last-child:not(:only-child) {
-      transform: translateX(21%);
-    }
+  .audio-poster {
+    --index: 0;
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: calc(3 - var(--index));
+    transform: translate(calc(var(--index) * var(--spread)), calc(var(--index) * 2px))
+      rotate(calc(var(--index) * 3deg));
+    transition: transform .2s ease;
+    &:nth-child(2) { --index: 1; }
+    &:nth-child(3) { --index: 2; }
   }
 }
 
+@media (min-width: 400px) and (hover: hover) and (pointer: fine) {
+  .audio-group-card:not(.audio-group-expanded) .audio-group-toggle:is(:hover, :focus-visible) {
+    --spread: clamp(.95rem, (100cqi - var(--cover-width) - 1rem) / 2, var(--cover-width) + .375rem);
+    .audio-cover-stack .audio-poster { transform: translateX(calc(var(--index) * var(--spread))); }
+  }
+}
+
+@media (pointer: coarse) {
+  .audio-card-action .btn { min-height: 2.75rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .audio-cover-stack .audio-poster {
+  .audio-cover-stack, .audio-cover-stack .audio-poster {
     transition: none;
   }
 }
@@ -497,8 +506,8 @@
     width: 100%;
   }
 
-  .audio-card-grid {
-    gap: .625rem;
+  .audio-card-grid:not(.rec-grid) {
+    gap: .5rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
