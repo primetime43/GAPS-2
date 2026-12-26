@@ -1,7 +1,8 @@
+import { collectionName } from '../../i18n/collection-name';
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, NgZone } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
-import { catchError, filter, finalize, map, skip, switchMap, takeUntil } from 'rxjs/operators';
+import { catchError, filter, finalize, map, switchMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
@@ -45,12 +46,12 @@ interface GapGroup {
 
 type TableSort = 'name' | 'year';
 
-interface GroupTableSort {
-  sort: TableSort;
-  direction: SortDirection;
-}
+const MOVIE_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
+  name: { asc: 'recommended.moviesAToZ', desc: 'recommended.moviesZToA' },
+  year: { asc: 'recommended.moviesOldestFirst', desc: 'recommended.moviesNewestFirst' },
+};
 
-const TABLE_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
+const TV_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
   name: { asc: 'recommended.titleAToZ', desc: 'recommended.titleZToA' },
   year: { asc: 'recommended.yearOldestFirst', desc: 'recommended.yearNewestFirst' },
 };
@@ -139,11 +140,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   currentPage = 1;
   searchFilter = '';
   resultLibrary = '';
+  seriesYear = '';
+  seriesGroup = '';
+  seriesYears: string[] = [];
+  seriesGroups: string[] = [];
   private readonly resultViews: Record<MediaType, ResultView> = {
     movie: this.loadResultView('movie'),
     tv: this.loadResultView('tv'),
   };
-  private readonly openGroups: Record<ResultView, Record<MediaType, Set<string>>> = {
+  private readonly toggledGroups: Record<ResultView, Record<MediaType, Set<string>>> = {
     cards: { movie: new Set(), tv: new Set() },
     table: { movie: new Set(), tv: new Set() },
   };
@@ -268,16 +273,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // filteredGroups is only ever reassigned, so a reference + limit check lets us
   // skip recomputing the window every change-detection cycle.
   private sortedTableGroups: GapGroup[] = [];
-  private readonly groupTableSorts = new Map<string, GroupTableSort>();
   private _visibleRef: GapGroup[] | null = null;
   private _visibleLimit = -1;
   private _visibleOffset = -1;
   private _visibleGroups: GapGroup[] = [];
   private _hasMore = false;
 
+  private get orderedGroups(): GapGroup[] {
+    return this.resultView === 'table' && this.filteredGroups.length && this.sortedTableGroups.length
+      ? this.sortedTableGroups : this.filteredGroups;
+  }
+
   get visibleGroups(): GapGroup[] {
     const table = this.resultView === 'table';
-    const groups = this.globalTableSort && this.filteredGroups.length ? this.sortedTableGroups : this.filteredGroups;
+    const groups = this.orderedGroups;
     const offset = table ? (this.tablePage - 1) * this.tablePageSize : 0;
     const limit = offset + (table ? this.tablePageSize : this.renderLimit);
     if (groups !== this._visibleRef || offset !== this._visibleOffset || limit !== this._visibleLimit) {
@@ -292,10 +301,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         if (end > offset) {
           const from = Math.max(0, offset - start);
           const to = Math.min(group.gaps.length, limit - start);
-          const sort = table ? this.groupTableSorts.get(this.tableSortKey(group)) : undefined;
-          // Apply a column sort after paging so the visible table keeps its titles.
-          let gaps = from === 0 && to === group.gaps.length ? group.gaps : group.gaps.slice(from, to);
-          if (sort) gaps = this.gapView.sortGaps(gaps, sort.sort, this.ratingSource, sort.direction);
+          const gaps = from === 0 && to === group.gaps.length ? group.gaps : group.gaps.slice(from, to);
           out.push(gaps === group.gaps ? group : { ...group, gaps });
         }
         start = end;
@@ -307,7 +313,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get globalTableSort(): boolean {
-    return this.resultView === 'table' && (this.sortBy === 'name' || this.sortBy === 'year');
+    return this.resultView === 'table' && this.sortsIndividualTitles(this.sortBy);
+  }
+
+  private sortsIndividualTitles(sort: MissingSortKey): boolean {
+    return sort === 'name' || sort === 'year'
+      || (this.mediaType === 'movie' && (sort === 'rating' || sort === 'votes'));
   }
 
   get hasMoreToRender(): boolean {
@@ -448,6 +459,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get resultsTitle(): string {
+    if (this.showExclusions) return this.i18n.translate('tvCompleteness.exclusions');
     if (this.selectedItem) {
       const key = this.mediaType === 'movie'
         ? 'recommended.collectionFor'
@@ -501,7 +513,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private cancelResultRequests(resetTvLists = true): void {
     this.pendingGroupExclusion = null;
-    this.clearGroupTableSorts();
+    this._visibleRef = null;
     this.imdbRatings.reset();
     this.imdbGaps = null;
     this.cancelPosterPrefetch();
@@ -548,10 +560,12 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     // This route is reused (ReusableRouteStrategy), so navigating back into
     // /recommended?scan=<id> doesn't re-run ngOnInit — re-read the param here too.
+    // NavigationEnd may already have fired before ngOnInit.
+    const initialNavigationId = this.router.currentNavigation()?.id;
     this.router.events.pipe(
       filter((e): e is NavigationEnd => e instanceof NavigationEnd),
       filter(e => e.urlAfterRedirects.split(/[?#]/)[0] === '/recommended'),
-      skip(1),
+      filter(e => e.id !== initialNavigationId),
       takeUntil(this.destroy$),
     ).subscribe(() => {
       this.captureSavedScanParam();
@@ -588,6 +602,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.errorMessage = '';
       this.searchFilter = '';
       this.resultLibrary = '';
+      this.seriesYear = '';
+      this.seriesGroup = '';
       this.downloaderLibraries = [];
       return;
     }
@@ -678,6 +694,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.loadingItems = false;
     this.searchFilter = '';
     this.resultLibrary = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
     this.errorMessage = '';
     // The genre filter is movie-only; clear it so it can't hide all TV results.
     this.genreFilter = null;
@@ -1175,7 +1193,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (this.mediaType === 'tv') {
       const phase = p.phase || 'shows';
       const phaseLabel = phase === 'franchises'
-        ? 'Loading franchises'
+        ? this.i18n.translate('scanControls.loadingFranchises')
         : phase === 'titles'
           ? 'Fetching missing titles'
           : 'Checking your shows';
@@ -1195,7 +1213,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       percent,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,
-      groupsLabel: 'collections found',
+      groupsLabel: this.i18n.translate('recommended.collectionsFound'),
     };
   }
 
@@ -1272,7 +1290,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           this.loadingGaps = false;
         },
         error: (err) => {
-          this.errorMessage = err.error?.error || 'Failed to find franchise gaps.';
+          this.errorMessage = err.error?.error || this.i18n.translate('recommended.tvError');
           this.loadingGaps = false;
         }
       });
@@ -1404,45 +1422,82 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   /** Sort/genre dropdown change: re-filter and remember the choice. */
   setResultSort(sort: MissingSortKey): void {
-    this.clearGroupTableSorts();
-    if (sort === 'missingCount' && this.sortBy !== sort) this.sortDirection = undefined;
+    if (this.sortBy !== sort && (sort === 'missingCount' || sort === 'default')) {
+      this.sortDirection = undefined;
+    }
     this.sortBy = sort;
     this.onResultFilterChange();
   }
 
   setResultSortDirection(direction: SortDirection): void {
-    this.clearGroupTableSorts();
     this.sortDirection = direction;
     this.onResultFilterChange();
   }
 
-  tableSortOrder(group: GapGroup, sort: TableSort): 'ascending' | 'descending' | 'none' {
-    const local = this.groupTableSorts.get(this.tableSortKey(group));
-    if ((local?.sort ?? this.sortBy) !== sort) return 'none';
-    const direction = local?.direction ?? this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
+  groupDisplayName(name: string, heading = false): string {
+    if (this.mediaType === 'tv' && this.tvProvider === 'tmdb') return name;
+    if (name === this.i18n.translate('discovery.exclusionsOutsideResults')) return name;
+    const title = collectionName(name);
+    return heading ? this.i18n.translate(this.groupSortLabel) + ' · ' + title : title;
+  }
+
+  get groupSortLabel(): string {
+    if (this.mediaType === 'movie') return 'discovery.sort.collection';
+    return this.tvProvider === 'tmdb' ? 'discovery.sort.sourceShow' : 'discovery.sort.franchise';
+  }
+
+  get groupActionLabel(): string {
+    if (this.mediaType === 'movie') return this.showExclusions ? 'recommended.restoreCollection' : 'recommended.excludeCollection';
+    if (this.tvProvider === 'tmdb') return this.showExclusions ? 'recommended.restoreRecommendations' : 'recommended.excludeRecommendations';
+    return this.showExclusions ? 'recommended.restoreFranchise' : 'recommended.excludeFranchise';
+  }
+
+  tableSortOrder(sort: TableSort): 'ascending' | 'descending' | 'none' {
+    if (this.sortBy !== sort) return 'none';
+    const direction = this.sortDirection ?? (sort === 'name' ? 'asc' : 'desc');
     return direction === 'asc' ? 'ascending' : 'descending';
   }
 
-  tableSortHint(group: GapGroup, sort: TableSort): string {
-    return TABLE_SORT_HINTS[sort][this.nextTableSortDirection(group, sort)];
+  tableSortHint(sort: TableSort): string {
+    const hints = this.mediaType === 'movie' ? MOVIE_SORT_HINTS : TV_SORT_HINTS;
+    return hints[sort][this.nextTableSortDirection(sort)];
   }
 
-  toggleTableSort(group: GapGroup, sort: TableSort): void {
-    this.groupTableSorts.set(this.tableSortKey(group), { sort, direction: this.nextTableSortDirection(group, sort) });
-    this._visibleRef = null;
+  toggleTableSort(sort: TableSort): void {
+    this.sortDirection = this.nextTableSortDirection(sort);
+    this.setResultSort(sort);
   }
 
-  private tableSortKey(group: GapGroup): string {
-    return JSON.stringify([this.showExclusions, this.tablePage, group.name, group.firstPosition ?? null]);
+  private nextTableSortDirection(sort: TableSort): SortDirection {
+    return this.tableSortOrder(sort) === 'ascending' ? 'desc' : 'asc';
   }
 
-  private nextTableSortDirection(group: GapGroup, sort: TableSort): SortDirection {
-    return this.tableSortOrder(group, sort) === 'ascending' ? 'desc' : 'asc';
+  get movieFilterCount(): number {
+    return [this.minRating > 0, this.minVoteCount > 0, this.genreFilter != null, !!this.resultLibrary]
+      .filter(Boolean).length;
   }
 
-  private clearGroupTableSorts(): void {
-    this.groupTableSorts.clear();
-    this._visibleRef = null;
+  get seriesFilterCount(): number {
+    return [this.seriesYear, this.seriesGroup, this.resultLibrary].filter(Boolean).length;
+  }
+
+  resetSeriesFilters(): void {
+    this.searchFilter = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
+    this.resultLibrary = '';
+    this.applyFilter();
+  }
+
+  resetMovieFilters(): void {
+    this.searchFilter = '';
+    this.resultLibrary = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
+    this.genreFilter = null;
+    this.minRating = 0;
+    this.minVoteCount = 0;
+    this.onResultFilterChange();
   }
 
   onResultFilterChange(): void {
@@ -1603,21 +1658,19 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.groupByName.get(group.name) ?? group;
   }
 
-  groupPosterUrl(group: GapGroup): string | null {
-    return group.gaps.find(gap => gap.posterUrl)?.posterUrl ?? null;
-  }
-
   missingTitlesInGroup(group: GapGroup): number {
     return this.missingCountsByGroup.get(group.name) ?? 0;
   }
 
   isGroupOpen(group: GapGroup): boolean {
-    return this.openGroups[this.resultView][this.mediaType].has(group.name);
+    const toggled = this.toggledGroups[this.resultView][this.mediaType].has(group.name);
+    // Tables expand by default, card stacks start collapsed.
+    return this.resultView === 'table' ? !toggled : toggled;
   }
 
   toggleGroup(group: GapGroup): void {
-    const open = this.openGroups[this.resultView][this.mediaType];
-    if (!open.delete(group.name)) open.add(group.name);
+    const toggled = this.toggledGroups[this.resultView][this.mediaType];
+    if (!toggled.delete(group.name)) toggled.add(group.name);
   }
 
   ignoreCollection(group: GapGroup, event: Event): void {
@@ -1637,7 +1690,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const ids = [...new Set(candidates.map(gap => gap.id))];
     if (ids.length) {
       this.pendingGroupExclusion = {
-        name: group.name, ids, excluded, context: this.scanContextKey(), library: this.resultLibrary,
+        name: this.groupDisplayName(group.name), ids, excluded, context: this.scanContextKey(), library: this.resultLibrary,
         sharedLibraries: excluded ? [] : this.sharedRestoreLibraries(ids),
       };
     }
@@ -1742,7 +1795,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   exportResults(format: ExportFormat): void {
-    const gaps = this.filteredGroups.flatMap(g => g.gaps);
+    const gaps = this.orderedGroups.flatMap(g => g.gaps);
     this.exportService.exportGaps(gaps, format).catch(() => {});
   }
 
@@ -1825,7 +1878,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const query = this.searchFilter.trim().toLowerCase();
     const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
       || g.groupName.toLowerCase().includes(query);
-    const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
+    const yearOf = (gap: Gap) => String(gap.year || gap.releaseDate || '').slice(0, 4);
+    if (isTv) {
+      this.seriesYears = [...new Set(this.allGaps.map(yearOf).filter(year => /^\d{4}$/.test(year)))].sort().reverse();
+      this.seriesGroups = [...new Set(this.allGaps.map(g => g.groupName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      if (!this.seriesYears.includes(this.seriesYear)) this.seriesYear = '';
+      if (!this.seriesGroups.includes(this.seriesGroup)) this.seriesGroup = '';
+    }
+    const matchesScope = (g: Gap) => matchesLibrary(g) && (!isTv ||
+      ((!this.seriesYear || yearOf(g) === this.seriesYear) && (!this.seriesGroup || g.groupName === this.seriesGroup)));
+    const scoped = this.allGaps.filter(g => matchesScope(g) && matchesDate(g));
     const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id));
     const represented = new Set(exclusions.map(entry => entry.id));
     const useTvdb = isTv && this.tvProvider === 'tvdb';
@@ -1840,12 +1902,17 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           : `https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/${id}`,
       });
     }
-    const libraryExclusions = exclusions.filter(matchesLibrary);
-    this.exclusionCount = libraryExclusions.filter(matchesSearch).length;
+    const libraryExclusions = exclusions.filter(matchesScope);
+    // Legacy exclusions may have no genre or rating metadata. Keep them restorable.
+    const matchesGenre = (g: Gap) => this.genreFilter == null || !!g.genreIds?.includes(this.genreFilter);
+    const matchingExclusions = isTv ? libraryExclusions : libraryExclusions.filter(g =>
+      !g.genreIds?.length || matchesGenre(g));
+    const visibleExclusions = matchingExclusions.filter(g => matchesSearch(g) && this.passesRatingFilter(g));
+    // One rule can match several recommendation sources. Keep all occurrences in the pager.
+    this.exclusionCount = new Set(visibleExclusions.map(g => g.id)).size;
     let filtered = scoped.filter(g => !this.ignoredIds.has(g.id));
-    this.tvResultCount = filtered.filter(matchesSearch).length;
     if (this.showExclusions) {
-      filtered = libraryExclusions;
+      filtered = matchingExclusions;
     } else if (this.view === 'owned') {
       filtered = filtered.filter(g => g.owned);
     } else if (this.view === 'missing') {
@@ -1855,8 +1922,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     // Counts respect the genre filter so the headline / view-toggle badges match
     // what's actually shown — otherwise an active genre silently hides results
     // while "Missing (N)" still reports the unfiltered total.
-    const matchesGenre = (g: Gap) =>
-      this.genreFilter == null || (g.genreIds || []).includes(this.genreFilter as number);
     this.ownedCount = scoped.filter(g => g.owned && !this.ignoredIds.has(g.id) && matchesGenre(g) && matchesSearch(g)).length;
     const missing = scoped.filter(g =>
       !g.owned
@@ -1866,6 +1931,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       && this.passesRatingFilter(g)
     );
     this.missingCount = missing.length;
+    this.tvResultCount = this.ownedCount + this.missingCount;
 
     if (!this.showExclusions && this.genreFilter != null) {
       filtered = filtered.filter(matchesGenre);
@@ -1892,7 +1958,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         .filter(group => group.gaps.length > 0);
     }
     this.ratingHiddenCount = 0;
-    if (!this.showExclusions) {
+    if (this.ratingFilterActive) {
       this.ratingHiddenCount = this.filteredGroups.reduce((count, group) =>
         count + group.gaps.filter(g => !this.passesRatingFilter(g)).length, 0);
       this.filteredGroups = this.filteredGroups
@@ -1919,7 +1985,14 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.filteredGroups.map(group => group.gaps[0]), titleSort, this.ratingSource, this.sortDirection,
       ).map(gap => this.groupByName.get(gap.groupName)!);
     }
-    this.sortedTableGroups = titleSort === 'name' || titleSort === 'year' ? this.groupSortedTableRows(filtered) : [];
+    if (this.sortBy === 'default') {
+      // Keep the original scan order for card stacks.
+      const direction = this.sortDirection === 'desc' ? -1 : 1;
+      this.sortedTableGroups = [...this.filteredGroups].sort((a, b) =>
+        direction * a.name.localeCompare(b.name, this.i18n.language));
+    } else {
+      this.sortedTableGroups = this.sortsIndividualTitles(titleSort) ? this.groupSortedTableRows(filtered) : [];
+    }
     this.renderLimit = this.RENDER_CHUNK;
     this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
     this.tablePage = resetPage ? 1 : Math.min(this.tablePage, Math.max(1, Math.ceil(this.resultEntryCount / this.tablePageSize)));
@@ -1931,8 +2004,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private groupSortedTableRows(sortedRows: Gap[]): GapGroup[] {
     const visible = new Set(this.filteredGroups.flatMap(group => group.gaps));
     const groups: GapGroup[] = [];
-    // Each consecutive set of rows from one collection has a separate table.
-    // The same collection can appear again later in the sorted order.
+    // Preserve sorted runs so each row keeps its group actions without regrouping.
+    // The same group can appear again later in the sorted order.
     for (const [position, gap] of sortedRows.entries()) {
       if (!visible.has(gap)) continue;
       const previous = groups.at(-1);

@@ -1,6 +1,8 @@
 <main class="container top-margin pb-5">
   @let result = status?.result;
-  @let showCount = visibleCount;
+  @let counts = episodeCounts;
+  @let displayedShows = showExclusions ? visibleExclusions : visibleShows;
+  @let showCount = showExclusions ? visibleCount : displayedShows.length;
   <app-missing-tabs active="episodes"></app-missing-tabs>
 
   <app-discovery-header section="intro" idPrefix="episode-scan" mediaType="tv"
@@ -23,7 +25,7 @@
           <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
           {{ (scanning ? 'tvCompleteness.checkingEpisodeAvailabilityAgainstTmdb' : 'tvCompleteness.loadingEpisodeScans') | translate }}
         } @else if (result) {
-          Last checked {{ result.completedAt | date:'medium' }} · {{ result.libraries.join(', ') }}
+          {{ 'tvCompleteness.lastChecked' | translate }} {{ result.completedAt | date:'medium' }} · {{ result.libraries.join(', ') }}
         } @else {
           {{ (selected.length ? 'tvCompleteness.readyToCheckTheSelectedLibraries' : 'tvCompleteness.chooseYourLibrariesAbove') | translate }}
         }
@@ -62,7 +64,7 @@
           <div>
             <h4 id="episode-results-title" class="mb-1" aria-live="polite">
               @if (showExclusions) {
-                {{ 'tvCompleteness.monitoringExclusions' | translate }}
+                {{ 'tvCompleteness.exclusions' | translate }}
               } @else if (result) {
                 {{ showCount | number }} {{ (showCount === 1 ? 'tvCompleteness.incompleteTvShow' : 'tvCompleteness.incompleteTvShows') | translate }}
               } @else {
@@ -74,6 +76,7 @@
             } @else if (result) {
               <p class="text-muted small mb-0">
                 {{ result.checkedCount | number }} {{ (result.checkedCount === 1 ? 'tvCompleteness.showChecked' : 'tvCompleteness.showsChecked2') | translate }}
+                · {{ (counts.missing === 1 ? 'tvCompleteness.missingOne' : 'tvCompleteness.missingTotal') | translate:{ count: counts.missing } }}
                 @if (result.uncheckedCount) {
                   {{ result.uncheckedCount | number }} {{ (result.uncheckedCount === 1 ? 'tvCompleteness.showCouldNotBeChecked' : 'tvCompleteness.showsCouldNotBeChecked') | translate }}
                 }
@@ -90,10 +93,18 @@
               }
             }
           </div>
-          <div class="btn-group btn-group-sm segmented-control" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
-            <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-light]="showExclusions"
-              [attr.aria-pressed]="!showExclusions" (click)="displayExclusions(false)">{{ 'tvCompleteness.results' | translate }}</button>
-            <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-light]="!showExclusions"
+          <div class="btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.resultsView' | translate">
+            @if (result?.includesOwnedEpisodes) {
+              @for (view of episodeViews; track view) {
+                @let active = !showExclusions && episodeView === view;
+                <button type="button" class="btn episode-view" [class.btn-primary]="active" [class.btn-outline-secondary]="!active"
+                  [attr.aria-pressed]="active" (click)="selectView(view)">{{ episodeViewKey(view) | translate }} ({{ counts[view] | number }})</button>
+              }
+            } @else {
+              <button type="button" class="btn" [class.btn-primary]="!showExclusions" [class.btn-outline-secondary]="showExclusions"
+                [attr.aria-pressed]="!showExclusions" (click)="displayExclusions(false)">{{ 'tvCompleteness.results' | translate }}</button>
+            }
+            <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-secondary]="!showExclusions"
               [attr.aria-pressed]="showExclusions" (click)="displayExclusions(true)">{{ 'tvCompleteness.exclusions' | translate }} ({{ scanStatus.exclusions.length }})</button>
           </div>
         </div>
@@ -102,211 +113,249 @@
           @if (!result.includesOwnedEpisodes && result.incompleteCount) {
             <p class="alert alert-info py-2">{{ 'tvCompleteness.runANewScanToIncludeOwnedEpisodesInTheseSavedResults' | translate }}</p>
           }
-          <div class="result-filters d-flex flex-wrap align-items-center gap-2 mb-3">
-            <input type="search" class="form-control dark-input" [attr.aria-label]="'tvCompleteness.searchTvShows' | translate" [placeholder]="'tvCompleteness.searchTvShows2' | translate"
-              [(ngModel)]="query" (ngModelChange)="page = 1">
-            <select class="form-select dark-select" [attr.aria-label]="'tvCompleteness.filterByLibrary' | translate" [(ngModel)]="library" (ngModelChange)="page = 1">
-              <option value="">{{ 'recommended.allScannedLibraries' | translate }}</option>
-              <option *ngFor="let name of result.libraries" [value]="name">{{ name }}</option>
-            </select>
-            <div class="form-check mb-0 text-nowrap">
-              <input #specialsFilter id="include-specials" type="checkbox" class="form-check-input"
-                [checked]="includeSpecials" (change)="setIncludeSpecials(specialsFilter.checked)">
-              <label for="include-specials" class="form-check-label">{{ 'tvCompleteness.includeSpecials' | translate }}</label>
-            </div>
-          </div>
         }
+        <div class="result-filters d-flex flex-wrap align-items-center gap-2 mb-3">
+          <input type="search" class="form-control dark-input" [attr.aria-label]="'tvCompleteness.searchTvShows' | translate" [placeholder]="'tvCompleteness.searchTvShows2' | translate"
+            [ngModel]="showExclusions ? exclusionQuery : query"
+            (ngModelChange)="showExclusions ? exclusionQuery = $event : query = $event; page = 1">
+          <div class="episode-sort d-flex gap-2 align-items-center">
+            <label for="episode-sort" class="small text-muted text-nowrap">{{ 'discovery.sortResults' | translate }}</label>
+            <select id="episode-sort" class="form-select dark-select result-sort" [(ngModel)]="options.sort"
+                    (ngModelChange)="options.descending = false; page = 1">
+              <option value="default">{{ 'discovery.sort.default' | translate }}</option>
+              <option value="name">{{ 'tvCompleteness.showTitle' | translate }}</option>
+              <option value="year">{{ 'common.year' | translate }}</option>
+              <option value="library">{{ 'common.library' | translate }}</option>
+              <option value="seasons">{{ 'tvCompleteness.affectedSeasons' | translate }}</option>
+              <option value="episodes">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</option>
+            </select>
+            @if (options.sort !== 'default') {
+              @let hint = 'discovery.reverseSort' | translate:{ current: (directionHint[0] | translate), next: (directionHint[1] | translate) };
+              <button type="button" class="btn btn-outline-light" [attr.aria-label]="hint" [title]="hint"
+                      (click)="options.descending = !options.descending; page = 1">{{ options.descending ? '↓' : '↑' }}</button>
+            }
+          </div>
+          <button type="button" class="btn btn-outline-light rating-filter-button" aria-controls="episode-filters"
+                  [attr.aria-expanded]="filtersOpen" (click)="filtersOpen = !filtersOpen">
+            {{ 'discovery.filters' | translate }} @if (filterCount) { ({{ filterCount }}) }
+          </button>
+          @if (filterCount || (showExclusions ? exclusionQuery : query)) {
+            <button type="button" class="btn btn-outline-light reset-filters" (click)="resetFilters()">{{ 'discovery.resetFilters' | translate }}</button>
+          }
+          <div class="dropdown">
+            <button class="btn btn-sm btn-outline-info dropdown-toggle" [disabled]="!displayedShows.length" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'actors.export' | translate }}</button>
+            <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
+              <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
+              <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
+            </ul>
+          </div>
+        </div>
+        <section id="episode-filters" [hidden]="!filtersOpen" class="mb-3 p-3 rounded border border-secondary">
+          <div>
+            <label for="episode-year" class="small mb-1">{{ 'common.year' | translate }}</label>
+            <select id="episode-year" class="form-select form-select-sm dark-select" [(ngModel)]="options.year" (ngModelChange)="page = 1">
+              <option value="">{{ 'discovery.view.all' | translate }}</option>
+              <option *ngFor="let year of years" [value]="year">{{ year }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="episode-library" class="small mb-1">{{ 'common.library' | translate }}</label>
+            <select id="episode-library" class="form-select form-select-sm dark-select" [attr.aria-label]="'tvCompleteness.filterByLibrary' | translate"
+              [ngModel]="showExclusions ? exclusionLibrary : library"
+              (ngModelChange)="showExclusions ? exclusionLibrary = $event : library = $event; page = 1">
+              <option value="">{{ 'tvCompleteness.allLibraries' | translate }}</option>
+              <option *ngFor="let name of showExclusions ? exclusionLibraries : result?.libraries" [value]="name">{{ name }}</option>
+            </select>
+          </div>
+          <div class="form-check mb-0">
+            <input #specialsFilter id="include-specials" type="checkbox" class="form-check-input"
+              [checked]="showExclusions ? includeExcludedSpecials : includeSpecials" (change)="setIncludeSpecials(specialsFilter.checked)">
+            <label for="include-specials" class="form-check-label">{{ 'tvCompleteness.includeSpecials' | translate }}</label>
+          </div>
+        </section>
 
-          @if (showExclusions ? excludedShows : visibleShows; as shows) {
-            @if (shows.length) {
-              <ng-template #pager let-top>
-                <app-result-pagination [total]="shows.length" [pageSize]="pageSize" [page]="page" [showSinglePage]="top === true"
-                  (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
-              </ng-template>
-              <div class="mb-2"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ $implicit: true }"></ng-container></div>
-              <div class="show-list">
-                <table class="table table-dark align-middle mb-0 show-table">
-                  <caption class="visually-hidden">{{ (showExclusions ? 'tvCompleteness.monitoringExclusions' : 'tvCompleteness.tableCaption') | translate }}</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">{{ 'tvCompleteness.showTitle' | translate }}</th>
-                      <th scope="col" class="d-none d-md-table-cell">{{ 'common.library' | translate }}</th>
-                      <th scope="col" class="count-col d-none d-md-table-cell">{{ 'tvCompleteness.affectedSeasons' | translate }}</th>
-                      <th scope="col" class="count-col">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (show of (shows | slice:(page - 1) * pageSize:page * pageSize); track show.tmdbId + '/' + show.library) {
-                      @let key = show.tmdbId + '/' + show.library;
-                      @let open = expandedShow === key;
-                      <tr class="show-row" [class.show-open]="open" (click)="toggleShow(key)">
-                        <th scope="row">
-                          <div class="show-cell">
-                            <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
-                              alt="" loading="lazy">
-                            <ng-template #noPoster><span class="show-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span></ng-template>
-                            <div>
+        @if (displayedShows; as shows) {
+          @if (shows.length) {
+            <ng-template #pager>
+              <app-result-pagination [total]="shows.length" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"
+                (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
+            </ng-template>
+            <div class="mb-2"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+            <div class="show-list">
+              <table class="table table-dark align-middle mb-0 show-table">
+                <caption class="visually-hidden">{{ (showExclusions ? 'tvCompleteness.monitoringExclusions' : 'tvCompleteness.tableCaption') | translate }}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ 'tvCompleteness.showTitle' | translate }}</th>
+                    <th scope="col" class="d-none d-md-table-cell">{{ 'common.library' | translate }}</th>
+                    <th scope="col" class="count-col d-none d-md-table-cell">{{ 'tvCompleteness.affectedSeasons' | translate }}</th>
+                    <th scope="col" class="count-col">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</th>
+                    <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (show of (shows | slice:(page - 1) * pageSize:page * pageSize); track show.tmdbId + '/' + show.library) {
+                    @let showIndex = $index;
+                    @let key = show.tmdbId + '/' + show.library;
+                    @let expandable = !showExclusions || show.seasons.length > 0;
+                    @let open = expandable && expansion.has(key);
+                    @let affected = show.exclusion?.wholeShow ? '—' : (show.affectedSeasonCount | number);
+                    <tr class="show-row" [class.show-open]="open" [class.expandable]="expandable" (click)="expandable && toggleShow(key)">
+                      <th scope="row">
+                        <div class="show-cell">
+                          <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
+                            alt="" loading="lazy">
+                          <ng-template #noPoster><span class="show-poster-placeholder" aria-hidden="true">{{ 'common.noImage.lower' | translate }}</span></ng-template>
+                          <div>
+                            @if (expandable) {
                               <button type="button" class="show-toggle" [attr.aria-expanded]="open"
                                 [attr.aria-controls]="open ? 'missing-episodes-' + $index : null">
                                 <span class="show-chevron" aria-hidden="true"></span>
                                 <span>{{ show.name }}</span>
                               </button>
-                              <div class="show-metadata text-muted fw-normal">
-                                <span *ngIf="show.year">{{ show.year }}</span>
-                                <span class="d-md-none">{{ show.library }}</span>
-                                <span class="d-md-none">{{ 'tvCompleteness.affectedSeasons' | translate }} ({{ show.affectedSeasonCount | number }})</span>
-                              </div>
-                              <a class="tmdb-link" [href]="'https://www.themoviedb.org/tv/' + show.tmdbId"
-                                target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()"
-                                [attr.aria-label]="'tvCompleteness.openOnTmdb' | translate:{ title: show.name }">TMDB ↗</a>
-                            </div>
-                          </div>
-                        </th>
-                        <td class="d-none d-md-table-cell text-muted">{{ show.library }}</td>
-                        <td class="count-col d-none d-md-table-cell">{{ show.affectedSeasonCount | number }}</td>
-                        <td class="count-col">
-                          <div class="show-missing-count">
-                            @if (show.exclusion?.wholeShow) {
-                              <span class="badge text-bg-secondary">{{ 'tvCompleteness.showExcluded' | translate }}</span>
                             } @else {
-                              <span class="d-md-none">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</span>
-                              <span class="episode-count">{{ (show.exclusion?.episodeCount ?? show.missingEpisodeCount) | number }}</span>
+                              {{ show.name }}
                             }
+                            <div class="show-metadata text-muted fw-normal">
+                              <span *ngIf="show.year">{{ show.year }}</span>
+                              <span class="d-md-none">{{ show.library || ('tvCompleteness.unknownLibrary' | translate) }}</span>
+                              <span class="d-md-none">{{ 'tvCompleteness.affectedSeasons' | translate }} ({{ affected }})</span>
+                            </div>
+                            <a class="tmdb-link" [href]="'https://www.themoviedb.org/tv/' + show.tmdbId"
+                              target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()"
+                              [attr.aria-label]="'tvCompleteness.openOnTmdb' | translate:{ title: show.name }">TMDB</a>
                           </div>
+                        </div>
+                      </th>
+                      <td class="d-none d-md-table-cell text-muted">{{ show.library || ('tvCompleteness.unknownLibrary' | translate) }}</td>
+                      <td class="count-col d-none d-md-table-cell">{{ affected }}</td>
+                      <td class="count-col">
+                        <div class="show-missing-count">
+                          @if (show.exclusion?.wholeShow) {
+                            <span class="badge text-bg-secondary">{{ 'tvCompleteness.showExcluded' | translate }}</span>
+                          } @else {
+                            <span class="d-md-none">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</span>
+                            <span class="episode-count">{{ showExclusions ? (show.exclusion?.episodeCount || '—') : (show.missingEpisodeCount | number) }}</span>
+                          }
+                        </div>
+                      </td>
+                      <td class="text-end show-action" (click)="$event.stopPropagation()">
+                        @if (show.exclusion?.wholeShow) {
+                          <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="restore(show)"
+                            [disabled]="scanning || saving">{{ 'tvCompleteness.restoreShow' | translate }}</button>
+                        } @else if (!showExclusions) {
+                          <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="exclude(show)"
+                            [disabled]="scanning || saving">{{ 'tvCompleteness.excludeShow' | translate }}</button>
+                        }
+                      </td>
+                    </tr>
+                    @if (open) {
+                      <tr>
+                        <td colspan="5" class="episode-details" [id]="'missing-episodes-' + $index">
+                          <table class="table table-dark align-middle mb-0 episode-table">
+                            <caption class="visually-hidden">{{ 'tvCompleteness.episodes' | translate }} · {{ show.name }}</caption>
+                            <thead>
+                              <tr>
+                                <th scope="col">{{ 'tvCompleteness.episode' | translate }}</th>
+                                <th scope="col" class="d-none d-sm-table-cell">{{ 'tvCompleteness.airDate' | translate }}</th>
+                                <th scope="col" class="d-none d-sm-table-cell">{{ 'common.status' | translate }}</th>
+                                <th scope="col" class="text-end"><span class="visually-hidden">{{ 'tvCompleteness.monitoring' | translate }}</span></th>
+                              </tr>
+                            </thead>
+                            @for (row of seasonRows(show); track row.season.number) {
+                              @let season = row.season;
+                              @let seasonOpen = expansion.get(key)?.has(season.number) ?? false;
+                              @let seasonLabel = season.number === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: season.number });
+                              <tbody>
+                                <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.episodes.length && toggleSeason(key, season.number)">
+                                  <th scope="row">
+                                    <button type="button" class="season-toggle"
+                                      [disabled]="!row.episodes.length"
+                                      [attr.aria-expanded]="seasonOpen"
+                                      [attr.aria-controls]="seasonOpen ? 'season-episodes-' + showIndex + '-' + season.number : null">
+                                      <span *ngIf="row.episodes.length" class="show-chevron" aria-hidden="true"></span>
+                                      <span class="season-title">
+                                        <span>{{ seasonLabel }}</span>
+                                        <small class="season-counts text-muted fw-normal">
+                                          @if (!showExclusions && result?.includesOwnedEpisodes) {
+                                            <span>{{ (season.episodes.length - season.missingCount) | number }}/{{ season.episodes.length | number }} {{ 'discoveryHeader.owned' | translate }}</span>
+                                          }
+                                          @if (showExclusions && season.wholeSeason) {
+                                            <span class="badge text-bg-secondary">{{ 'tvCompleteness.seasonExcluded' | translate }}</span>
+                                          } @else {
+                                            <span [class.text-warning]="season.missingCount">
+                                              {{ (showExclusions ? row.episodes.length : season.missingCount) | number }}
+                                              {{ (showExclusions ? 'tvCompleteness.excluded' : 'tvCompleteness.missing') | translate }}
+                                            </span>
+                                          }
+                                        </small>
+                                      </span>
+                                    </button>
+                                  </th>
+                                  <td class="d-none d-sm-table-cell"></td>
+                                  <td class="d-none d-sm-table-cell"></td>
+                                  <td class="text-end season-action" (click)="$event.stopPropagation()">
+                                    <button *ngIf="showExclusions && season.wholeSeason" type="button" class="btn btn-sm btn-outline-light"
+                                      (click)="restore(show, season.number)"
+                                      [disabled]="scanning || saving">{{ 'tvCompleteness.restoreSeason' | translate }}</button>
+                                    <button *ngIf="!showExclusions && season.missingCount" type="button" class="btn btn-sm btn-outline-light"
+                                      (click)="exclude(show, season.number)"
+                                      [disabled]="scanning || saving">{{ (season.number === 0 ? 'tvCompleteness.excludeSpecials' : 'tvCompleteness.excludeSeason') | translate }}</button>
+                                  </td>
+                                </tr>
+                              </tbody>
+                              @if (seasonOpen) {
+                                <tbody class="season-episodes" [id]="'season-episodes-' + showIndex + '-' + season.number" [attr.aria-label]="seasonLabel">
+                                  @for (episode of row.episodes; track episode.number) {
+                                    <tr>
+                                      <td>
+                                        <span class="episode-number text-muted">{{ episodeCode(season.number, episode.number) }}</span>
+                                        {{ episode.name }}
+                                        <div class="d-flex flex-wrap gap-2 align-items-center d-sm-none mt-1">
+                                          <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
+                                          <small class="text-muted">{{ episode.airDate || '—' }}</small>
+                                        </div>
+                                      </td>
+                                      <td class="d-none d-sm-table-cell text-muted text-nowrap">{{ episode.airDate || '—' }}</td>
+                                      <td class="d-none d-sm-table-cell">
+                                        <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
+                                      </td>
+                                      <td class="text-end episode-action">
+                                        <button *ngIf="showExclusions" type="button" class="btn btn-sm btn-outline-light"
+                                          (click)="restore(show, season.number, episode.number)"
+                                          [attr.aria-label]="('tvCompleteness.restoreEpisode' | translate) + ' ' + episodeCode(season.number, episode.number)"
+                                          [disabled]="scanning || saving">{{ 'recommended.unignore' | translate }}</button>
+                                        <button *ngIf="!showExclusions && !episode.owned" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number, episode.number)"
+                                          [attr.aria-label]="('tvCompleteness.excludeEpisode' | translate) + ' ' + episodeCode(season.number, episode.number) + (episode.name ? ': ' + episode.name : '')"
+                                          [disabled]="scanning || saving">{{ 'recommended.ignore' | translate }}</button>
+                                      </td>
+                                    </tr>
+                                  }
+                                </tbody>
+                              }
+                            } @empty {
+                              <tbody>
+                                <tr><td colspan="4" class="text-muted">{{ 'tvCompleteness.no' | translate }} {{ episodeViewKey(episodeView) | translate | lowercase }} {{ 'tvCompleteness.episodesInThisScan' | translate }}</td></tr>
+                              </tbody>
+                            }
+                          </table>
                         </td>
                       </tr>
-                      @if (open) {
-                        <tr>
-                          <td colspan="4" class="episode-details" [id]="'missing-episodes-' + $index">
-                            <div class="episode-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                              <h5 class="mb-0 fs-6">{{ (showExclusions ? 'tvCompleteness.monitoringExclusions' : result?.includesOwnedEpisodes ? 'tvCompleteness.episodes' : 'tvCompleteness.missingEpisodes') | translate }}</h5>
-                              @if (!showExclusions && result?.includesOwnedEpisodes) {
-                                <div class="episode-status-filter btn-group btn-group-sm segmented-control ms-auto" role="group" [attr.aria-label]="'tvCompleteness.statusFilter' | translate">
-                                  @for (view of episodeViews; track view) {
-                                    <button type="button" class="btn" [class.btn-primary]="episodeView === view"
-                                      [class.btn-outline-light]="episodeView !== view" [attr.aria-pressed]="episodeView === view"
-                                      (click)="episodeView = view">{{ episodeViewKey(view) | translate }}</button>
-                                  }
-                                </div>
-                              }
-                              @if (show.exclusion?.wholeShow) {
-                                <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="restore(show)"
-                                  [disabled]="scanning || saving">{{ 'tvCompleteness.restoreShow' | translate }}</button>
-                              } @else if (!showExclusions) {
-                                <button type="button" class="exclude-show-button btn btn-sm btn-outline-light" (click)="exclude(show)"
-                                  [disabled]="scanning || saving">{{ 'tvCompleteness.excludeShow' | translate }}</button>
-                              }
-                            </div>
-                            @if (!showExclusions || show.seasons.length) {
-                              <table class="table table-dark align-middle mb-0 episode-table">
-                              <caption class="visually-hidden">Episodes for {{ show.name }}</caption>
-                              <thead>
-                                <tr>
-                                  <th scope="col">{{ 'tvCompleteness.episode' | translate }}</th>
-                                  <th scope="col" class="d-none d-sm-table-cell">{{ 'tvCompleteness.airDate' | translate }}</th>
-                                  <th scope="col" class="d-none d-sm-table-cell">{{ 'common.status' | translate }}</th>
-                                  <th scope="col" class="text-end"><span class="visually-hidden">{{ 'tvCompleteness.monitoring' | translate }}</span></th>
-                                </tr>
-                              </thead>
-                              @for (row of seasonRows(show); track row.season.number) {
-                                @let season = row.season;
-                                @let seasonOpen = expandedSeasons.has(season.number);
-                                @let seasonLabel = season.number === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: season.number });
-                                <tbody>
-                                  <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.episodes.length && toggleSeason(season.number)">
-                                    <th scope="row">
-                                      <button type="button" class="season-toggle"
-                                        [disabled]="!row.episodes.length"
-                                        [attr.aria-expanded]="seasonOpen"
-                                        [attr.aria-controls]="seasonOpen ? 'season-episodes-' + season.number : null">
-                                        <span *ngIf="row.episodes.length" class="show-chevron" aria-hidden="true"></span>
-                                        <span class="season-title">
-                                          <span>{{ seasonLabel }}</span>
-                                          <small class="season-counts text-muted fw-normal">
-                                            @if (!showExclusions && result?.includesOwnedEpisodes) {
-                                              <span>{{ (season.episodes.length - season.missingCount) | number }}/{{ season.episodes.length | number }} {{ 'discoveryHeader.owned' | translate }}</span>
-                                            }
-                                            @if (showExclusions && season.wholeSeason) {
-                                              <span class="badge text-bg-secondary">{{ 'tvCompleteness.seasonExcluded' | translate }}</span>
-                                            } @else {
-                                              <span [class.text-warning]="season.missingCount">
-                                                {{ (showExclusions ? row.episodes.length : season.missingCount) | number }}
-                                                {{ (showExclusions ? 'tvCompleteness.excluded' : 'tvCompleteness.missing') | translate }}
-                                              </span>
-                                            }
-                                          </small>
-                                        </span>
-                                      </button>
-                                    </th>
-                                    <td class="d-none d-sm-table-cell"></td>
-                                    <td class="d-none d-sm-table-cell"></td>
-                                    <td class="text-end season-action">
-                                      <button *ngIf="showExclusions && season.wholeSeason" type="button" class="btn btn-sm btn-outline-light"
-                                        (click)="$event.stopPropagation(); restore(show, season.number)"
-                                        [disabled]="scanning || saving">{{ 'tvCompleteness.restoreSeason' | translate }}</button>
-                                      <button *ngIf="!showExclusions && season.missingCount" type="button" class="btn btn-sm btn-outline-light"
-                                        (click)="$event.stopPropagation(); exclude(show, season.number)"
-                                        [disabled]="scanning || saving">{{ (season.number === 0 ? 'tvCompleteness.excludeSpecials' : 'tvCompleteness.excludeSeason') | translate }}</button>
-                                    </td>
-                                  </tr>
-                                </tbody>
-                                @if (seasonOpen) {
-                                  <tbody [id]="'season-episodes-' + season.number" [attr.aria-label]="seasonLabel + ' episodes'">
-                                    @for (episode of row.episodes; track episode.number) {
-                                      <tr>
-                                        <td>
-                                          <span class="episode-number text-muted">{{ episode.number }}</span>
-                                          {{ episode.name || 'Episode ' + episode.number }}
-                                          <div class="d-flex flex-wrap gap-2 align-items-center d-sm-none mt-1">
-                                            <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
-                                            <small class="text-muted">{{ episode.airDate }}</small>
-                                          </div>
-                                        </td>
-                                        <td class="d-none d-sm-table-cell text-muted text-nowrap">{{ episode.airDate }}</td>
-                                        <td class="d-none d-sm-table-cell">
-                                          <ng-container *ngTemplateOutlet="episodeStatus; context: { $implicit: episode.owned }"></ng-container>
-                                        </td>
-                                        <td class="text-end episode-action">
-                                          <button *ngIf="showExclusions" type="button" class="btn btn-sm btn-outline-light"
-                                            (click)="restore(show, season.number, episode.number)"
-                                            [disabled]="scanning || saving">{{ 'tvCompleteness.restoreEpisode' | translate }}</button>
-                                          <button *ngIf="!showExclusions && !episode.owned" type="button" class="btn btn-sm btn-outline-light" (click)="exclude(show, season.number, episode.number)"
-                                            [attr.aria-label]="'Exclude episode ' + episode.number + (episode.name ? ': ' + episode.name : '')"
-                                            [disabled]="scanning || saving">{{ 'tvCompleteness.excludeEpisode' | translate }}</button>
-                                        </td>
-                                      </tr>
-                                    }
-                                  </tbody>
-                                }
-                              } @empty {
-                                <tbody>
-                                  <tr><td colspan="4" class="text-muted">{{ 'tvCompleteness.no' | translate }} {{ episodeViewKey(episodeView) | translate | lowercase }} {{ 'tvCompleteness.episodesInThisScan' | translate }}</td></tr>
-                                </tbody>
-                              }
-                              </table>
-                            }
-                          </td>
-                        </tr>
-                      }
                     }
-                  </tbody>
-                </table>
-              </div>
-              @if (shows.length > pageSize) {
-                <div class="mt-3"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
-              }
-            } @else {
-              <p class="text-muted">{{ (showExclusions ? 'tvCompleteness.noMonitoringExclusions' : showCount ? 'tvCompleteness.noIncompleteShowsMatchTheseFilters' : 'tvCompleteness.noIncompleteShowsFound') | translate }}</p>
-            }
+                  }
+                </tbody>
+              </table>
+            </div>
+            <div class="mt-3"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+          } @else {
+            <p class="text-muted">{{ (showExclusions ? (excludedShows.length ? 'tvCompleteness.noMatchingExclusions' : 'tvCompleteness.noMonitoringExclusions') : result?.incompleteCount ? 'tvCompleteness.noIncompleteShowsMatchTheseFilters' : 'tvCompleteness.noIncompleteShowsFound') | translate }}</p>
           }
-      </section>
+        }
+    </section>
     }
   }
 </main>
 
 <ng-template #episodeStatus let-owned>
-  <span class="badge" [class.text-bg-secondary]="showExclusions"
-        [class.text-bg-success]="!showExclusions && owned" [class.text-bg-warning]="!showExclusions && !owned">
-    {{ (showExclusions ? 'tvCompleteness.excluded' : owned ? 'discovery.view.owned' : 'discovery.view.missing') | translate }}
-  </span>
+  <span>{{ (showExclusions ? 'recommended.excluded' : owned ? 'tvCompleteness.ownedStatus' : 'tvCompleteness.missingStatus') | translate }}</span>
 </ng-template>

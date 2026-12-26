@@ -4,6 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { exhaustMap, takeWhile, timer } from 'rxjs';
+import { I18nService } from '../../services/i18n.service';
+import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { MediaLibrary } from '../../models/media-server.model';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { ScanLibrarySelectionService } from '../../services/scan-library-selection.service';
@@ -21,11 +23,6 @@ const INCLUDE_SPECIALS_KEY = 'gaps-tv-completeness-include-specials';
 
 interface EpisodeTableShow extends IncompleteShow {
   exclusion?: { wholeShow: boolean; episodeCount: number };
-}
-
-interface EpisodeTableExpansion {
-  show: string;
-  seasons: Set<number>;
 }
 
 @Component({
@@ -47,8 +44,81 @@ export class TvCompletenessComponent implements OnInit {
   scanning = false;
   saving = false;
   error = '';
+  private readonly i18n = inject(I18nService);
+  private readonly exporter = inject(ExportService);
+  filtersOpen = false;
+  readonly resultOptions = { year: '', sort: 'default', descending: false };
+  readonly exclusionOptions = { ...this.resultOptions };
+
+  get options() {
+    return this.showExclusions ? this.exclusionOptions : this.resultOptions;
+  }
+
+  get years(): number[] {
+    const shows = this.showExclusions ? this.excludedShows : this.status?.result?.shows ?? [];
+    return [...new Set(shows.map(show => show.year).filter((year): year is number => year != null))].sort((a, b) => b - a);
+  }
+
+  get filterCount(): number {
+    return Number(!!this.options.year) + Number(!!(this.showExclusions ? this.exclusionLibrary : this.library))
+      + Number(this.showExclusions ? this.includeExcludedSpecials : this.includeSpecials);
+  }
+
+  resetFilters(): void {
+    this.options.year = '';
+    if (this.showExclusions) this.exclusionQuery = this.exclusionLibrary = '';
+    else this.query = this.library = '';
+    this.setIncludeSpecials(false);
+  }
+
+  get directionHint() {
+    const { sort, descending } = this.options;
+    const labels = sort === 'name' || sort === 'library' ? ['az', 'za']
+      : sort === 'year' ? ['oldest', 'newest'] : ['lowHigh', 'highLow'];
+    return labels.map((_, i) => 'discovery.sort.' + labels[descending ? 1 - i : i]);
+  }
+
+  private sorted(shows: EpisodeTableShow[], options: typeof this.resultOptions): EpisodeTableShow[] {
+    const { sort, descending } = options;
+    if (sort === 'default') return shows;
+    const value = (show: EpisodeTableShow) => sort === 'year' ? show.year
+      : sort === 'seasons' ? show.affectedSeasonCount : show.exclusion?.episodeCount ?? show.missingEpisodeCount;
+    return shows.sort((a, b) => {
+      if (sort === 'year' && (a.year == null || b.year == null)) return Number(a.year == null) - Number(b.year == null);
+      const delta = sort === 'name' || sort === 'library'
+        ? a[sort].localeCompare(b[sort], undefined, { numeric: true }) : Number(value(a)) - Number(value(b));
+      return (descending ? -delta : delta) || a.name.localeCompare(b.name);
+    });
+  }
+
+  async exportResults(format: ExportFormat): Promise<void> {
+    const rows: ExportRow[] = [];
+    for (const show of this.showExclusions ? this.visibleExclusions : this.visibleShows) {
+      const base = { Show: show.name, Year: show.year ?? '', Library: show.library, TMDB: show.tmdbId };
+      if (show.exclusion?.wholeShow) rows.push({ ...base, Scope: 'Show', Status: 'Excluded' });
+      for (const { season, episodes } of this.seasonRows(show)) {
+        const parent = { ...base, Season: season.number };
+        if (this.showExclusions && season.wholeSeason) rows.push({ ...parent, Scope: 'Season', Status: 'Excluded' });
+        for (const episode of episodes) {
+          rows.push({ ...parent, Scope: 'Episode', Episode: this.episodeCode(season.number, episode.number),
+            Title: episode.name, AirDate: episode.airDate,
+            Status: this.showExclusions ? 'Excluded' : episode.owned ? 'Owned' : 'Missing' });
+        }
+      }
+    }
+    if (!rows.length) return;
+    try {
+      await this.exporter.exportRows(rows, format, this.showExclusions ? 'episode-exclusions' : 'episodes', 'Episodes');
+    } catch {
+      this.error = this.i18n.translate('tvCompleteness.exportFailed');
+    }
+  }
+
   library = '';
   query = '';
+  exclusionQuery = '';
+  exclusionLibrary = '';
+  includeExcludedSpecials = false;
   private resultsPage = 1;
   private exclusionsPage = 1;
   get page(): number {
@@ -60,8 +130,8 @@ export class TvCompletenessComponent implements OnInit {
   }
   readonly pageSize = 50;
   includeSpecials = this.loadIncludeSpecials();
-  private readonly resultsExpansion: EpisodeTableExpansion = { show: '', seasons: new Set() };
-  private readonly exclusionsExpansion: EpisodeTableExpansion = { show: '', seasons: new Set() };
+  private readonly resultsExpansion = new Map<string, Set<number>>();
+  private readonly exclusionsExpansion = new Map<string, Set<number>>();
   showExclusions = false;
   excludedShows: EpisodeTableShow[] = [];
   readonly episodeViews = EPISODE_VIEWS;
@@ -109,9 +179,59 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   get visibleShows(): EpisodeTableShow[] {
+    const shows = this.sorted(this.filteredShows, this.resultOptions);
+    if (this.episodeView !== 'owned' || !this.status?.result?.includesOwnedEpisodes) return shows;
+    return shows.filter(show => show.seasons.some(season => season.episodes.length > season.missingCount));
+  }
+
+  private get filteredShows(): EpisodeTableShow[] {
     const query = this.query.trim().toLowerCase();
     return this.incompleteShows.filter(show =>
+      (!this.resultOptions.year || String(show.year) === this.resultOptions.year) &&
       (!this.library || show.library === this.library) && show.name.toLowerCase().includes(query));
+  }
+
+  private exclusionSources(show: EpisodeTableShow): string[] {
+    // The scan API joins the libraries sharing a server-wide rule.
+    if (!show.library) return [];
+    return this.status?.result?.libraries.includes(show.library) ? [show.library] : show.library.split(', ');
+  }
+
+  get exclusionLibraries(): string[] {
+    return [...new Set(this.excludedShows.flatMap(show => this.exclusionSources(show)))].sort();
+  }
+
+  get visibleExclusions(): EpisodeTableShow[] {
+    const query = this.exclusionQuery.trim().toLowerCase();
+    return this.sorted(this.excludedShows.flatMap(show => {
+      if (this.exclusionOptions.year && String(show.year) !== this.exclusionOptions.year) return [];
+      if ((this.exclusionLibrary && !this.exclusionSources(show).includes(this.exclusionLibrary)) ||
+          !show.name.toLowerCase().includes(query)) return [];
+      if (this.includeExcludedSpecials || !show.seasons.some(season => season.number === 0)) return [show];
+      const seasons = show.seasons.filter(season => season.number !== 0);
+      if (!seasons.length && !show.exclusion?.wholeShow) return [];
+      return [{
+        ...show, seasons, affectedSeasonCount: seasons.length,
+        exclusion: {
+          wholeShow: !!show.exclusion?.wholeShow,
+          episodeCount: seasons.reduce((sum, season) => sum + season.episodes.length, 0),
+        },
+      }];
+    }), this.exclusionOptions);
+  }
+
+  get episodeCounts(): Record<EpisodeView, number> {
+    let owned = 0;
+    let missing = 0;
+    for (const show of this.filteredShows) {
+      missing += show.missingEpisodeCount;
+      for (const season of show.seasons) owned += season.episodes.length - season.missingCount;
+    }
+    return { all: owned + missing, owned, missing };
+  }
+
+  episodeCode(season: number, episode: number): string {
+    return 'S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0');
   }
 
   toggleLibrary(library: string): void {
@@ -122,27 +242,28 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   setIncludeSpecials(include: boolean): void {
-    this.includeSpecials = include;
     this.page = 1;
+    if (this.showExclusions) {
+      this.includeExcludedSpecials = include;
+      return;
+    }
+    this.includeSpecials = include;
     try { localStorage.setItem(INCLUDE_SPECIALS_KEY, String(include)); } catch { /* storage can be disabled */ }
   }
 
-  private get expansion(): EpisodeTableExpansion {
+  get expansion() {
     return this.showExclusions ? this.exclusionsExpansion : this.resultsExpansion;
   }
 
-  get expandedShow(): string {
-    return this.expansion.show;
-  }
-
-  get expandedSeasons(): Set<number> {
-    return this.expansion.seasons;
+  selectView(view: EpisodeView): void {
+    if (this.episodeView !== view) this.resultsPage = 1;
+    this.episodeView = view;
+    this.showExclusions = false;
   }
 
   goToPage(page: number, anchor: HTMLElement): void {
     this.page = page;
-    this.expansion.show = '';
-    this.expandedSeasons.clear();
+    this.expansion.clear();
     anchor.scrollIntoView({ block: 'start' });
   }
 
@@ -151,13 +272,12 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   toggleShow(key: string): void {
-    this.expansion.show = this.expandedShow === key ? '' : key;
-    this.expandedSeasons.clear();
+    if (!this.expansion.delete(key)) this.expansion.set(key, new Set());
   }
 
-  toggleSeason(number: number): void {
-    if (this.expandedSeasons.has(number)) this.expandedSeasons.delete(number);
-    else this.expandedSeasons.add(number);
+  toggleSeason(key: string, number: number): void {
+    const seasons = this.expansion.get(key);
+    if (seasons && !seasons.delete(number)) seasons.add(number);
   }
 
   seasonRows(show: IncompleteShow) {
@@ -233,8 +353,11 @@ export class TvCompletenessComponent implements OnInit {
     this.loading = false;
     this.saving = false;
     this.buildExclusions(status.exclusions);
+    if (!status.result?.shows.some(show => String(show.year) === this.resultOptions.year)) this.resultOptions.year = '';
+    if (!this.excludedShows.some(show => String(show.year) === this.exclusionOptions.year)) this.exclusionOptions.year = '';
+    if (!this.exclusionLibraries.includes(this.exclusionLibrary)) this.exclusionLibrary = '';
     this.resultsPage = Math.min(this.resultsPage, Math.max(1, Math.ceil(this.visibleCount / this.pageSize)));
-    this.exclusionsPage = Math.min(this.exclusionsPage, Math.max(1, Math.ceil(this.excludedShows.length / this.pageSize)));
+    this.exclusionsPage = Math.min(this.exclusionsPage, Math.max(1, Math.ceil(this.visibleExclusions.length / this.pageSize)));
   }
 
   private buildExclusions(exclusions: EpisodeExclusion[]): void {
@@ -243,7 +366,7 @@ export class TvCompletenessComponent implements OnInit {
       const { tmdbId, name, year, posterUrl, library, season: seasonNumber, episode } = exclusion;
       let show = shows.get(tmdbId);
       if (!show) {
-        show = { tmdbId, name, library: library ?? '', year: year ?? null, posterUrl,
+        show = { tmdbId, name: name || 'TMDB #' + tmdbId, library: library ?? '', year: year ?? null, posterUrl,
           seasons: [], missingEpisodeCount: 0, affectedSeasonCount: 0, exclusion: { wholeShow: false, episodeCount: 0 } };
         shows.set(tmdbId, show);
       }

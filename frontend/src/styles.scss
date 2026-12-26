@@ -3,12 +3,93 @@
 :root {
   --result-poster-width: 80px;
   --result-table-border: #495057;
+  --result-table-header: #1f1f1f;
+  --result-table-group: #2a2a2a;
+  --result-group-divider: 3px solid #596663;
   --result-table-radius: .5rem;
 }
 
 @media (max-width: 767.98px) {
+  :is(.show-table, .audio-table-wrap) button,
+  .gap-results-header .rating-filter-button,
+  [aria-controls="audio-advanced-filters"] {
+    min-height: 2.75rem;
+  }
+
+  :is(app-recommended, app-tv-completeness, app-audio-analysis) app-result-pagination {
+    .btn, .page-picker { min-height: 2.75rem; }
+    .btn { min-width: 2.5rem; }
+    .btn-group { max-width: 100%; }
+    .btn-group .page-picker { min-width: 0; flex-shrink: 1; }
+  }
+
   :root {
     --result-poster-width: clamp(72px, 24vw, 96px);
+  }
+}
+
+// Grid rows on narrow screens replace the first table cell as the alignment edge.
+@mixin result-group-lines($edge) {
+  > .result-group-open > tr#{$edge},
+  > :is(.audio-season, .audio-episodes) > tr#{$edge},
+  > tbody > .show-open#{$edge},
+  > tbody > .show-open + tr#{$edge} {
+    position: relative;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0 auto -1px 0;
+      width: 3px;
+      background: #00bc8c;
+      pointer-events: none;
+      z-index: 1;
+    }
+  }
+
+  // The final episode body is present even when its season is collapsed.
+  > :is(.result-group-open, .audio-episodes) + .result-group-open {
+    @if $edge == '' {
+      // On mobile the body is a block. Keep the gap outside the grid and its rail.
+      --group-boundary: 0;
+      padding-block-start: 15px;
+      background: linear-gradient(#151515 6px, #596663 6px 9px, #151515 9px) top / 100% 15px no-repeat;
+    } @else {
+      --group-boundary: 11px solid #151515;
+
+      > tr:first-child > * {
+        position: relative;
+
+        &::after {
+          content: '';
+          position: absolute;
+          inset: -7px 0 auto;
+          border-top: var(--result-group-divider);
+          pointer-events: none;
+        }
+      }
+    }
+  }
+}
+
+@media (min-width: 768px) {
+  :is(.result-table, .audio-movies, .show-table) {
+    @include result-group-lines(' > :first-child');
+  }
+}
+@media (max-width: 767.98px) {
+  :is(.result-table, .audio-movies, .show-table) {
+    @include result-group-lines('');
+  }
+}
+@media (min-width: 992px) {
+  .audio-shows:not(.audio-child-table) {
+    @include result-group-lines(' > :first-child');
+  }
+}
+@media (max-width: 991.98px) {
+  .audio-shows:not(.audio-child-table) {
+    @include result-group-lines('');
   }
 }
 
