@@ -172,10 +172,11 @@
           </div>
           <div>
             <label for="episode-library" class="small mb-1">{{ 'common.library' | translate }}</label>
-            <select id="episode-library" class="form-select form-select-sm dark-select" [attr.aria-label]="'tvCompleteness.filterByLibrary' | translate"
+            <select id="episode-library" class="form-select form-select-sm dark-select library-filter" [attr.aria-label]="'tvCompleteness.filterByLibrary' | translate"
+              [title]="(showExclusions ? exclusionLibrary : library) || ('common.allScannedLibraries' | translate)"
               [ngModel]="showExclusions ? exclusionLibrary : library"
               (ngModelChange)="showExclusions ? exclusionLibrary = $event : library = $event; page = 1">
-              <option value="">{{ 'tvCompleteness.allLibraries' | translate }}</option>
+              <option value="">{{ 'common.allLibraries' | translate }}</option>
               <option *ngFor="let name of showExclusions ? exclusionLibraries : result?.libraries" [value]="name">{{ name }}</option>
             </select>
           </div>

@@ -309,7 +309,9 @@
           @if (mediaType === 'tv') {
             <div class="series-group-filter">
               <label class="form-label small mb-1" for="recSeriesGroup">{{ groupSortLabel | translate }}</label>
-              <select id="recSeriesGroup" class="form-select form-select-sm dark-select" [(ngModel)]="seriesGroup" (ngModelChange)="applyFilter()">
+              <select id="recSeriesGroup" class="form-select form-select-sm dark-select text-truncate"
+                      [title]="seriesGroup ? groupDisplayName(seriesGroup) : ('discovery.view.all' | translate)"
+                      [(ngModel)]="seriesGroup" (ngModelChange)="applyFilter()">
                 <option value="">{{ 'discovery.view.all' | translate }}</option>
                 <option *ngFor="let name of seriesGroups" [value]="name">{{ groupDisplayName(name) }}</option>
               </select>
@@ -325,9 +327,10 @@
           @if ((mediaType === 'tv' || scanMode) && resultLibraries.length > 1) {
             <div class="movie-library">
               <label class="form-label small mb-1" for="recLibrary">{{ 'common.library' | translate }}</label>
-              <select id="recLibrary" class="form-select form-select-sm dark-select result-library"
+              <select id="recLibrary" class="form-select form-select-sm dark-select result-library library-filter"
+                      [title]="resultLibrary || ('common.allScannedLibraries' | translate)"
                       [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
-                <option value="">{{ 'recommended.resultLibraries' | translate }}</option>
+                <option value="">{{ 'common.allLibraries' | translate }}</option>
                 <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
               </select>
             </div>

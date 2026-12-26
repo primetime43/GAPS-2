@@ -81,6 +81,22 @@
   --bs-btn-color: #c4d6db;
 }
 
+:host(.gap-results-header) {
+  @media (min-width: 768px) {
+    .result-controls > input { flex-basis: 10rem; }
+    .result-sort { width: auto; min-width: 190px; }
+  }
+
+  @media (max-width: 420px) {
+    .result-order { flex-wrap: wrap; }
+    .result-order label { flex-basis: 100%; }
+  }
+
+  @media (max-width: 360px) {
+    .result-sort { font-size: .875rem; }
+  }
+}
+
 @media (max-width: 575.98px) {
   :host(.gap-results-header) .result-toolbar > .segmented-control.ms-auto {
     display: grid;

@@ -27,7 +27,9 @@
       <div class="audio-profile-bar">
         <div class="profile-picker">
           <label class="form-label mb-1" id="audio-configuration" for="audio-profile">{{ 'audio.configuration' | translate }}</label>
-          <select id="audio-profile" class="form-select dark-select" data-bs-theme="dark" [ngModel]="id" (ngModelChange)="select($event)" [disabled]="busy">
+          <select id="audio-profile" class="form-select dark-select" data-bs-theme="dark"
+                  [title]="selectedProfile?.name || ('audio.newConfiguration' | translate)"
+                  [ngModel]="id" (ngModelChange)="select($event)" [disabled]="busy">
             <option value="">{{ 'audio.newConfiguration' | translate }}</option>
             @for (profile of profiles; track profile.id) {
               <option [value]="profile.id">{{ profile.name }}</option>
@@ -516,8 +518,10 @@
           @if (showFilters) {
             <div class="audio-form">
               <label for="audio-result-library">{{ 'common.library' | translate }}
-                <select id="audio-result-library" class="form-select dark-select" data-bs-theme="dark" [(ngModel)]="filters.library" (ngModelChange)="changeFilters()">
-                  <option value="">{{ 'audio.allLibraries' | translate }}</option>
+                <select id="audio-result-library" class="form-select dark-select library-filter" data-bs-theme="dark"
+                        [title]="filters.library || ('common.allScannedLibraries' | translate)"
+                        [(ngModel)]="filters.library" (ngModelChange)="changeFilters()">
+                  <option value="">{{ 'common.allLibraries' | translate }}</option>
                   @for (library of previous.settings.libraries; track library) {
                     <option [value]="library">{{ library }}</option>
                   }

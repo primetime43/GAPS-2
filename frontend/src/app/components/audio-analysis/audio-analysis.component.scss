@@ -36,6 +36,8 @@
   flex: 1 1 16rem;
   max-width: 24rem;
   min-width: 0;
+
+  select { text-overflow: ellipsis; }
 }
 
 .audio-profile-bar {
@@ -520,6 +522,15 @@
   rotate: 45deg;
 }
 
+@media (max-width: 375px) {
+  #audio-profile {
+    font-size: .875rem;
+    min-height: 2.375rem;
+    padding-inline: .375rem 1.5rem;
+    background-position: right .25rem center;
+  }
+}
+
 @media (max-width: 575.98px) {
   .audio-panel {
     padding: .75rem;
@@ -690,6 +701,10 @@
       grid-template-columns: minmax(0, 1fr) auto auto;
       select { width: 100%; min-width: 0; }
       #audio-view, .reset-filters { grid-column: 1 / -1; }
+      @media (max-width: 420px) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        [aria-controls="audio-advanced-filters"] { grid-column: 1 / -1; }
+      }
     }
   }
 
@@ -811,7 +826,7 @@
       .audio-poster { grid-column: 1; grid-row: 1 / span 5; align-self: start; }
       .audio-item-info, td:not(.audio-title-cell) { grid-column: 2; }
     }
-    tr.audio-item, tr.audio-season-row {
+    tr.audio-item {
       grid-template-columns: minmax(0, 1fr) minmax(0, 36%);
       padding: 0;
       column-gap: .35rem;
@@ -824,9 +839,23 @@
       }
     }
     .btn { max-width: 100%; padding-inline: .35rem; white-space: normal; }
-    tr.audio-season-row > th {
-      grid-column: 1;
-      padding: .6rem 0 .6rem calc(1.125rem + var(--indent));
+    tr.audio-season-row {
+      display: flex;
+      flex-flow: row wrap;
+      align-items: center;
+      padding: .45rem .35rem .45rem 0;
+
+      > th {
+        flex: 1 1 12rem;
+        min-width: 0;
+        padding: 0 0 0 calc(1.125rem + var(--indent));
+      }
+
+      .audio-action-cell {
+        margin-inline-start: auto;
+        max-width: 100%;
+        &:empty { display: none; }
+      }
     }
     .audio-season-toggle { gap: .2rem .5rem; }
     .audio-item .audio-table-title { display: block; }
