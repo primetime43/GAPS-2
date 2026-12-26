@@ -22,6 +22,28 @@
   width: auto;
 }
 
+#episode-filters:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+  background: #292929;
+}
+
+.episode-sort { min-width: 0; }
+
+@media (max-width: 480px) {
+  .episode-sort {
+    flex-wrap: wrap;
+    label { flex-basis: 100%; }
+    select.result-sort { flex: 1 1 0; }
+  }
+}
+
+@media (max-width: 767.98px) {
+  .result-filters > *, .result-filters .dropdown-toggle { width: 100%; }
+}
+
 .result-filters select {
   flex: 0 1 21rem;
   min-width: 0;

@@ -598,7 +598,15 @@
 
 @media (max-width: 767.98px) {
   .has-audio-results {
-    .audio-grouping { width: 100%; }
+    .audio-grouping {
+      width: 100%;
+
+      .btn {
+        min-width: 0;
+        padding-inline: .25rem;
+        white-space: normal;
+      }
+    }
     .audio-fold { margin-inline-start: auto; }
     .audio-section-heading .audio-toolbar-actions { width: 100%; justify-content: space-between; }
     .audio-section-heading .segmented-control:first-child { order: 1; width: 100%; }

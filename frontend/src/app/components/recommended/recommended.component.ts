@@ -1,3 +1,4 @@
+import { collectionName } from '../../i18n/collection-name';
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, NgZone } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
@@ -139,6 +140,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   currentPage = 1;
   searchFilter = '';
   resultLibrary = '';
+  seriesYear = '';
+  seriesGroup = '';
+  seriesYears: string[] = [];
+  seriesGroups: string[] = [];
   private readonly resultViews: Record<MediaType, ResultView> = {
     movie: this.loadResultView('movie'),
     tv: this.loadResultView('tv'),
@@ -597,6 +602,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.errorMessage = '';
       this.searchFilter = '';
       this.resultLibrary = '';
+      this.seriesYear = '';
+      this.seriesGroup = '';
       this.downloaderLibraries = [];
       return;
     }
@@ -687,6 +694,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.loadingItems = false;
     this.searchFilter = '';
     this.resultLibrary = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
     this.errorMessage = '';
     // The genre filter is movie-only; clear it so it can't hide all TV results.
     this.genreFilter = null;
@@ -1184,7 +1193,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (this.mediaType === 'tv') {
       const phase = p.phase || 'shows';
       const phaseLabel = phase === 'franchises'
-        ? 'Loading franchises'
+        ? this.i18n.translate('scanControls.loadingFranchises')
         : phase === 'titles'
           ? 'Fetching missing titles'
           : 'Checking your shows';
@@ -1204,7 +1213,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       percent,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,
-      groupsLabel: 'collections found',
+      groupsLabel: this.i18n.translate('recommended.collectionsFound'),
     };
   }
 
@@ -1281,7 +1290,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           this.loadingGaps = false;
         },
         error: (err) => {
-          this.errorMessage = err.error?.error || 'Failed to find franchise gaps.';
+          this.errorMessage = err.error?.error || this.i18n.translate('recommended.tvError');
           this.loadingGaps = false;
         }
       });
@@ -1425,6 +1434,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.onResultFilterChange();
   }
 
+  groupDisplayName(name: string, heading = false): string {
+    if (this.mediaType === 'tv' && this.tvProvider === 'tmdb') return name;
+    if (name === this.i18n.translate('discovery.exclusionsOutsideResults')) return name;
+    const title = collectionName(name);
+    return heading ? this.i18n.translate(this.groupSortLabel) + ' · ' + title : title;
+  }
+
   get groupSortLabel(): string {
     if (this.mediaType === 'movie') return 'discovery.sort.collection';
     return this.tvProvider === 'tmdb' ? 'discovery.sort.sourceShow' : 'discovery.sort.franchise';
@@ -1461,9 +1477,23 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       .filter(Boolean).length;
   }
 
+  get seriesFilterCount(): number {
+    return [this.seriesYear, this.seriesGroup, this.resultLibrary].filter(Boolean).length;
+  }
+
+  resetSeriesFilters(): void {
+    this.searchFilter = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
+    this.resultLibrary = '';
+    this.applyFilter();
+  }
+
   resetMovieFilters(): void {
     this.searchFilter = '';
     this.resultLibrary = '';
+    this.seriesYear = '';
+    this.seriesGroup = '';
     this.genreFilter = null;
     this.minRating = 0;
     this.minVoteCount = 0;
@@ -1660,7 +1690,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const ids = [...new Set(candidates.map(gap => gap.id))];
     if (ids.length) {
       this.pendingGroupExclusion = {
-        name: group.name, ids, excluded, context: this.scanContextKey(), library: this.resultLibrary,
+        name: this.groupDisplayName(group.name), ids, excluded, context: this.scanContextKey(), library: this.resultLibrary,
         sharedLibraries: excluded ? [] : this.sharedRestoreLibraries(ids),
       };
     }
@@ -1848,7 +1878,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     const query = this.searchFilter.trim().toLowerCase();
     const matchesSearch = (g: Gap) => !query || g.name.toLowerCase().includes(query)
       || g.groupName.toLowerCase().includes(query);
-    const scoped = this.allGaps.filter(g => matchesLibrary(g) && matchesDate(g));
+    const yearOf = (gap: Gap) => String(gap.year || gap.releaseDate || '').slice(0, 4);
+    if (isTv) {
+      this.seriesYears = [...new Set(this.allGaps.map(yearOf).filter(year => /^\d{4}$/.test(year)))].sort().reverse();
+      this.seriesGroups = [...new Set(this.allGaps.map(g => g.groupName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      if (!this.seriesYears.includes(this.seriesYear)) this.seriesYear = '';
+      if (!this.seriesGroups.includes(this.seriesGroup)) this.seriesGroup = '';
+    }
+    const matchesScope = (g: Gap) => matchesLibrary(g) && (!isTv ||
+      ((!this.seriesYear || yearOf(g) === this.seriesYear) && (!this.seriesGroup || g.groupName === this.seriesGroup)));
+    const scoped = this.allGaps.filter(g => matchesScope(g) && matchesDate(g));
     const exclusions = this.allGaps.filter(g => this.ignoredIds.has(g.id));
     const represented = new Set(exclusions.map(entry => entry.id));
     const useTvdb = isTv && this.tvProvider === 'tvdb';
@@ -1863,7 +1902,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           : `https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/${id}`,
       });
     }
-    const libraryExclusions = exclusions.filter(matchesLibrary);
+    const libraryExclusions = exclusions.filter(matchesScope);
     // Legacy exclusions may have no genre or rating metadata. Keep them restorable.
     const matchesGenre = (g: Gap) => this.genreFilter == null || !!g.genreIds?.includes(this.genreFilter);
     const matchingExclusions = isTv ? libraryExclusions : libraryExclusions.filter(g =>

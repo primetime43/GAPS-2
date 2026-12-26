@@ -1,3 +1,4 @@
+import { collectionName } from '../../i18n/collection-name';
 import { CommonModule } from '@angular/common';
 import { Component, DestroyRef, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -54,7 +55,7 @@ export class AudioAnalysisComponent {
   id = '';
   draft = this.newSettings();
   exclusions: Record<string, string> = {};
-  private lastGrouping = true;
+  private lastGrouping: AudioFilters['grouped'] = true;
   private readonly scanView = this.newView();
   private excludedView = this.newView();
   private itemRules = new Map<string, AudioExclusion[]>();
@@ -97,11 +98,15 @@ export class AudioAnalysisComponent {
   }
 
   get grouped(): boolean {
-    return this.filters.grouped || this.filters.inconsistent;
+    return this.filters.grouped === true || this.filters.inconsistent;
   }
 
-  setGrouped(grouped: boolean): void {
-    if (this.grouped === grouped || this.filters.inconsistent) return;
+  get standaloneOnly(): boolean {
+    return !this.grouped && this.filters.grouped === 'standalone';
+  }
+
+  setGrouped(grouped: AudioFilters['grouped']): void {
+    if (this.filters.grouped === grouped || this.filters.inconsistent) return;
     this.filters.grouped = grouped;
     this.changeFilters();
   }
@@ -131,7 +136,7 @@ export class AudioAnalysisComponent {
   }
 
   collectionNames(item: AudioItem): string {
-    return item.collections.map(collection => collection.name || this.i18n.translate('audio.unnamedCollection')).join(', ');
+    return item.collections.map(collection => collectionName(collection.name || '') || this.i18n.translate('audio.unnamedCollection')).join(', ');
   }
 
   private get view() { return this.showExclusions ? this.excludedView : this.scanView; }
@@ -631,6 +636,7 @@ export class AudioAnalysisComponent {
   }
 
   groupTitle(group: AudioGroup): string {
+    if (group.title && group.exclusion.startsWith('collection/')) return collectionName(group.title);
     return group.title || this.i18n.translate(group.exclusion.startsWith('collection/')
       ? 'audio.unnamedCollection' : 'audio.unknownShow');
   }
@@ -641,6 +647,7 @@ export class AudioAnalysisComponent {
   }
 
   exclusionLabel({ key, label, scope, rows }: AudioExclusion): string {
+    if (scope === 'collection' && label) return collectionName(label);
     if (scope === 'season') {
       const season = key.split('/').at(-1);
       const title = label.replace(/ · (Season \d+|Unknown season)$/, '');
@@ -746,7 +753,7 @@ export class AudioAnalysisComponent {
   }
 
   private emptyResults(): ReturnType<typeof audioResults> {
-    return { groups: [], count: 0, issues: 0, undetermined: 0, collections: 0, standalone: 0 };
+    return { groups: [], count: 0, issues: 0, undetermined: 0, collections: 0 };
   }
 
   private newSettings(profile?: AudioProfile): AudioSettings {

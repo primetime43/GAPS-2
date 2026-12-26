@@ -194,7 +194,7 @@
     </div>
 
     <div *ngIf="mediaType === 'tv' && selectedItem && hasOfficialTvList === false" class="mt-4 mb-3">
-      <p class="text-muted mb-2">No official franchise list exists for {{ selectedItem.name }}.</p>
+      <p class="text-muted mb-2">{{ 'recommended.noFranchiseList' | translate:{ title: selectedItem.name } }}</p>
       <ng-container *ngIf="customTvLists.length; else noCustomLists">
         <label for="custom-tv-list" class="form-label">{{ 'recommended.customTvdbList' | translate }}</label>
         <select id="custom-tv-list" class="form-select dark-select" [ngModel]="selectedTvListId"
@@ -263,7 +263,7 @@
         [groupSortLabel]="resultView === 'table' ? groupSortLabel : null" [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [sortDirection]="sortDirection" (sortDirectionChange)="setResultSortDirection($event)"
         [showRatingLimits]="mediaType === 'movie'" [ratingsAvailable]="mediaType === 'movie'"
-        [inlineFilterCount]="mediaType === 'movie' ? movieFilterCount : null" (resetFilters)="resetMovieFilters()"
+        [inlineFilterCount]="mediaType === 'movie' ? movieFilterCount : seriesFilterCount" (resetFilters)="mediaType === 'movie' ? resetMovieFilters() : resetSeriesFilters()"
         [(ratingSource)]="ratingSource" (ratingSourceChange)="onRatingSourceChange()"
         [imdbState]="mediaType === 'movie' ? imdbRatings : null" (retryImdb)="loadImdbRatings(true)"
         [(minRating)]="minRating" (minRatingChange)="onRatingFilterChange()"
@@ -304,7 +304,23 @@
               </select>
             </div>
           }
-          @if (mediaType === 'movie' && scanMode && resultLibraries.length > 1) {
+          @if (mediaType === 'tv') {
+            <div class="series-group-filter">
+              <label class="form-label small mb-1" for="recSeriesGroup">{{ groupSortLabel | translate }}</label>
+              <select id="recSeriesGroup" class="form-select form-select-sm dark-select" [(ngModel)]="seriesGroup" (ngModelChange)="applyFilter()">
+                <option value="">{{ 'discovery.view.all' | translate }}</option>
+                <option *ngFor="let name of seriesGroups" [value]="name">{{ groupDisplayName(name) }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label small mb-1" for="recSeriesYear">{{ 'common.year' | translate }}</label>
+              <select id="recSeriesYear" class="form-select form-select-sm dark-select" [(ngModel)]="seriesYear" (ngModelChange)="applyFilter()">
+                <option value="">{{ 'discovery.view.all' | translate }}</option>
+                <option *ngFor="let year of seriesYears" [value]="year">{{ year }}</option>
+              </select>
+            </div>
+          }
+          @if ((mediaType === 'tv' || scanMode) && resultLibraries.length > 1) {
             <div class="movie-library">
               <label class="form-label small mb-1" for="recLibrary">{{ 'common.library' | translate }}</label>
               <select id="recLibrary" class="form-select form-select-sm dark-select result-library"
@@ -316,14 +332,6 @@
           }
         </ng-container>
       </app-discovery-header>
-
-      <div *ngIf="mediaType === 'tv' && resultLibraries.length > 1" class="mb-3">
-        <select class="form-select form-select-sm dark-select result-library" data-bs-theme="dark"
-          [attr.aria-label]="'recommended.filterByLibrary' | translate" [(ngModel)]="resultLibrary" (ngModelChange)="applyFilter()">
-          <option value="">{{ 'recommended.resultLibraries' | translate }}</option>
-          <option *ngFor="let name of resultLibraries" [value]="name">{{ name }}</option>
-        </select>
-      </div>
 
       <!-- Cross-check other libraries (movies, single lookup) -->
       <div *ngIf="mediaType === 'movie' && selectedItem && libraries.length > 1" class="pref-card mb-3 p-3">
@@ -414,20 +422,20 @@
           type="button"
           class="btn btn-sm btn-outline-warning collection-ignore-btn"
           [disabled]="groupExclusionSaving"
-          [attr.aria-label]="tableView ? ('recommended.ignoreAllHelp' | translate:{ name: group.name }) : null"
-          [title]="'recommended.ignoreAllHelp' | translate:{ name: group.name }"
+          [attr.aria-label]="tableView ? ('recommended.ignoreAllHelp' | translate:{ name: groupDisplayName(group.name) }) : null"
+          [title]="'recommended.ignoreAllHelp' | translate:{ name: groupDisplayName(group.name) }"
           (click)="ignoreCollection(group, $event)">
-          {{ (globalTableSort ? groupActionLabel : 'recommended.ignoreAll') | translate }}
+          {{ ((globalTableSort || mediaType === 'movie' || tvProvider === 'tvdb') ? groupActionLabel : 'recommended.ignoreAll') | translate }}
         </button>
         <button
           *ngIf="showExclusions && !collectionHasUnignoredGaps(group)"
           type="button"
           class="btn btn-sm btn-outline-secondary collection-ignore-btn"
           [disabled]="groupExclusionSaving"
-          [attr.aria-label]="tableView ? ('recommended.unignoreAllHelp' | translate:{ name: group.name }) : null"
-          [title]="'recommended.unignoreAllHelp' | translate:{ name: group.name }"
+          [attr.aria-label]="tableView ? ('recommended.unignoreAllHelp' | translate:{ name: groupDisplayName(group.name) }) : null"
+          [title]="'recommended.unignoreAllHelp' | translate:{ name: groupDisplayName(group.name) }"
           (click)="unignoreCollection(group, $event)">
-          {{ (globalTableSort ? groupActionLabel : 'recommended.unignoreAll') | translate }}
+          {{ ((globalTableSort || mediaType === 'movie' || tvProvider === 'tvdb') ? groupActionLabel : 'recommended.unignoreAll') | translate }}
         </button>
       </ng-template>
 
@@ -437,7 +445,7 @@
         @let countLabel = showMissingCount
           ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
           : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
-        @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: group.name };
+        @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
         <div class="collection-heading" [class.mb-2]="resultView === 'cards'">
           <h6 class="collection-name mb-0" [class.collection-table-heading]="resultView === 'table'">
             @if (tableView) {
@@ -445,11 +453,11 @@
                 [attr.aria-controls]="'result-table-' + groupIndex" [attr.aria-label]="groupAction"
                 [attr.aria-describedby]="'result-table-count-' + groupIndex" (click)="toggleGroup(group)">
                 <span class="result-stack-chevron" aria-hidden="true"></span>
-                <span class="collection-table-title">{{ group.name }}</span>
+                <span class="collection-table-title">{{ groupDisplayName(group.name, true) }}</span>
                 <span class="collection-table-count" [id]="'result-table-count-' + groupIndex">{{ countLabel }}</span>
               </button>
             } @else {
-              {{ group.name }}
+              {{ groupDisplayName(group.name, true) }}
             }
           </h6>
           <ng-container *ngTemplateOutlet="collectionActions; context: { $implicit: group }"></ng-container>
@@ -500,7 +508,7 @@
                   <th scope="row" class="result-row-title">
                     <a [href]="gap.externalUrl" target="_blank" rel="noopener noreferrer" class="table-movie-link">{{ gap.name }}</a>
                     @if (globalTableSort) {
-                      <div class="result-group-name collection-table-title">{{ group.name }}</div>
+                      <div class="result-group-name collection-table-title">{{ groupDisplayName(group.name, true) }}</div>
                     }
                     @if (mediaType === 'tv') {
                       <small class="result-libraries">
@@ -544,7 +552,7 @@
           @let countLabel = showMissingCount
             ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
             : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
-          @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: group.name };
+          @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
           @if (groupOpen) {
             <ng-container *ngTemplateOutlet="groupHeading; context: { $implicit: group, index: groupIndex }"></ng-container>
           }
@@ -567,7 +575,7 @@
               <span class="result-stack-chevron" aria-hidden="true"></span>
             </button>
             @if (!groupOpen) {
-              <h6 class="collection-name result-stack-title" [title]="group.name">{{ group.name }}</h6>
+              <h6 class="collection-name result-stack-title" [title]="groupDisplayName(group.name, true)">{{ groupDisplayName(group.name, true) }}</h6>
               <div class="result-stack-footer">
                 <span class="result-stack-count" [id]="'result-stack-count-' + groupIndex">{{ countLabel }}</span>
                 <ng-container *ngTemplateOutlet="collectionActions; context: { $implicit: group }"></ng-container>

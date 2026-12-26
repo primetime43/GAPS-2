@@ -227,7 +227,7 @@
 .movie-library .result-library { width: 100%; }
 
 @media (max-width: 575.98px) {
-  .movie-library { grid-column: 1 / -1; }
+  .series-group-filter, .movie-library { grid-column: 1 / -1; }
 }
 
 .collection-heading {

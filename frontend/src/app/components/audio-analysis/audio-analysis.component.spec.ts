@@ -90,7 +90,8 @@ describe('Audio Languages collection results', () => {
       seriesId: null, seriesTitle: null, season: null, episode: null, collections: [{ id: 'saga', name: 'Saga' }],
       languages: ['en'], missing: ['fr'], unknown: null, status: 'issues', missingPreferred: true, belowMinimum: false };
     const rows = [first, { ...first, id: '2', title: 'Second', library: 'Animation', year: 2021 },
-      ...Array.from({ length: 51 }, (_, n) => ({ ...first, id: 'm' + n, title: 'Movie ' + n, collections: [] }))];
+      ...Array.from({ length: 51 }, (_, n) => ({ ...first, id: 'm' + n, title: 'Movie ' + n,
+        collections: [{ id: 'c' + n, name: 'Movie collection ' + n }] }))];
     const exclude = jasmine.createSpy('exclude').and.returnValues(throwError(() => ({})),
       of({ 'item/1': 'First', 'item/old': 'Legacy' }), of({ 'item/1': 'First' }));
     const exportRows = jasmine.createSpy('exportRows').and.resolveTo();
@@ -214,7 +215,7 @@ describe('Audio Languages collection results', () => {
       clickGrouping('.audio-fold');
       expect(page.querySelectorAll('.audio-item').length).toBe(2);
       clickGrouping('.audio-grouping button:last-child');
-      expect(page.querySelector('.audio-membership')?.textContent).toContain('Example Collection');
+      expect(page.querySelector('.audio-membership')?.textContent).toContain('Collection · Example');
       expect(page.querySelector('.audio-fold')).toBeNull();
       expect(fixture.componentInstance.rangeLabel).toBe('audio.movieRange');
       expect(fixture.componentInstance.advancedFilterCount).toBe(0);

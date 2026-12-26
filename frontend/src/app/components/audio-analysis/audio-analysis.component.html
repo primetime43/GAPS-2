@@ -578,8 +578,14 @@
                     [attr.aria-pressed]="grouped" (click)="setGrouped(true)">
               {{ (collection ? 'audio.groupByCollection' : 'audio.byShow') | translate }}
             </button>
-            <button type="button" class="btn" [class.btn-primary]="!grouped" [class.btn-outline-secondary]="grouped"
-                    [attr.aria-pressed]="!grouped" [disabled]="filters.inconsistent" (click)="setGrouped(false)">
+            @if (collection) {
+              <button type="button" class="btn" [class.btn-primary]="standaloneOnly" [class.btn-outline-secondary]="!standaloneOnly"
+                      [attr.aria-pressed]="standaloneOnly" [disabled]="filters.inconsistent" (click)="setGrouped('standalone')">
+                {{ 'audio.outsideCollection' | translate }}
+              </button>
+            }
+            <button type="button" class="btn" [class.btn-primary]="!grouped && !standaloneOnly" [class.btn-outline-secondary]="grouped || standaloneOnly"
+                    [attr.aria-pressed]="!grouped && !standaloneOnly" [disabled]="filters.inconsistent" (click)="setGrouped(false)">
               {{ (collection ? 'audio.byMovie' : 'audio.byEpisode') | translate }}
             </button>
           </div>
@@ -602,7 +608,6 @@
               {{ resultCountKey(previous.settings.kind, results.count) | translate:{ count: results.count } }}
               @if (collection && grouped && results.collections) {
                 · {{ (results.collections === 1 ? 'audio.oneCollection' : 'audio.manyCollections') | translate:{ count: results.collections } }}
-                @if (results.standalone) { · {{ results.standalone }} {{ 'audio.outsideCollection' | translate | lowercase }} }
               }
               · {{ 'audio.issueCount' | translate:{ count: results.issues } }}
               · {{ 'audio.undeterminedCount' | translate:{ count: results.undetermined } }}
@@ -755,11 +760,15 @@
             }
             <span class="audio-item-info">
               <span class="text-muted small">
-                {{ (collection ? 'audio.collection' : 'audio.show') | translate }}
-                @if (display === 'cards') { · {{ group.library }} }
+                @if (collection) {
+                  {{ group.library }}
+                } @else {
+                  {{ 'audio.show' | translate }}
+                  @if (display === 'cards') { · {{ group.library }} }
+                }
                 @if (group.year) { · {{ group.year }} }
               </span>
-              <strong>{{ groupTitle(group) }} <span class="audio-chevron d-inline-block" aria-hidden="true"></span></strong>
+              <strong>@if (collection) { {{ 'audio.collectionLabel' | translate }} · }{{ groupTitle(group) }} <span class="audio-chevron d-inline-block" aria-hidden="true"></span></strong>
             </span>
           </button>
         </ng-template>
@@ -828,6 +837,7 @@
                         {{ resultCountKey('tv', season.rows.length) | translate:{ count: season.rows.length } }}
                       }
                     </span>
+                    <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: season.status }"></ng-container>
                   </button>
                   <ng-container [ngTemplateOutlet]="serverLink" [ngTemplateOutletContext]="{ $implicit: season.webUrl }"></ng-container>
                 </th>
@@ -919,7 +929,7 @@
                             <button type="button" class="audio-group-toggle" [attr.aria-expanded]="expanded"
                                     [attr.aria-controls]="'audio-movies-' + index" (click)="toggleCollection(group.key)">
                               <span class="audio-chevron" aria-hidden="true"></span>
-                              <strong>{{ groupTitle(group) }} — {{ 'audio.collectionLabel' | translate }}</strong>
+                              <strong>{{ 'audio.collectionLabel' | translate }} · {{ groupTitle(group) }}</strong>
                               <small class="text-muted">
                                 {{ resultCountKey('movie', group.count) | translate:{ count: group.count } }}
                                 @if (group.libraries.length > 1) { · {{ 'audio.libraryCount' | translate:{ count: group.libraries.length } }} }

@@ -1,3 +1,4 @@
+import { ExportService } from '../../services/export.service';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -50,6 +51,22 @@ describe('TV completeness', () => {
         }) } },
       ],
     });
+  });
+
+  it('sorts series globally and exports the filtered episodes even when collapsed', async () => {
+    const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
+    component.status = status;
+    component.options.sort = 'year';
+    component.options.descending = true;
+    expect(component.visibleShows.map(show => show.year)).toEqual([2021, 2020]);
+    component.options.year = '2020';
+    const write = spyOn(TestBed.inject(ExportService), 'exportRows').and.resolveTo();
+    await component.exportResults('csv');
+    expect(write.calls.mostRecent().args[0]).toEqual([
+      jasmine.objectContaining({ Show: 'First Show', Episode: 'S02E03', Status: 'Missing' }),
+    ]);
+    component.resetFilters();
+    expect(component.visibleShows.length).toBe(2);
   });
 
   afterEach(() => localStorage.removeItem(includeSpecialsKey));

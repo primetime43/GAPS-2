@@ -21,6 +21,19 @@ function result(rows: AudioItem[], kind: 'movie' | 'tv' = 'movie'): AudioResult 
 }
 
 describe('Audio analysis result filters', () => {
+  it('only includes standalone movies in the per-movie view, including exclusions', () => {
+    const scan = result([item({}), item({ id: '2', title: 'Spotlight', collections: [] })]);
+    const entries = audioExclusions(scan, { 'item/2': 'Spotlight' }, 'movie');
+    for (const grouped of [true, 'standalone', false] as const) {
+      const filters = { ...DEFAULT_AUDIO_FILTERS, grouped };
+      const results = audioResults(scan, filters, {});
+      expect(results.count).toBe(grouped ? 1 : 2);
+      expect(results.groups.length).toBe(grouped ? 1 : 2);
+      expect(audioResults(scan, { ...filters, query: 'Spotlight' }, {}).count).toBe(grouped === true ? 0 : 1);
+      expect(excludedAudio(scan, entries, filters, 'title', 'asc').results.count).toBe(grouped === true ? 0 : 1);
+    }
+  });
+
   it('lists episodes independently, searches by show and retains inherited exclusions', () => {
     const show = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
     const scan = result([
@@ -58,6 +71,7 @@ describe('Audio analysis result filters', () => {
     }));
     expect(view(mixed, 'Archived').results.groups.map(group => group.library)).toEqual(['Archive']);
     expect(view(individual).results.groups[0].seasons.map(season => season.number)).toEqual([1]);
+    expect(view(individual).results.groups[0].seasons[0].status).toBe('issues');
     expect(view(individual).results.count).toBe(2);
     expect(view({ ...mixed, 'show/bb': 'Breaking Bad' }).results.count).toBe(4);
     expect(view(mixed, 'Breaking Bad').results.count).toBe(4);
@@ -123,6 +137,8 @@ describe('Audio analysis result filters', () => {
       item({ ...series, id: '3', title: 'Unspecified', season: 2, episode: 1,
         languages: [], unknown: 'unspecified', status: 'undetermined' }),
     ], 'tv');
+    expect(audioResults(scan, DEFAULT_AUDIO_FILTERS, {}).groups[0].seasons.map(season => season.status))
+      .toEqual(['issues', 'undetermined']);
     const filters = { ...DEFAULT_AUDIO_FILTERS, missingPreferred: true };
     expect(audioResults(scan, filters, {}).groups[0].seasons.map(season => season.number)).toEqual([1]);
     expect(audioResults(scan, { ...filters, view: 'all' }, {}).count).toBe(3);

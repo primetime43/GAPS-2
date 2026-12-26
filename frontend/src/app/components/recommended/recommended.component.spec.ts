@@ -816,7 +816,7 @@ describe('RecommendedComponent', () => {
     expect(page.querySelector('.result-table')?.textContent).toContain('TV show');
     expect(page.querySelector('.result-table')?.textContent).toContain('Aired show');
     expect(page.querySelector('.result-table')?.textContent).not.toContain('Unaired show');
-    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Exclude all');
+    expect(page.querySelector('.collection-ignore-btn')?.textContent?.trim()).toBe('Exclude franchise');
     expect([component.tvResultCount, component.ownedCount, component.missingCount]).toEqual([2, 1, 1]);
 
     component.resultLibrary = 'Archive';
@@ -877,7 +877,7 @@ describe('RecommendedComponent', () => {
     expect(table.querySelector('.result-row-title').textContent).toContain('Aliens');
     expect(table.querySelector('.result-row-year').textContent).toContain('1986');
     expect(table.querySelector('.result-row-status').textContent).toContain('Manquants');
-    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Tout exclure');
+    expect(fixture.nativeElement.querySelector('.collection-ignore-btn').textContent.trim()).toBe('Exclure la collection');
     TestBed.inject(I18nService).use('en');
   });
 
@@ -971,9 +971,9 @@ describe('RecommendedComponent', () => {
     expect(page.querySelector('.result-card-grid')).toBeNull();
     expect(stacks[1].querySelectorAll('.result-stack-cover').length).toBe(2);
     const tile = stacks[1].closest('.collection-stack-tile')!;
-    expect(tile.querySelector('.result-stack-title')?.textContent).toBe('Multiple results');
+    expect(tile.querySelector('.result-stack-title')?.textContent).toBe('Collection · Multiple results');
     expect(tile.querySelector('.result-stack-footer')?.textContent).toContain('2 titles');
-    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Exclude all');
+    expect(tile.querySelector('.result-stack-footer .collection-ignore-btn')?.textContent?.trim()).toBe('Exclude collection');
     const ignoreCollection = spyOn(component, 'ignoreCollection');
     tile.querySelector<HTMLButtonElement>('.result-stack-footer .collection-ignore-btn')!.click();
     expect(ignoreCollection).toHaveBeenCalled();
@@ -1018,6 +1018,29 @@ describe('RecommendedComponent', () => {
   });
 
   for (const provider of ['movie', 'tvdb', 'tmdb'] as const) {
+    if (provider !== 'movie') {
+      it(`filters ${provider} by year and group across both tabs`, () => {
+        component.setMediaType('tv', false);
+        component.tvProvider = provider;
+        component.allGaps = [
+          gap({ id: 1, groupName: 'A', year: '2015' }),
+          gap({ id: 2, groupName: 'A', year: '2016' }),
+          gap({ id: 3, groupName: 'B', year: '2015' }),
+          gap({ id: 4, groupName: 'A', year: '2015' }),
+        ];
+        component.ignoredIds = new Set([4]);
+        component.seriesGroup = 'A';
+        component.seriesYear = '2015';
+        component.setView('all');
+        expect(component.tvResultCount).toBe(1);
+        expect(component.exclusionCount).toBe(1);
+        component.displayExclusions();
+        expect(component.filteredGroups[0].gaps[0].id).toBe(4);
+        component.resetSeriesFilters();
+        expect(component.tvResultCount).toBe(3);
+      });
+    }
+
     it(`filters ${provider} exclusions by library while preserving shared and historical titles`, () => {
       if (provider !== 'movie') {
         component.setMediaType('tv', false);
@@ -1306,7 +1329,7 @@ describe('RecommendedComponent', () => {
     expect(page.querySelectorAll('.result-row-actions .collection-ignore-btn').length).toBe(3);
     expect(page.querySelector('.result-row-actions .collection-ignore-btn')?.textContent?.trim()).toBe('Exclude collection');
     expect(page.querySelector('.result-row-title button')).toBeNull();
-    expect(Array.from(page.querySelectorAll('.collection-table-title'), title => title.textContent)).toEqual(['A', 'B', 'A']);
+    expect(Array.from(page.querySelectorAll('.collection-table-title'), title => title.textContent)).toEqual(['Collection · A', 'Collection · B', 'Collection · A']);
 
     component.sortDirection = 'desc';
     component.onResultFilterChange();

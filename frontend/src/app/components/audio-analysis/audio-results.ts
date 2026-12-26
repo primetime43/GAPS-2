@@ -11,7 +11,7 @@ export interface AudioFilters {
   languageCount: number | null;
   unknown: boolean;
   inconsistent: boolean;
-  grouped: boolean;
+  grouped: boolean | 'standalone';
   view: 'matching' | 'all' | 'compliant' | 'issues' | 'undetermined';
 }
 
@@ -41,7 +41,7 @@ export interface AudioGroup {
   inconsistent: boolean;
   rows: AudioItem[];
   collectionRows: AudioItem[];
-  seasons: { key: string; number: number | null; webUrl: string | null; rows: AudioItem[] }[];
+  seasons: { key: string; number: number | null; status: AudioCompliance; webUrl: string | null; rows: AudioItem[] }[];
 }
 
 export type AudioSort = 'title' | 'library' | 'year' | 'issues';
@@ -120,15 +120,17 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
   const groups = new Map<string, AudioGroup>();
   const items = new Map<string, AudioItem[]>();
   const query = filters.query.trim().toLocaleLowerCase();
-  const grouped = filters.grouped || filters.inconsistent;
+  const grouped = filters.grouped === true || filters.inconsistent;
+  const standaloneOnly = result.settings.kind === 'movie' && !grouped && filters.grouped === 'standalone';
   for (const item of result.rows) {
+    if (standaloneOnly && item.collections.length) continue;
     if (Object.hasOwn(exclusions, itemKey(item))) continue;
     const series = item.seriesId ? `show/${item.seriesId}` : '';
     if (series && (Object.hasOwn(exclusions, series) || Object.hasOwn(exclusions, seasonKey(series, item)))) continue;
     if (item.collections.some(collection => Object.hasOwn(exclusions, `collection/${collection.id}`))) continue;
     const memberships = grouped && result.settings.kind === 'tv'
       ? [{ key: series || itemKey(item), title: item.seriesTitle || '', poster: item.posterUrl }]
-      : grouped && item.collections.length
+      : grouped
         ? item.collections.map(collection => ({
           key: `collection/${collection.id}`, title: collection.name, poster: collection.posterUrl ?? null,
         }))
@@ -201,11 +203,20 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
       visible.set(audioItemIdentity(item), item);
       if (result.settings.kind !== 'tv') continue;
       if (!seasons.has(item.season)) seasons.set(item.season, {
-        key: seasonKey(group.exclusion, item), number: item.season, webUrl: null, rows: [],
+        key: seasonKey(group.exclusion, item), number: item.season, status: 'compliant', webUrl: null, rows: [],
       });
       const season = seasons.get(item.season)!;
       season.webUrl ??= item.seasonWebUrl ?? null;
       season.rows.push(item);
+    }
+    // Like the show badge, keep the season diagnostic stable when filtering episodes.
+    if (seasons.size) {
+      for (const item of all) {
+        const season = seasons.get(item.season);
+        if (season && (season.status === 'compliant' || item.status === 'issues')) {
+          season.status = item.status;
+        }
+      }
     }
     group.seasons = [...seasons.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
     for (const season of group.seasons) {
@@ -218,7 +229,6 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
   return {
     groups: displayedGroups,
     collections: displayedGroups.filter(group => group.exclusion.startsWith('collection/')).length,
-    standalone: displayed.filter(item => !item.collections.length && !item.seriesId).length,
     count: displayed.length,
     issues: displayed.filter(item => item.status === 'issues').length,
     undetermined: displayed.filter(item => item.status === 'undetermined').length,
@@ -257,7 +267,7 @@ export function excludedAudio(result: AudioResult, entries: AudioExclusion[], fi
     }
   }
   const query = filters.query.trim().toLocaleLowerCase();
-  if (!filters.library && !filters.available && !filters.missing && !filters.missingPreferred &&
+  if (filters.grouped !== 'standalone' && !filters.library && !filters.available && !filters.missing && !filters.missingPreferred &&
       !filters.monolingual && !filters.multilingualWithoutPreferred && filters.languageCount === null &&
       !filters.inconsistent && !filters.unknown && (filters.view === 'matching' || filters.view === 'all')) {
     for (const entry of entries) {
