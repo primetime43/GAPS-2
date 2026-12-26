@@ -251,7 +251,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   setResultView(view: ResultView): void {
     this.resultView = view;
-    this.resultTablePage = this.exclusionTablePage = 1;
     try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 

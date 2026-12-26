@@ -1658,7 +1658,13 @@ describe('RecommendedComponent', () => {
     component.displayExclusions();
     expect(component.tablePage).toBe(1);
     component.tablePage = 2;
+    component.setResultView('cards');
+    component.setResultView('table');
+    expect(component.tablePage).toBe(2);
     component.setView('all');
+    expect(component.tablePage).toBe(2);
+    component.setResultView('cards');
+    component.setResultView('table');
     expect(component.tablePage).toBe(2);
     component.displayExclusions();
     expect(component.tablePage).toBe(2);
