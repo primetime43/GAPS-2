@@ -44,17 +44,17 @@
               <path [attr.d]="item.path" [attr.stroke]="item.color" fill="none" stroke-width="2.5" />
               <circle *ngFor="let point of item.points" [attr.cx]="point.x" [attr.cy]="point.y" r="4"
                 [attr.fill]="item.color" tabindex="0" role="img"
-                [attr.aria-label]="item.label + ': ' + (point.run.timestamp | date:'medium') + ', ' + point.run.missing + ' missing'"
+                [attr.aria-label]="item.label + ': ' + (point.run.timestamp | date:dateFormat) + ', ' + point.run.missing + ' missing'"
                 (mouseenter)="activePoint = {label: item.label, run: point.run}" (mouseleave)="activePoint = null"
                 (focus)="activePoint = {label: item.label, run: point.run}" (blur)="activePoint = null">
-                <title>{{ item.label }} · {{ point.run.timestamp | date:'medium' }} · {{ point.run.missing | number }} missing</title>
+                <title>{{ item.label }} · {{ point.run.timestamp | date:dateFormat }} · {{ point.run.missing | number }} missing</title>
               </circle>
             </g>
             <text *ngFor="let tick of xTicks" [attr.x]="tick.x" y="267" text-anchor="middle">{{ tick.time | date:'MMM d, y' }}</text>
           </svg>
         </div>
         <p class="point-detail small mb-2" aria-live="polite">
-          <ng-container *ngIf="activePoint; else chartHint">{{ activePoint.label }} · {{ activePoint.run.timestamp | date:'medium' }} · <strong>{{ activePoint.run.missing | number }} missing</strong></ng-container>
+          <ng-container *ngIf="activePoint; else chartHint">{{ activePoint.label }} · {{ activePoint.run.timestamp | date:dateFormat }} · <strong>{{ activePoint.run.missing | number }} missing</strong></ng-container>
           <ng-template #chartHint><span class="text-muted">{{ 'scheduleHistory.chartHint' | translate }}</span></ng-template>
         </p>
         <ul class="trend-legend">
@@ -73,11 +73,11 @@
         <thead><tr><th scope="col">{{ 'scanHistory.when' | translate }}</th><th scope="col">{{ 'scanHistory.type' | translate }}</th><th scope="col">{{ 'common.status' | translate }}</th><th scope="col">{{ 'common.library' | translate }}</th><th scope="col">{{ 'scheduleHistory.result' | translate }}</th></tr></thead>
         <tbody>
           <tr *ngFor="let run of pageRows">
-            <td>{{ run.timestamp | date:'medium' }}</td>
-            <td>{{ labels[run.mediaType || 'movie'] }}</td>
-            <td><span class="badge text-wrap" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped' || run.status === 'partial'" [class.text-dark]="run.status === 'partial'" [class.bg-danger]="run.status === 'error'">{{ run.status === 'partial' ? ('dashboard.completedWithWarnings' | translate) : run.status }}</span></td>
-            <td>{{ run.library || '—' }}<small *ngIf="run.source || run.server" class="d-block text-muted">{{ run.source }}<ng-container *ngIf="run.server"> · {{ run.server }}</ng-container></small></td>
-            <td>
+            <td><span class="history-label" aria-hidden="true">{{ 'scanHistory.when' | translate }}</span>{{ run.timestamp | date:dateFormat }}</td>
+            <td><span class="history-label" aria-hidden="true">{{ 'scanHistory.type' | translate }}</span>{{ ('schedule.type.' + (run.mediaType || 'movie')) | translate }}</td>
+            <td><span class="history-label" aria-hidden="true">{{ 'common.status' | translate }}</span><span class="badge text-wrap" [class.bg-success]="run.status === 'success'" [class.bg-warning]="run.status === 'skipped' || run.status === 'partial'" [class.text-dark]="run.status === 'partial'" [class.bg-danger]="run.status === 'error'">{{ run.status === 'partial' ? ('dashboard.completedWithWarnings' | translate) : run.status }}</span></td>
+            <td><span class="history-label" aria-hidden="true">{{ 'common.library' | translate }}</span>{{ run.library || '—' }}<small *ngIf="run.source || run.server" class="d-block text-muted">{{ run.source }}<ng-container *ngIf="run.server"> · {{ run.server }}</ng-container></small></td>
+            <td><span class="history-label" aria-hidden="true">{{ 'scheduleHistory.result' | translate }}</span>
               <ng-container *ngIf="run.status === 'success' || run.status === 'partial'">
                 <app-episode-run-summary *ngIf="run.mediaType === 'episodes'; else titleGaps" [run]="run" />
                 <ng-template #titleGaps>{{ run.missing ?? '—' }} missing across {{ run.collections }} {{ run.mediaType === 'tv' ? 'franchise(s)' : 'collection(s)' }}</ng-template>
