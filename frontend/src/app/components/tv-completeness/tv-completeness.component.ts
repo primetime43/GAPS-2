@@ -46,7 +46,7 @@ export class TvCompletenessComponent implements OnInit {
   scanning = false;
   saving = false;
   error = '';
-  private readonly i18n = inject(I18nService);
+  readonly i18n = inject(I18nService);
   private readonly exporter = inject(ExportService);
   filtersOpen = false;
   readonly resultOptions = { year: '', sort: 'default', descending: false };

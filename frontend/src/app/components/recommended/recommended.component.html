@@ -46,7 +46,7 @@
   <div *ngIf="!loading && !hasServer" class="text-center mt-4">
     <h4 class="text-muted">{{ 'common.noActiveServer' | translate }}</h4>
     <p class="text-muted">
-      Configure a media server first.
+      {{ 'common.configureServerFirst' | translate }}
       <a [routerLink]="['/settings']" class="activeLink">{{ 'common.settingsLink' | translate }}</a>
     </p>
   </div>
@@ -85,7 +85,7 @@
         <div class="scan-details d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div class="scan-help" role="status">
             <ng-container *ngIf="hasCompletedScan; else notScanned">
-              <span *ngIf="lastCheckedAt; else checkedWithoutDate">Last checked {{ lastCheckedAt | date:'medium' }}</span>
+              <span *ngIf="lastCheckedAt; else checkedWithoutDate">{{ 'tvCompleteness.lastChecked' | translate }} {{ lastCheckedAt | date:'medium':undefined:i18n.language }}</span>
               <ng-template #checkedWithoutDate>{{ 'recommended.previousScanAvailable' | translate }}</ng-template>
               <span *ngIf="lastCheckedLibraries.length"> · {{ lastCheckedLibraries.join(', ') }}</span>
             </ng-container>
@@ -97,7 +97,7 @@
                   (click)="showAdvanced = !showAdvanced"
                   [attr.aria-expanded]="showAdvanced" aria-controls="scan-options">
             <span class="advanced-caret" [class.open]="showAdvanced">▸</span>
-            Scan options
+            {{ 'recommended.scanOptions' | translate }}
           </button>
         </div>
 
@@ -116,29 +116,29 @@
     <!-- Loading items -->
     <div *ngIf="loadingItems" class="text-center mt-4">
       <div class="spinner"></div>
-      <p class="text-muted mt-2">Loading library {{ mediaType === 'tv' ? 'shows' : 'movies' }}...</p>
+      <p class="text-muted mt-2">{{ (mediaType === 'tv' ? 'recommended.loadingLibraryShows' : 'recommended.loadingLibraryMovies') | translate }}</p>
     </div>
 
     <!-- Error -->
     <div *ngIf="errorMessage" class="alert alert-danger mt-3">
       {{ errorMessage }}
-      <a *ngIf="errorMessage.includes('Settings')" [routerLink]="['/settings']" class="alert-link ms-1">{{ 'common.settingsLink' | translate }}</a>
+      <a *ngIf="showSettingsLink" [routerLink]="['/settings']" class="alert-link ms-1">{{ 'common.settingsLink' | translate }}</a>
     </div>
     <div *ngIf="scanWarning as warning" class="alert alert-warning mt-3" role="status">{{ warning }}</div>
 
     <!-- Viewing a saved scan reopened from Scan History -->
     <div *ngIf="savedScanInfo" class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
       <span>
-        Viewing a saved scan from <strong>{{ savedScanInfo.timestamp | date:'medium' }}</strong>
+        {{ 'recommended.savedScanFrom' | translate }} <strong>{{ savedScanInfo.timestamp | date:'medium':undefined:i18n.language }}</strong>
         <span *ngIf="savedScanInfo.libraries.length"> · {{ savedScanInfo.libraries.join(', ') }}</span>.
-        Posters and ratings are loaded from cache where available. Scan again for live results.
+        {{ 'recommended.savedScanCache' | translate }}
       </span>
-      <a [routerLink]="['/scan-history']" class="alert-link">&lsaquo; Back to Scan History</a>
+      <a [routerLink]="['/scan-history']" class="alert-link">&lsaquo; {{ 'recommended.backToHistory' | translate }}</a>
     </div>
 
     <!-- Item picker -->
     <div *ngIf="!loadingItems && !loadingGaps && !scanMode && !selectedItem && !items.length && (hasCompletedScan || (selectedLibraries.length && !errorMessage))" class="text-muted my-4">
-      <p *ngIf="selectedLibraries.length && !errorMessage">No {{ mediaType === 'tv' ? 'shows' : 'movies' }} loaded from these libraries. You can still scan to check for changes.</p>
+      <p *ngIf="selectedLibraries.length && !errorMessage">{{ (mediaType === 'tv' ? 'recommended.emptyLibraryShows' : 'recommended.emptyLibraryMovies') | translate }}</p>
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
     <button *ngIf="!loadingGaps && !showExclusions && !allGaps.length && ignoredIds.size" type="button"
@@ -186,11 +186,11 @@
       <p *ngIf="!filteredItems.length" class="text-muted">{{ 'recommended.noTitlesMatch' | translate }}</p>
       <div *ngIf="totalPages > 1" class="pagination-controls mt-3 d-flex align-items-center justify-content-center gap-3">
         <button class="btn btn-sm btn-outline-light" [disabled]="currentPage === 1" (click)="onPageChange(-1)">
-          &larr; Prev
+          &larr; {{ 'common.previous' | translate }}
         </button>
-        <span class="text-muted">Page {{ currentPage }} of {{ totalPages }}</span>
+        <span class="text-muted">{{ 'common.page' | translate }} {{ currentPage }} {{ 'common.of' | translate }} {{ totalPages }}</span>
         <button class="btn btn-sm btn-outline-light" [disabled]="currentPage === totalPages" (click)="onPageChange(1)">
-          Next &rarr;
+          {{ 'common.next' | translate }} &rarr;
         </button>
       </div>
     </div>
@@ -229,7 +229,7 @@
             <div class="progress-bar-fill" [style.width.%]="scanProgress.percent"></div>
           </div>
           <p class="text-muted mt-2 current-movie" *ngIf="scanProgress.currentLabel">
-            Checking: {{ scanProgress.currentLabel }}
+            {{ 'recommended.checkingTitle' | translate }} {{ scanProgress.currentLabel }}
           </p>
         </div>
         <div *ngIf="!scanProgress" class="text-center">
@@ -240,7 +240,7 @@
           {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
         </div>
         <div *ngIf="incrementalActive" class="fresh-scan-notice mt-2">
-          Quick update — only checking movies added since the last scan.
+          {{ 'recommended.quickUpdateProgress' | translate }}
         </div>
         <div class="text-center mt-3">
           <button class="btn btn-outline-danger btn-sm" (click)="stopScan()">{{ 'recommended.stopScan' | translate }}</button>
@@ -249,7 +249,7 @@
     </div>
 
     <p *ngIf="mediaType === 'movie' && !ratingFilterComplete && !loadingGaps && (scanMode || selectedItem)" class="text-muted small">
-      This older scan may have excluded titles by rating. Run {{ savedScanInfo ? 'a Full Rescan' : 'Check for New Gaps' }} once to include them; after that, rating filters update instantly.
+      {{ 'recommended.legacyRatingFilter' | translate:{ action: ((savedScanInfo ? 'recommended.fullRescan' : 'recommended.checkNewGaps') | translate) } }}
     </p>
 
     <!-- Gaps results -->
@@ -382,11 +382,11 @@
 
       <ng-template #resultRatings let-gap>
         <div class="card-ratings" *ngIf="(showImdbRatings && gap.imdbRating) || (mediaType === 'movie' && showTmdbRatings && gap.tmdbRating)">
-          <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="(gap.imdbVotes | number) + ' votes on IMDb'">
+          <span *ngIf="showImdbRatings && gap.imdbRating" class="rating-chip imdb" [title]="'recommended.votesOn' | translate:{ count: (gap.imdbVotes | number), source: 'IMDb' }">
             <img class="rating-logo" src="assets/images/imdb-logo.svg" alt="IMDb"> {{ gap.imdbRating | number:'1.1-1' }}
             <span class="rating-votes">({{ gap.imdbVotes | compactNumber }})</span>
           </span>
-          <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="(gap.tmdbVotes | number) + ' votes on TMDB'">
+          <span *ngIf="mediaType === 'movie' && showTmdbRatings && gap.tmdbRating" class="rating-chip tmdb" [title]="'recommended.votesOn' | translate:{ count: (gap.tmdbVotes | number), source: 'TMDB' }">
             <img class="rating-logo" src="assets/images/tmdb-logo.svg" alt="TMDB"> {{ gap.tmdbRating | number:'1.1-1' }}
             <span class="rating-votes">({{ gap.tmdbVotes | compactNumber }})</span>
           </span>

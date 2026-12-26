@@ -454,7 +454,17 @@ describe('RecommendedComponent', () => {
     expect(component.scanMode).toBeTrue();
     expect(component.canQuickUpdate).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Last checked');
+    expect(fixture.nativeElement.textContent).toContain('Scan options');
     expect(fixture.nativeElement.textContent).toContain('No gaps found');
+
+    TestBed.inject(I18nService).use('fr');
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Options d’analyse');
+    expect(text).toContain('Dernière vérification');
+    expect(text).toContain('sept.');
+    expect(text).not.toContain('Last checked');
+    expect(text).not.toContain('Scan options');
   });
 
   it('keeps the next scan selection separate from displayed results across Movies and TV Shows', () => {

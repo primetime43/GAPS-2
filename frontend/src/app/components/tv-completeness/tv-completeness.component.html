@@ -31,7 +31,7 @@
           <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
           {{ (scanning ? 'tvCompleteness.checkingEpisodeAvailabilityAgainstTmdb' : 'tvCompleteness.loadingEpisodeScans') | translate }}
         } @else if (result) {
-          {{ 'tvCompleteness.lastChecked' | translate }} {{ result.completedAt | date:'medium' }} · {{ result.libraries.join(', ') }}
+          {{ 'tvCompleteness.lastChecked' | translate }} {{ result.completedAt | date:'medium':undefined:i18n.language }} · {{ result.libraries.join(', ') }}
         } @else {
           {{ (selected.length ? 'tvCompleteness.readyToCheckTheSelectedLibraries' : 'tvCompleteness.chooseYourLibrariesAbove') | translate }}
         }

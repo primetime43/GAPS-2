@@ -545,7 +545,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     private gapView: GapViewService,
     private tmdbService: TmdbService,
     private scanHistoryService: ScanHistoryService,
-    private i18n: I18nService,
+    readonly i18n: I18nService,
     private router: Router,
     private zone: NgZone,
     private scanLibraries: ScanLibrarySelectionService,
@@ -643,15 +643,15 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           this.restoreCompletedScan();
         } else {
           this.scanMode = false;
-          const message = progress.status === 'error' ? (progress.error || 'Scan failed.')
-            : progress.status === 'cancelled' ? 'The scan was cancelled.' : 'No scan results yet. Select libraries to run a scan.';
+          const message = progress.status === 'error' ? (progress.error || this.i18n.translate('recommended.scanFailed'))
+            : progress.status === 'cancelled' ? this.i18n.translate('recommended.scanCancelled') : this.i18n.translate('recommended.scanNeeded');
           this.loadCompletedResults(message);
         }
       },
       error: () => {
         this.loadingGaps = false;
         this.scanMode = false;
-        this.errorMessage = 'Could not load the latest scan. Please try again.';
+        this.errorMessage = this.i18n.translate('recommended.latestScanError');
       },
     });
   }
@@ -943,7 +943,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.loadingGaps = false;
       },
       error: (err) => {
-        this.errorMessage = err?.error?.error || 'Failed to load this saved scan.';
+        this.errorMessage = err?.error?.error || this.i18n.translate('recommended.savedScanError');
         this.loadingGaps = false;
         this.scanMode = false;
         this.savedScanInfo = null;
@@ -984,7 +984,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.prefetchNextPage();
       },
       error: (err) => {
-        this.errorMessage = this.friendlyError(err.error?.error || 'Failed to load library.');
+        this.errorMessage = this.friendlyError(err.error?.error || this.i18n.translate('recommended.libraryError'));
         this.loadingItems = false;
       }
     });
@@ -1113,7 +1113,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       }).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: () => this.startPolling(scanLibraries),
         error: (err) => {
-          this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
+          this.finishUnsuccessfulScan(err.error?.error || this.i18n.translate('recommended.startScanError'));
         }
       });
       return;
@@ -1128,7 +1128,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.startPolling(scanLibraries);
       },
       error: err => {
-        this.finishUnsuccessfulScan(err.error?.error || 'Failed to start scan.');
+        this.finishUnsuccessfulScan(err.error?.error || this.i18n.translate('recommended.startScanError'));
       },
     });
   }
@@ -1152,13 +1152,13 @@ export class RecommendedComponent implements OnInit, OnDestroy {
             this.rememberScanProgress(progress, scanLibs);
             this.restoreCompletedScan();
           } else if (progress.status === 'error') {
-            this.finishUnsuccessfulScan(progress.error || 'Scan failed.');
+            this.finishUnsuccessfulScan(progress.error || this.i18n.translate('recommended.scanFailed'));
           } else if (progress.status === 'cancelled' || progress.status === 'idle') {
             this.finishUnsuccessfulScan('');
           }
         },
         error: () => {
-          this.finishUnsuccessfulScan('Lost connection while checking scan progress. The scan may still be running.');
+          this.finishUnsuccessfulScan(this.i18n.translate('recommended.scanConnectionLost'));
         }
       });
   }
@@ -1196,8 +1196,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       const phaseLabel = phase === 'franchises'
         ? this.i18n.translate('scanControls.loadingFranchises')
         : phase === 'titles'
-          ? 'Fetching missing titles'
-          : 'Checking your shows';
+          ? this.i18n.translate('recommended.fetchingMissing')
+          : this.i18n.translate('recommended.checkingShows');
       return {
         label: `${phaseLabel}... ${processed} / ${total}`,
         percent,
@@ -1210,7 +1210,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     }
 
     return {
-      label: `Scanning movies... ${processed} / ${total}`,
+      label: `${this.i18n.translate('recommended.scanningMovies')}... ${processed} / ${total}`,
       percent,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,
@@ -1315,7 +1315,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.loadingGaps = false;
       },
       error: () => {
-        this.errorMessage = 'Failed to find collection gaps.';
+        this.errorMessage = this.i18n.translate('recommended.collectionError');
         this.loadingGaps = false;
       }
     });
@@ -1335,7 +1335,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         overview: g.overview || '',
         groupName: this.tvProvider === 'tmdb'
           ? this.tmdbRecommendationGroup(g)
-          : (g.franchiseName || 'Unknown franchise'),
+          : (g.franchiseName || this.i18n.translate('recommended.unknownFranchise')),
         owned: !!g.owned,
         externalUrl: this.tvProvider === 'tmdb'
           ? `https://www.themoviedb.org/tv/${g.tmdbId}`
@@ -1355,7 +1355,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       releaseDate: g.releaseDate,
       posterUrl: g.posterUrl ?? null,
       overview: g.overview || '',
-      groupName: g.collectionName || 'Unknown Collection',
+      groupName: g.collectionName || this.i18n.translate('recommended.unknownCollection'),
       owned: !!g.owned,
       externalUrl: this.movieExternalUrl(g.tmdbId),
       radarrEligible: !!g.tmdbId,
@@ -1625,7 +1625,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.ignoreRemove(gap.id).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
         error: () => {
           this.ignoredIds.add(gap.id);
-          this.errorMessage = 'Could not update the ignore list. Please try again.';
+          this.errorMessage = this.i18n.translate('recommended.exclusionError');
           this.applyFilter(false);
         },
       });
@@ -1646,7 +1646,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.ignoreAdd(gap.id).pipe(takeUntil(this.mediaChanged$), takeUntil(this.destroy$)).subscribe({
       error: () => {
         this.ignoredIds.delete(gap.id);
-        this.errorMessage = 'Could not update the ignore list. Please try again.';
+        this.errorMessage = this.i18n.translate('recommended.exclusionError');
         this.applyFilter(false);
       },
     });
@@ -1817,16 +1817,22 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.exportService.exportGaps(gaps, format).catch(() => {});
   }
 
+  get showSettingsLink(): boolean {
+    return !!this.errorMessage && (this.errorMessage.includes('Settings') ||
+      ['recommended.serverSession', 'recommended.serverDisconnected', 'recommended.tokenExpired']
+        .some(key => this.errorMessage.endsWith(this.i18n.translate(key))));
+  }
+
   private friendlyError(msg: string): string {
     const lower = msg.toLowerCase();
     if (lower.includes('server not found') || lower.includes('no active server')) {
-      return `${msg}. Your media server session may have expired — try reconnecting in Settings.`;
+      return `${msg}. ${this.i18n.translate('recommended.serverSession')}`;
     }
     if (lower.includes('not connected')) {
-      return `${msg}. Your media server is not connected — check your configuration in Settings.`;
+      return `${msg}. ${this.i18n.translate('recommended.serverDisconnected')}`;
     }
     if (lower.includes('invalid token') || lower.includes('unauthorized')) {
-      return `${msg}. Your authentication token may have expired — try logging in again in Settings.`;
+      return `${msg}. ${this.i18n.translate('recommended.tokenExpired')}`;
     }
     return msg;
   }
@@ -2054,7 +2060,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (d === 'sonarr') {
       return {
         label: 'Sonarr',
-        addHint: 'Add this show to Sonarr',
+        addHint: this.i18n.translate('recommended.addShow'),
         getConfig: () => this.sonarrService.getConfig(),
         ownedKeys: () => this.sonarrService.getLibraryTvdbIds().pipe(
           map(res => [
@@ -2076,7 +2082,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     }
     return {
       label: 'Radarr',
-      addHint: 'Add this movie to Radarr',
+      addHint: this.i18n.translate('recommended.addMovie'),
       getConfig: () => this.radarrService.getConfig(),
       ownedKeys: () => this.radarrService.getLibraryTmdbIds().pipe(
         map(res => (res.tmdb_ids || []).map(String)), catchError(() => of([] as string[]))),
@@ -2129,7 +2135,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       next: () => state.status.set(key, 'sent'),
       error: (err: any) => {
         state.status.set(key, 'error');
-        state.errors.set(key, err.error?.error || `Failed to add to ${def.label}`);
+        state.errors.set(key, err.error?.error || this.i18n.translate('recommended.sendFailed', { service: def.label }));
       },
     });
   }
@@ -2161,10 +2167,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   downloaderButtonLabel(id: number | undefined): string {
     const label = this.downloaderDef(this.activeDownloader).label;
     switch (this.downloaderStatusOf(id)) {
-      case 'sending': return 'Sending...';
-      case 'sent': return `In ${label}`;
-      case 'error': return 'Retry';
-      default: return `Send to ${label}`;
+      case 'sending': return this.i18n.translate('notifications.sending');
+      case 'sent': return this.i18n.translate('recommended.sentTo', { service: label });
+      case 'error': return this.i18n.translate('common.retry');
+      default: return this.i18n.translate('recommended.sendTo', { service: label });
     }
   }
 
