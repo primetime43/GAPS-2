@@ -508,7 +508,7 @@
               {{ 'audio.filters' | translate }} @if (advancedFilterCount) { ({{ advancedFilterCount }}) }
             </button>
             @if (hasFilters) {
-              <button type="button" class="btn btn-outline-secondary audio-clear" (click)="resetFilters()">{{ 'audio.clearFilters' | translate }}</button>
+              <button type="button" class="btn btn-outline-light reset-filters" (click)="resetFilters()">{{ 'discovery.resetFilters' | translate }}</button>
             }
           </div>
         </div>
@@ -683,8 +683,8 @@
           </div>
         </ng-template>
 
-        <ng-template #itemCard let-item>
-          <article class="audio-item audio-card" [class.audio-standalone]="standaloneOnly" [class.rec-card]="!standaloneOnly">
+        <ng-template #itemCard let-item let-nested="nested">
+          <article class="audio-item audio-card" [class.audio-standalone]="!nested" [class.rec-card]="nested">
             <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: item.posterUrl }"></ng-container>
             <div class="audio-item-info audio-card-info rec-info">
               <ng-container [ngTemplateOutlet]="itemTitle" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
@@ -734,7 +734,7 @@
         <ng-template #collectionItemsView let-items>
           <div class="audio-card-grid rec-grid">
             @for (item of items; track audioKey(item)) {
-              <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+              <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: item, nested: true }"></ng-container>
             }
           </div>
         </ng-template>
@@ -884,7 +884,7 @@
         @if (!pageGroups.length) {
           <p class="text-muted">{{ 'audio.noMatches' | translate }}</p>
         } @else if (display === 'cards') {
-          <div class="audio-result-list audio-card-grid" [class.rec-grid]="!grouped && !standaloneOnly">
+          <div class="audio-result-list audio-card-grid">
             @for (group of pageGroups; track group.key; let groupIndex = $index) {
               @if (group.unavailable; as entry) {
                 <ng-container [ngTemplateOutlet]="unavailable" [ngTemplateOutletContext]="{ $implicit: entry }"></ng-container>

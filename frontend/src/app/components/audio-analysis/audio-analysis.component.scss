@@ -345,6 +345,13 @@
 
 @media (pointer: coarse) {
   .audio-card-action .btn { min-height: 2.75rem; }
+
+  .audio-card-action a.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -682,7 +689,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto auto;
       select { width: 100%; min-width: 0; }
-      #audio-view, .audio-clear { grid-column: 1 / -1; }
+      #audio-view, .reset-filters { grid-column: 1 / -1; }
     }
   }
 

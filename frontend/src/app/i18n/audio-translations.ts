@@ -92,7 +92,6 @@ export const AUDIO_TRANSLATIONS = {
   "audio.compliantOnly": { en: "Compliant items only", fr: "Uniquement les éléments conformes" },
   "audio.completeGroups": { en: "Complete matching groups", fr: "Groupes correspondants complets" },
   "audio.filters": { en: "Filters", fr: "Filtres" },
-  "audio.clearFilters": { en: "Clear filters", fr: "Effacer les filtres" },
   "audio.allLibraries": { en: "All scanned libraries", fr: "Toutes les bibliothèques analysées" },
   "audio.availableLanguage": { en: "Available language", fr: "Langue disponible" },
   "audio.missingLanguage": { en: "Missing language", fr: "Langue manquante" },
