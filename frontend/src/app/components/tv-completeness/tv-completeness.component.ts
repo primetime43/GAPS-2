@@ -12,6 +12,7 @@ import { ActiveServer, ActiveServerService } from '../../services/active-server.
 import { ScanLibrarySelectionService } from '../../services/scan-library-selection.service';
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
+import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
@@ -30,7 +31,7 @@ interface EpisodeTableShow extends IncompleteShow {
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -121,12 +122,28 @@ export class TvCompletenessComponent implements OnInit {
   exclusionQuery = '';
   exclusionLibrary = '';
   includeExcludedSpecials = false;
+  private resultsCardLimit = CARD_BATCH_SIZE;
+  private exclusionsCardLimit = CARD_BATCH_SIZE;
+
+  get cardLimit(): number {
+    return this.showExclusions ? this.exclusionsCardLimit : this.resultsCardLimit;
+  }
+
+  loadMoreCards(): void {
+    if (this.showExclusions) this.exclusionsCardLimit += CARD_BATCH_SIZE;
+    else this.resultsCardLimit += CARD_BATCH_SIZE;
+  }
+
   private resultsPage = 1;
   private exclusionsPage = 1;
   get page(): number {
     return this.showExclusions ? this.exclusionsPage : this.resultsPage;
   }
   set page(page: number) {
+    if (page === 1) {
+      if (this.showExclusions) this.exclusionsCardLimit = CARD_BATCH_SIZE;
+      else this.resultsCardLimit = CARD_BATCH_SIZE;
+    }
     if (this.showExclusions) this.exclusionsPage = page;
     else this.resultsPage = page;
   }
@@ -258,7 +275,10 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   selectView(view: EpisodeView): void {
-    if (this.episodeView !== view) this.resultsPage = 1;
+    if (this.episodeView !== view) {
+      this.resultsPage = 1;
+      this.resultsCardLimit = CARD_BATCH_SIZE;
+    }
     this.episodeView = view;
     this.showExclusions = false;
   }

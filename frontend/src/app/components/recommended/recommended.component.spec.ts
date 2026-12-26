@@ -1,5 +1,6 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
+import { CardLoaderComponent } from '../result-pagination/card-loader.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
@@ -109,7 +110,7 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent,
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent,
         HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [

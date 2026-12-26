@@ -608,7 +608,7 @@
               · {{ 'audio.undeterminedCount' | translate:{ count: results.undetermined } }}
             }
           </p>
-          <ng-container [ngTemplateOutlet]="pager"></ng-container>
+          @if (display === 'table') { <ng-container [ngTemplateOutlet]="pager"></ng-container> }
         </div>
 
         <ng-template #itemTitle let-item let-episode="episode">
@@ -1008,7 +1008,11 @@
             </table>
           </div>
         }
-        <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+        @if (display === 'table') {
+          <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+        } @else if (hasMoreCards) {
+          <app-card-loader (more)="loadMoreCards()"></app-card-loader>
+        }
         </ng-template>
       </section>
     } @else if (id && !progress) {

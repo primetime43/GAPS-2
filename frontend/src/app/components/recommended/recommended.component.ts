@@ -1,6 +1,7 @@
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { collectionName } from '../../i18n/collection-name';
-import { Component, OnInit, OnDestroy, ViewChild, ElementRef, NgZone } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
+import { CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, finalize, map, switchMap, takeUntil } from 'rxjs/operators';
@@ -330,24 +331,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   /** Reveal the next chunk of gap cards. */
   loadMore(): void {
-    this.renderLimit += this.RENDER_CHUNK;
-  }
-
-  // Auto-load the next chunk as the sentinel (rendered only while more remains)
-  // scrolls near the viewport. The observer fires outside Angular, so hop back
-  // into the zone to trigger change detection.
-  @ViewChild('renderSentinel') set renderSentinel(el: ElementRef<HTMLElement> | undefined) {
-    this.renderObserver?.disconnect();
-    if (!el) return;
-    this.renderObserver = new IntersectionObserver(
-      entries => {
-        if (entries.some(e => e.isIntersecting)) {
-          this.zone.run(() => this.loadMore());
-        }
-      },
-      { rootMargin: '600px' },
-    );
-    this.renderObserver.observe(el.nativeElement);
+    this.renderLimit += CARD_BATCH_SIZE;
   }
 
   // All gaps from backend (normalized; always includes owned)
@@ -358,8 +342,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   // grown on scroll (IntersectionObserver) or via the "Show more" button, so a
   // large result set doesn't render thousands of nodes up front. Reset on every
   // applyFilter (new scan / filter change).
-  private readonly RENDER_CHUNK = 60;
-  renderLimit = this.RENDER_CHUNK;
+  renderLimit = CARD_BATCH_SIZE;
   readonly tablePageSize = 50;
   private resultTablePage = 1;
   private exclusionTablePage = 1;
@@ -371,7 +354,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     else this.resultTablePage = page;
   }
   resultEntryCount = 0;
-  private renderObserver?: IntersectionObserver;
   // Ignored items (TMDB ids for movies, TheTVDB ids for shows — reloaded on toggle)
   ignoredIds: Set<number> = new Set();
   pendingIgnoreGap: Gap | null = null;
@@ -547,7 +529,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     private scanHistoryService: ScanHistoryService,
     readonly i18n: I18nService,
     private router: Router,
-    private zone: NgZone,
     private scanLibraries: ScanLibrarySelectionService,
   ) {}
 
@@ -660,7 +641,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.imdbRatings.reset();
     this.cancelPosterPrefetch();
     this.stopPolling();
-    this.renderObserver?.disconnect();
     this.destroy$.next();
     this.destroy$.complete();
   }
@@ -2017,7 +1997,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     } else {
       this.sortedTableGroups = this.sortsIndividualTitles(titleSort) ? this.groupSortedTableRows(filtered) : [];
     }
-    this.renderLimit = this.RENDER_CHUNK;
+    this.renderLimit = CARD_BATCH_SIZE;
     this.resultEntryCount = this.filteredGroups.reduce((count, group) => count + group.gaps.length, 0);
     this.tablePage = resetPage ? 1 : Math.min(this.tablePage, Math.max(1, Math.ceil(this.resultEntryCount / this.tablePageSize)));
     this.loadDownloaderStatusForResults();

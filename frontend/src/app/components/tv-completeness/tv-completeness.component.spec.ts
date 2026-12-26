@@ -339,6 +339,15 @@ describe('TV completeness', () => {
     component.displayExclusions(true);
     expect(component.page).toBe(2);
 
+    component.display = 'cards';
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.page-picker').length).toBe(0);
+    expect(fixture.nativeElement.querySelectorAll('.show-row').length).toBe(51);
+    component.display = 'table';
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.page-picker').length).toBe(2);
+    expect(component.page).toBe(2);
+
     const last = component.excludedShows[50];
     service.setExclusion.and.returnValue(of({ ...state, exclusions: exclusions.filter(rule => rule.tmdbId !== last.tmdbId) }));
     component.restore(last);

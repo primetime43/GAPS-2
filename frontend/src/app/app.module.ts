@@ -16,6 +16,7 @@ import { ReusableRouteStrategy } from './reusable-route.strategy';
 import { HeaderComponent } from './components/header/header.component';
 import { RecommendedComponent } from './components/recommended/recommended.component';
 import { MissingTabsComponent } from './components/missing-tabs/missing-tabs.component';
+import { CardLoaderComponent } from './components/result-pagination/card-loader.component';
 import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
@@ -65,7 +66,7 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
         UpdateSettingsComponent
     ],
     bootstrap: [AppComponent], imports: [ConfirmModalComponent, ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
-        ResultPaginationComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
+        ResultPaginationComponent, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [

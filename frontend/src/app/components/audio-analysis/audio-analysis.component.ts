@@ -22,13 +22,14 @@ import {
   DEFAULT_AUDIO_FILTERS, excludedAudio, itemKey, sortAudioGroups,
 } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
+import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -66,7 +67,7 @@ export class AudioAnalysisComponent {
   private newView() {
     return {
       filters: { ...DEFAULT_AUDIO_FILTERS }, sort: 'title' as AudioSort, direction: 'asc' as SortDirection,
-      page: 1, results: this.emptyResults(), open: new Set<string>(), seasons: new Set<string>(),
+      page: 1, cardLimit: CARD_BATCH_SIZE, results: this.emptyResults(), open: new Set<string>(), seasons: new Set<string>(),
       collapsed: new Set<string>(), complete: new Set<string>(),
     };
   }
@@ -305,7 +306,17 @@ export class AudioAnalysisComponent {
   }
 
   get pageGroups(): AudioGroup[] {
-    return this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
+    return this.display === 'cards'
+      ? this.results.groups.slice(0, this.view.cardLimit)
+      : this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
+  }
+
+  get hasMoreCards(): boolean {
+    return this.view.cardLimit < this.results.groups.length;
+  }
+
+  loadMoreCards(): void {
+    this.view.cardLimit += CARD_BATCH_SIZE;
   }
 
   select(id: string): void {
@@ -319,6 +330,7 @@ export class AudioAnalysisComponent {
     this.lastRun = null;
     this.pendingCollection = null;
     this.scanView.page = 1;
+    this.scanView.cardLimit = CARD_BATCH_SIZE;
     this.scanView.collapsed.clear();
     this.scanView.complete.clear();
     this.excludedView = this.newView();
@@ -518,9 +530,11 @@ export class AudioAnalysisComponent {
         this.lastGrouping = this.filters.grouped;
         this.excludedView.filters.grouped = this.filters.grouped;
         this.excludedView.page = 1;
+        this.excludedView.cardLimit = CARD_BATCH_SIZE;
       }
     }
     this.view.page = 1;
+    this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
     this.rebuild();
   }
@@ -550,6 +564,7 @@ export class AudioAnalysisComponent {
   private applySort(): void {
     sortAudioGroups(this.results.groups, this.sort, this.sortDirection);
     this.view.page = 1;
+    this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
     this.saveLayout();
   }

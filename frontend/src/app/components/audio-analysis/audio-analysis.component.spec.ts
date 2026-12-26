@@ -120,6 +120,8 @@ describe('Audio Languages collection results', () => {
       const root: HTMLElement = fixture.nativeElement;
       c.setDisplay('cards');
       fixture.detectChanges();
+      expect(root.querySelector('.page-picker')).toBeNull();
+      expect(c.pageGroups.length).toBeGreaterThan(50);
       const poster = root.querySelector<HTMLImageElement>('.audio-group-card .audio-group-toggle img')!;
       expect(poster.getAttribute('src')).toBe('/film');
       poster.dispatchEvent(new Event('error'));
