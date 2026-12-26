@@ -347,7 +347,8 @@ export class TvCompletenessComponent implements OnInit {
   pendingAction: { exclusion: EpisodeExclusion; exclude: boolean; message: string } | null = null;
 
   saveExclusion(exclusion: EpisodeExclusion, exclude: boolean): void {
-    if (confirmationMode('episodes') === 'always') {
+    if (!this.server || this.saving || this.scanning || this.pendingAction) return;
+    if (confirmationMode('episodes') !== 'off') {
       const { season, episode } = exclusion;
       const scope = season == null ? '' : episode == null
         ? this.i18n.translate('tvCompleteness.seasonNumber', { number: season }) : this.episodeCode(season, episode);

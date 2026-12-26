@@ -1,5 +1,5 @@
 import { ExportService } from '../../services/export.service';
-import { fakeAsync, TestBed, tick } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
@@ -82,6 +82,40 @@ describe('TV completeness', () => {
     expect(fixture.nativeElement.querySelector('.episode-cards .show-open .show-poster, .episode-cards .show-open .show-poster-placeholder')).toBeTruthy();
     component.togglePageShows(first);
     expect(component.expansion.size).toBe(0);
+  }));
+
+  function confirmExclusion(fixture: ComponentFixture<TvCompletenessComponent>): void {
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(dialog.textContent).toContain(fixture.componentInstance.pendingAction!.message);
+    dialog.querySelector<HTMLButtonElement>('.btn-warning')!.click();
+    fixture.detectChanges();
+  }
+
+  it('allows cancelling by default and respects the explicit opt-out', fakeAsync(() => {
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    const show = status.result!.shows[0];
+    component.exclude(show, 2, 3);
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('dialog[open]') as HTMLDialogElement;
+    expect(dialog.textContent).toContain('S02E03');
+    dialog.querySelector<HTMLButtonElement>('[autofocus]')!.click();
+    dialog.dispatchEvent(new Event('close'));
+    expect(service.setExclusion).not.toHaveBeenCalled();
+    const key = 'gaps-confirm-exclusions.episodes';
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, 'off');
+      service.setExclusion.and.returnValue(of(status));
+      component.exclude(show, 2, 3);
+      expect(service.setExclusion).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
   }));
 
   afterEach(() => localStorage.removeItem(includeSpecialsKey));
@@ -279,6 +313,7 @@ describe('TV completeness', () => {
     expect(page.querySelector('.show-table .episode-view')).toBeNull();
     expect(page.querySelectorAll('.episode-view').length).toBe(0);
     page.querySelector<HTMLButtonElement>('.episode-action button')!.click();
+    confirmExclusion(fixture);
     fixture.detectChanges();
     expect(service.setExclusion).toHaveBeenCalledOnceWith('jellyfin',
       { tmdbId: 1, name: 'First Show', season: 2, episode: 3 }, false);
@@ -307,6 +342,7 @@ describe('TV completeness', () => {
     const last = component.excludedShows[50];
     service.setExclusion.and.returnValue(of({ ...state, exclusions: exclusions.filter(rule => rule.tmdbId !== last.tmdbId) }));
     component.restore(last);
+    confirmExclusion(fixture);
     fixture.detectChanges();
     expect(component.page).toBe(1);
     expect(fixture.nativeElement.querySelector('app-result-pagination select').disabled).toBeTrue();
@@ -428,6 +464,7 @@ describe('TV completeness', () => {
     fixture.detectChanges();
     tick();
     fixture.componentInstance.exclude(status.result!.shows[0]);
+    confirmExclusion(fixture);
     expect(fixture.componentInstance.visibleShows.length).toBe(2);
     expect(fixture.componentInstance.error).toBe('Storage unavailable');
     expect(fixture.componentInstance.saving).toBeFalse();
@@ -494,6 +531,7 @@ describe('TV completeness', () => {
     expect(service.setExclusion).not.toHaveBeenCalled();
 
     seasonAction.click();
+    confirmExclusion(fixture);
     fixture.detectChanges();
     expect(service.setExclusion).toHaveBeenCalledOnceWith(
       'jellyfin', { tmdbId: 1, name: 'First Show', season: 2, episode: null }, true,
@@ -544,6 +582,7 @@ describe('TV completeness', () => {
     expect(fixture.nativeElement.textContent).toContain('Aired Episode');
     expect(fixture.nativeElement.textContent).not.toContain('Owned Premiere');
     click('Exclude');
+    confirmExclusion(fixture);
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, true);
     expect(fixture.nativeElement.textContent).toContain('1 incomplete TV show');
     click('Exclusions (1)');
@@ -553,6 +592,7 @@ describe('TV completeness', () => {
     page.querySelector<HTMLButtonElement>('.season-toggle')!.click();
     fixture.detectChanges();
     click('Restore');
+    confirmExclusion(fixture);
     expect(service.setExclusion).toHaveBeenCalledWith('jellyfin', exclusion, false);
     expect(fixture.nativeElement.textContent).toContain('No monitoring exclusions.');
     click('Missing (2)');
