@@ -43,8 +43,7 @@ class ActorLibraryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json['gaps'][0]['tvdbId'], 100)
         call = self.app.tmdb_service.get_actor_tv_gaps.call_args.kwargs
-        self.assertEqual(call['owned_tmdb_ids'], {1})
-        self.assertEqual(len(call['owned_shows']), 1)
+        self.assertEqual(call['libraries'], {'Selected': self.app.plex_service.shows_cache['Selected']})
         self.app.imdb_service.get_ratings.assert_not_called()
 
 
@@ -79,6 +78,25 @@ class ActorTvOwnershipTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200)
         return response.json['gaps']
+
+    def test_movie_ownership_tracks_id_and_title_matches_per_library(self):
+        self.service._get_person_movie_credits.return_value = {
+            'cast': [{'id': 1, 'title': 'Film', 'release_date': '2020-01-01', 'video': True}],
+        }
+        self.media.movies_cache = {
+            'A': {'tmdbIds': [1]},
+            'B': {'movies': [{'name': ' FILM ', 'year': 2020}]},
+            'C': {'tmdbIds': [2]},
+        }
+        row = self.lookup(mediaType='movie', libraryNames=['A', 'B', 'C'])[0]
+        self.assertEqual(row['ownedLibraries'], ['A', 'B'])
+        self.assertTrue(row['minor'])
+
+    def test_tv_ownership_tracks_each_provider_match(self):
+        self.media.shows_cache['Selected']['shows'] = [{'imdbId': 'tt100'}]
+        self.media.shows_cache['Other']['shows'] = [{'tvdbId': '100'}]
+        row = self.lookup(libraryNames=['Selected', 'Other'])[0]
+        self.assertEqual(row['ownedLibraries'], ['Selected', 'Other'])
 
     def test_external_ids_match_despite_different_local_title_and_year(self):
         for provider, value in [('tvdbId', 100), ('tvdbId', '100'), ('imdbId', 'tt100')]:

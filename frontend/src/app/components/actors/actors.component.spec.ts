@@ -99,15 +99,29 @@ describe('ActorsComponent', () => {
     expect(component.selectedLibraries).toEqual(['Movies']);
   });
 
-  it('keeps the shared library picker available in results and rechecks ownership', () => {
+  it('rechecks ownership and restores minor credits without reloading the actor or ratings', () => {
+    actors.getActorGaps.and.returnValue(of({ actor: null, gaps: [
+      { ...credit, owned: true, ownedLibraries: ['More movies'] },
+      { ...credit, tmdbId: 102, owned: true, ownedLibraries: ['Movies', 'More movies'] },
+      { ...credit, tmdbId: 103, owned: true, ownedLibraries: ['More movies'], minor: true },
+    ] } as any));
+    component.showImdbRatings = true;
     component.selectActor(actor);
     fixture.detectChanges();
     const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('[id="actor-lib-More movies"]');
-    const initiallySelected = component.selectedLibraries.includes('More movies');
     checkbox.click();
-    expect(component.selectedLibraries.includes('More movies')).toBe(!initiallySelected);
-    expect(actors.getActorGaps.calls.mostRecent().args[1]).toEqual(component.selectedLibraries);
+    expect(component.downloaderLibraries).toEqual(['Movies']);
+    expect(component.allGaps.map(g => g.owned)).toEqual([false, true]);
+    expect(component.ownedCount).toBe(1);
+    expect(component.missingCount).toBe(1);
+    expect(component.loadingGaps).toBeFalse();
     expect(fixture.nativeElement.querySelector('app-discovery-header[section="intro"] h3')).toBeTruthy();
+
+    checkbox.click();
+    expect(component.ownedCount).toBe(3);
+    expect(component.missingCount).toBe(0);
+    expect(actors.getActorGaps).toHaveBeenCalledTimes(1);
+    expect(imdb.getRatings).toHaveBeenCalledTimes(1);
   });
 
   it('switches a selected actor from TV to movies and back without searching again', () => {
@@ -264,7 +278,9 @@ describe('ActorsComponent', () => {
     component.selectActor({ ...actor, id: 2, name: 'Another actor' });
     expect(component.downloaderLibraries).toEqual(['TV']);
 
+    actors.getActorGaps.calls.reset();
     component.toggleLibrarySelection('More TV');
+    expect(actors.getActorGaps).toHaveBeenCalledTimes(1);
     expect(component.downloaderLibraries).toEqual(['TV', 'More TV']);
   });
 

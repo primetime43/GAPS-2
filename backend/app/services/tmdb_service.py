@@ -1860,70 +1860,80 @@ class TmdbService:
         return False
 
     def _build_actor_gap_entries(
-        self,
-        cast: list[dict],
-        actor_name: str,
-        owned_tmdb_ids: set[int],
-        owned_title_year: set[str],
-        show_existing: bool,
-        include_minor: bool = False,
+        self, cast, actor_name, libraries, show_existing, include_minor, external_ids=None,
     ) -> list[dict]:
-        """Build gap entries from an actor's cast credits (one per movie).
+        """Keep each library's matches so the client can narrow ownership locally."""
+        tv = external_ids is not None
+        indexes = {}
+        for library, data in libraries.items():
+            ids = set() if tv else set(data.get("tmdbIds", []))
+            titles = set()
+            providers = set()
+            for item in data.get("shows" if tv else "movies", []):
+                name = (item.get("name") or "").strip().lower()
+                if name:
+                    titles.add((name, str(item.get("year") or "")[:4]))
+                if tv:
+                    if item.get("tmdbId"):
+                        ids.add(item["tmdbId"])
+                    for key in ("tvdbId", "imdbId"):
+                        if item.get(key):
+                            providers.add((key, str(item[key])))
+            indexes[library] = ids, titles, providers
 
-        Mirrors `_build_gap_entries`, using the actor's name as the group
-        (`collectionName`) so the frontend Gap normalization, export, and Radarr
-        all work unchanged. No rating quality filter — a filmography is bounded;
-        owned/future/ignore are client-side toggles. Bonus content (featurettes,
-        making-of, "as themselves") is dropped unless `include_minor` is set, and
-        owned titles are always kept regardless.
-        """
         entries = []
-        seen: set[int] = set()
+        seen = set()
         for credit in cast:
-            movie_id = credit.get("id")
-            if not movie_id or movie_id in seen:
+            tmdb_id = credit.get("id")
+            if not tmdb_id or tmdb_id in seen or credit.get("adult"):
                 continue
-            if credit.get("adult"):
-                continue
-            title = credit.get("title") or credit.get("original_title")
+            field = "name" if tv else "title"
+            title = credit.get(field) or credit.get("original_" + field)
             if not title:
                 continue
-            seen.add(movie_id)
+            seen.add(tmdb_id)
 
-            release_date = credit.get("release_date") or ""
-            year = release_date[:4] if release_date else "N/A"
-            # Cheap fallback for owned movies that lack a TMDB guid.
-            name_key = f"{title.strip().lower()}|{year if year != 'N/A' else ''}"
-            is_owned = movie_id in owned_tmdb_ids or name_key in owned_title_year
-
-            # Hide bonus content by default, but never hide something you own.
-            if not is_owned and not include_minor and self._is_minor_credit(credit, release_date):
+            release_date = credit.get("first_air_date" if tv else "release_date") or ""
+            title_key = (title.strip().lower(), release_date[:4])
+            external = external_ids.get(tmdb_id, {}) if tv else {}
+            provider_keys = {(key, str(value)) for key, value in external.items() if value}
+            owners = [
+                library for library, (ids, titles, providers) in indexes.items()
+                if tmdb_id in ids or title_key in titles or not providers.isdisjoint(provider_keys)
+            ]
+            minor = self._is_minor_credit(credit, release_date)
+            if owners and not show_existing:
                 continue
-            if not show_existing and is_owned:
+            if not owners and minor and not include_minor:
                 continue
 
             poster = credit.get("poster_path")
             entries.append({
-                "tmdbId": movie_id,
+                "tmdbId": tmdb_id,
                 "name": title,
-                "year": year,
+                "year": release_date[:4] or "N/A",
                 "releaseDate": release_date,
                 "posterUrl": f"{self._image_base_url}{poster}" if poster else None,
                 "overview": credit.get("overview", ""),
                 "collectionName": actor_name,
-                "owned": is_owned,
+                "owned": bool(owners),
+                "ownedLibraries": owners,
+                "minor": minor,
                 "voteAverage": credit.get("vote_average") or 0,
                 "voteCount": credit.get("vote_count") or 0,
                 "genreIds": credit.get("genre_ids") or [],
                 "popularity": credit.get("popularity") or 0,
             })
+            if tv:
+                entries[-1]["tvdbId"] = external.get("tvdbId")
+                entries[-1]["imdbId"] = external.get("imdbId")
+        entries.sort(key=lambda e: (e["year"] == "N/A", e["year"]))
         return entries
 
     def get_actor_gaps(
         self,
         person_id: int,
-        owned_tmdb_ids: set[int],
-        owned_movies: list[dict] | None = None,
+        libraries: dict[str, dict],
         show_existing: bool = True,
         include_minor: bool = False,
     ) -> tuple[list[dict] | None, str | None]:
@@ -1939,86 +1949,15 @@ class TmdbService:
         if credits is None:
             return None, "Failed to fetch the actor's filmography"
 
-        # Cheap title|year index so owned movies lacking a TMDB guid still match.
-        owned_title_year: set[str] = set()
-        for movie in owned_movies or []:
-            name = (movie.get("name") or "").strip().lower()
-            year = str(movie.get("year") or "")[:4]
-            if name:
-                owned_title_year.add(f"{name}|{year}")
-
-        entries = self._build_actor_gap_entries(
-            credits.get("cast", []),
-            credits.get("actor_name", "Unknown"),
-            owned_tmdb_ids,
-            owned_title_year,
-            show_existing,
-            include_minor,
-        )
-        # Chronological, with undated titles last.
-        entries.sort(key=lambda e: (e["year"] == "N/A", e["year"]))
-        return entries, None
-
-    # -- Actor / actress TV gaps --
-    # The TV counterpart of get_actor_gaps: an actor's TV credits cross-checked
-    # against owned shows. Resolve external IDs before filtering so owned
-    # titles are recognized even when only a TVDB or IMDb ID matches.
-
-    def _build_actor_tv_gap_entries(
-        self,
-        tv_cast: list[dict],
-        actor_name: str,
-        owned_tmdb_ids: set[int],
-        owned_title_year: set[str],
-        show_existing: bool,
-        include_minor: bool = False,
-    ) -> list[dict]:
-        """Build TV gap entries from an actor's TV cast credits (one per show)."""
-        entries = []
-        seen: set[int] = set()
-        for credit in tv_cast:
-            show_id = credit.get("id")
-            if not show_id or show_id in seen:
-                continue
-            if credit.get("adult"):
-                continue
-            name = credit.get("name") or credit.get("original_name")
-            if not name:
-                continue
-            seen.add(show_id)
-
-            air_date = credit.get("first_air_date") or ""
-            year = air_date[:4] if air_date else "N/A"
-            name_key = f"{name.strip().lower()}|{year if year != 'N/A' else ''}"
-            is_owned = show_id in owned_tmdb_ids or name_key in owned_title_year
-
-            if not is_owned and not include_minor and self._is_minor_credit(credit, air_date):
-                continue
-            if not show_existing and is_owned:
-                continue
-
-            poster = credit.get("poster_path")
-            entries.append({
-                "tmdbId": show_id,
-                "name": name,
-                "year": year,
-                "releaseDate": air_date,
-                "posterUrl": f"{self._image_base_url}{poster}" if poster else None,
-                "overview": credit.get("overview", ""),
-                "collectionName": actor_name,
-                "owned": is_owned,
-                "voteAverage": credit.get("vote_average") or 0,
-                "voteCount": credit.get("vote_count") or 0,
-                "genreIds": credit.get("genre_ids") or [],
-                "popularity": credit.get("popularity") or 0,
-            })
-        return entries
+        return self._build_actor_gap_entries(
+            credits.get("cast", []), credits.get("actor_name", "Unknown"),
+            libraries, show_existing, include_minor,
+        ), None
 
     def get_actor_tv_gaps(
         self,
         person_id: int,
-        owned_tmdb_ids: set[int],
-        owned_shows: list[dict] | None = None,
+        libraries: dict[str, dict],
         show_existing: bool = True,
         include_minor: bool = False,
     ) -> tuple[list[dict] | None, str | None]:
@@ -2033,13 +1972,6 @@ class TmdbService:
         if credits is None:
             return None, "Failed to fetch the actor's filmography"
 
-        owned_title_year: set[str] = set()
-        for show in owned_shows or []:
-            name = (show.get("name") or "").strip().lower()
-            year = str(show.get("year") or "")[:4]
-            if name:
-                owned_title_year.add(f"{name}|{year}")
-
         tv_cast = credits.get("tv_cast", [])
         tmdb_ids = list(dict.fromkeys(
             credit['id'] for credit in tv_cast
@@ -2047,32 +1979,10 @@ class TmdbService:
             and (credit.get('name') or credit.get('original_name'))
         ))
         external_ids = dict(zip(tmdb_ids, self.get_tv_external_ids_batch(tmdb_ids)))
-        owned_external_ids = {
-            key: {str(show[key]) for show in owned_shows or [] if show.get(key)}
-            for key in ('tvdbId', 'imdbId')
-        }
-        # Match IDs before applying show_existing / include_minor. Otherwise an
-        # owned minor credit could be discarded before we recognize it as owned.
-        matched_ids = set(owned_tmdb_ids)
-        for tmdb_id, ids in external_ids.items():
-            if any(ids.get(key) and str(ids[key]) in values
-                   for key, values in owned_external_ids.items()):
-                matched_ids.add(tmdb_id)
-
-        entries = self._build_actor_tv_gap_entries(
-            tv_cast,
-            credits.get("actor_name", "Unknown"),
-            matched_ids,
-            owned_title_year,
-            show_existing,
-            include_minor,
-        )
-        for entry in entries:
-            ids = external_ids.get(entry['tmdbId'], {})
-            entry['tvdbId'] = ids.get('tvdbId')
-            entry['imdbId'] = ids.get('imdbId')
-        entries.sort(key=lambda e: (e["year"] == "N/A", e["year"]))
-        return entries, None
+        return self._build_actor_gap_entries(
+            tv_cast, credits.get("actor_name", "Unknown"),
+            libraries, show_existing, include_minor, external_ids,
+        ), None
 
     def get_tv_external_ids(self, tmdb_tv_id: int) -> dict:
         """Resolve a TMDB TV id to {tvdbId, imdbId}, cached.

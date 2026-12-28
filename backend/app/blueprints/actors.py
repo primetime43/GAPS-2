@@ -90,22 +90,9 @@ def _movie_gaps(tmdb, service, names, person_id, show_existing, include_minor):
                 return None, f'Could not load library "{name}": {error}'
     cache = service.movies_cache
 
-    owned_movies = []
-    owned_ids = set()
-    seen_keys = set()
-    for name in names:
-        library_data = cache.get(name, {})
-        for movie in library_data.get('movies', []):
-            key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-            if key not in seen_keys:
-                seen_keys.add(key)
-                owned_movies.append(movie)
-        owned_ids.update(library_data.get('tmdbIds', []))
-
     return tmdb.get_actor_gaps(
         person_id=person_id,
-        owned_tmdb_ids=owned_ids,
-        owned_movies=owned_movies,
+        libraries={name: cache.get(name, {}) for name in names},
         show_existing=show_existing,
         include_minor=include_minor,
     )
@@ -120,21 +107,9 @@ def _tv_gaps(tmdb, service, names, person_id, show_existing, include_minor,
                 return None, f'Could not load library "{name}": {error}'
     cache = service.shows_cache
 
-    owned_shows = []
-    owned_ids = set()
-    for name in names:
-        library_data = cache.get(name, {})
-        for show in library_data.get('shows', []):
-            # Keep provider IDs from every selected library, including records
-            # with the same title/year but different or additional IDs.
-            owned_shows.append(show)
-            if show.get('tmdbId'):
-                owned_ids.add(show['tmdbId'])
-
     gaps, error = tmdb.get_actor_tv_gaps(
         person_id=person_id,
-        owned_tmdb_ids=owned_ids,
-        owned_shows=owned_shows,
+        libraries={name: cache.get(name, {}) for name in names},
         show_existing=show_existing,
         include_minor=include_minor,
     )

@@ -20,6 +20,11 @@ import { environment } from '../../../environments/environment';
 type SendState = 'sending' | 'sent' | 'error';
 type MediaType = 'movie' | 'tv';
 
+interface ActorGap extends Gap {
+  ownedLibraries?: string[];
+  minor: boolean;
+}
+
 interface GapGroup {
   name: string;
   gaps: Gap[];
@@ -65,6 +70,8 @@ export class ActorsComponent implements OnInit, OnDestroy {
   selectedActor: PersonResult | null = null;
 
   loadingGaps = false;
+  private loadedLibraries: string[] = [];
+  private loadedGaps: ActorGap[] = [];
   allGaps: Gap[] = [];
   collectionGroups: GapGroup[] = [];
   filteredGroups: GapGroup[] = [];
@@ -298,10 +305,27 @@ export class ActorsComponent implements OnInit, OnDestroy {
     } else {
       this.selectedLibraries.push(libTitle);
     }
-    // Re-evaluate ownership if results are already showing.
-    if (this.selectedActor && !this.loadingGaps) {
-      this.selectActor(this.selectedActor);
+    if (!this.selectedActor || this.loadingGaps) return;
+
+    // A newly selected library may be outside the current response.
+    if (this.selectedLibraries.every(name => this.loadedLibraries.includes(name))
+        && this.loadedGaps.every(gap => !gap.owned || gap.ownedLibraries)) {
+      this.applyLibraryOwnership();
+    } else {
+      this.loadActorGaps(this.selectedActor);
     }
+  }
+
+  private applyLibraryOwnership(): void {
+    this.downloaderLibraries = [...this.selectedLibraries];
+    this.allGaps = this.loadedGaps.filter(gap => {
+      if (gap.ownedLibraries) {
+        gap.owned = gap.ownedLibraries.some(name => this.isLibrarySelected(name));
+      }
+      // The server keeps owned minor credits even when the toggle is off.
+      return gap.owned || !gap.minor || this.showMinor;
+    });
+    this.applyFilter();
   }
 
   isLibrarySelected(libTitle: string): boolean {
@@ -326,13 +350,15 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.selectedActor = actor;
     this.searchResults = [];
     this.loadingGaps = true;
+    this.loadedLibraries = [];
+    this.loadedGaps = [];
     this.allGaps = [];
     this.collectionGroups = [];
     this.filteredGroups = [];
     this.errorMessage = '';
     this.actorDetails = null;
 
-    const libs = this.selectedLibraries.length ? this.selectedLibraries : this.libraries.map(l => l.title);
+    const libs = this.selectedLibraries.length ? [...this.selectedLibraries] : this.libraries.map(l => l.title);
     this.downloaderLibraries = [...libs];
     // TV gaps bundle IMDb ratings in the response; movies load them separately.
     const wantTvImdb = this.mediaType === 'tv' && (this.showImdbRatings || this.sortBy === 'rating' || this.sortBy === 'votes');
@@ -340,8 +366,9 @@ export class ActorsComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.gapsChanged$), takeUntil(this.destroy$)).subscribe({
       next: (res) => {
         this.actorDetails = res.actor;
-        this.allGaps = this.normalizeGaps(res.gaps);
-        this.applyFilter();
+        this.loadedLibraries = libs;
+        this.loadedGaps = this.normalizeGaps(res.gaps);
+        this.applyLibraryOwnership();
         this.loadingGaps = false;
         this.loadImdbRatings();
       },
@@ -361,6 +388,8 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.selectedActor = null;
     this.showExclusions = false;
     this.actorDetails = null;
+    this.loadedLibraries = [];
+    this.loadedGaps = [];
     this.allGaps = [];
     this.collectionGroups = [];
     this.filteredGroups = [];
@@ -373,7 +402,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
     this.searchPerformed = false;
   }
 
-  private normalizeGaps(raw: any[]): Gap[] {
+  private normalizeGaps(raw: any[]): ActorGap[] {
     if (!Array.isArray(raw)) return [];
     const groupName = this.selectedActor?.name ?? 'Filmography';
     if (this.mediaType === 'tv') {
@@ -387,6 +416,8 @@ export class ActorsComponent implements OnInit, OnDestroy {
         overview: g.overview || '',
         groupName,
         owned: !!g.owned,
+        ownedLibraries: g.ownedLibraries,
+        minor: !!g.minor,
         tmdbId: g.tmdbId,
         imdbId: g.imdbId || undefined,
         externalUrl: this.tvExternalUrl(g.tmdbId, g.imdbId, g.tvdbId),
@@ -407,6 +438,8 @@ export class ActorsComponent implements OnInit, OnDestroy {
       overview: g.overview || '',
       groupName,
       owned: !!g.owned,
+      ownedLibraries: g.ownedLibraries,
+      minor: !!g.minor,
       externalUrl: this.movieExternalUrl(g.tmdbId),
       radarrEligible: !!g.tmdbId,
       sonarrEligible: false,
@@ -447,7 +480,7 @@ export class ActorsComponent implements OnInit, OnDestroy {
   }
 
   onLinkProviderChange(): void {
-    for (const gap of this.allGaps) {
+    for (const gap of this.loadedGaps) {
       gap.externalUrl = this.mediaType === 'tv'
         ? this.tvExternalUrl(gap.tmdbId, gap.imdbId, gap.tvdbId)
         : this.movieExternalUrl(gap.id);
