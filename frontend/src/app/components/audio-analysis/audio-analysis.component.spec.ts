@@ -282,6 +282,52 @@ describe('Audio Languages collection results', () => {
 });
 
 describe('Audio Languages TV results', () => {
+  it('confirms shared audio rules even when routine confirmations are off', () => {
+    const profile: AudioProfile = { id: 'shared-tv', name: 'Shared TV', kind: 'tv', libraries: ['TV', 'Archive'],
+      preferred: null, required: [], minimum: 1, multilingual: false, schedule: null, exclusions: {} };
+    const episode: AudioItem = { id: 'pilot', title: 'Pilot', library: 'TV', year: 2020, posterUrl: null,
+      seriesId: 'show', seriesTitle: 'Example Show', season: 1, episode: 1, collections: [], languages: ['en'],
+      missing: [], unknown: null, status: 'compliant', missingPreferred: false, belowMinimum: false };
+    const exclude = jasmine.createSpy('exclude').and.returnValue(of({}));
+    TestBed.configureTestingModule({
+      imports: [AudioAnalysisComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Shared', libraries: [] }) } },
+        { provide: AudioAnalysisService, useValue: {
+          profiles: () => of({ profiles: [], languages: [] }), exclude,
+        } },
+        { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+      ],
+    });
+    const component = TestBed.createComponent(AudioAnalysisComponent).componentInstance;
+    component.id = profile.id;
+    component.result = { settings: profile, completedAt: '2026-12-16T10:00:00Z', collectionWarning: false,
+      rows: [episode, { ...episode, library: 'Archive' }, { ...episode, id: 'later', season: 2 }] };
+    const key = 'gaps-confirm-exclusions.audioShows';
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, 'off');
+      for (const rule of ['show/show', 'show/show/season/1', 'item/pilot']) {
+        component.setExclusion(rule, true, 'Example Show');
+        expect(component.pendingCollection?.message).toContain('Archive, TV');
+        expect(exclude).not.toHaveBeenCalled();
+        component.pendingCollection = null;
+      }
+      component.setExclusion('show/show/season/1', false, 'Example Show');
+      expect(component.pendingCollection?.message).toContain('Archive, TV');
+      component.confirmCollection();
+      expect(exclude).toHaveBeenCalledOnceWith('plex', profile.id, 'show/show/season/1', false);
+
+      component.setExclusion('show/show/season/2', true, 'Example Show');
+      expect(component.pendingCollection).toBeNull();
+      expect(exclude).toHaveBeenCalledWith('plex', profile.id, 'show/show/season/2', true);
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
   it('restores a season separately from episode rules and keeps the show action scoped', fakeAsync(() => {
     const rules = { 'item/pilot': 'Pilot', 'show/bb/season/2': 'Breaking Bad', 'show/other': 'Other' };
     const profile: AudioProfile = { id: 'tv-rules', name: 'TV rules', kind: 'tv', libraries: ['TV'], preferred: 'fr',

@@ -489,15 +489,21 @@ export class AudioAnalysisComponent {
   }
 
   setExclusion(key: string, excluded: boolean, title = ''): void {
-    const view = (this.result?.settings.kind ?? this.selectedProfile?.kind) === 'tv' ? 'audioShows' : 'audioMovies';
-    if (confirmationMode(view) !== 'off') {
+    const kind = this.result?.settings.kind ?? this.selectedProfile?.kind ?? 'movie';
+    const view = kind === 'tv' ? 'audioShows' : 'audioMovies';
+    const [rule] = audioExclusions(this.result, { [key]: title }, kind);
+    const libraries = rule.libraries;
+    if (libraries.length > 1 || confirmationMode(view) !== 'off') {
       const item = key.startsWith('item/') ? this.result?.rows.find(row => itemKey(row) === key) : undefined;
       const target = item?.seriesTitle
         ? [item.seriesTitle, this.episodeNumber(item), item.title].filter(Boolean).join(' · ')
         : title || key;
       const name = [this.selectedProfile?.name, target].filter(Boolean).join(' · ');
-      this.pendingCollection = { key, exclude: excluded, message: this.i18n.translate(
-        excluded ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
+      let message = this.i18n.translate(excluded ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name });
+      if (libraries.length > 1) {
+        message += ' ' + this.i18n.translate('confirmations.sharedLibraries', { libraries: libraries.join(', ') });
+      }
+      this.pendingCollection = { key, exclude: excluded, message };
       return;
     }
     this.applyExclusion(key, excluded);
