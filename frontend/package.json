@@ -11,6 +11,9 @@
   },
   "private": true,
   "overrides": {
+    "@angular/build": {
+      "beasties": "0.5.7"
+    },
     "tar": "8.0.2"
   },
   "dependencies": {
