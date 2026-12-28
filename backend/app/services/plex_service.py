@@ -6,7 +6,8 @@ import plexapi
 from plexapi.myplex import MyPlexPinLogin, MyPlexAccount
 from plexapi.server import PlexServer
 
-from app.services import config_store
+from app.services import config_store, movie_store, tv_store
+from app.services.audio_inventory import plex_pages
 from app.services.build_info import VERSION
 from app.services.poster_urls import poster_url
 
@@ -349,7 +350,7 @@ class PlexService:
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
         inventory, error = self.get_movie_inventory(library_name)
-        return (inventory['movies'] if inventory is not None else None), error
+        return (list(inventory['movies']) if inventory is not None else None), error
 
     def get_movie_inventory(self, library_name: str, *, refresh: bool = False) -> tuple[dict | None, str | None]:
         with self._movies_cache_lock:
@@ -367,12 +368,9 @@ class PlexService:
 
         try:
             library = server.library.section(library_name)
-            movies = library.search(libtype='movie', includeGuids=True)
+            builder = movie_store.Inventory()
 
-            movie_data = []
-            tmdb_ids = []
-
-            for movie in movies:
+            def convert(movie):
                 imdb_id = None
                 tmdb_id = None
                 tvdb_id = None
@@ -395,7 +393,7 @@ class PlexService:
                     image_url = poster_url('plex', connection.get('serverUrl') or server._baseurl,
                                             connection.get('token', ''), thumb=movie.thumb)
 
-                movie_data.append({
+                return {
                     'name': movie.title,
                     'year': movie.year,
                     'overview': getattr(movie, 'summary', ''),
@@ -403,17 +401,15 @@ class PlexService:
                     'imdbId': imdb_id,
                     'tmdbId': tmdb_id,
                     'tvdbId': tvdb_id,
-                })
-                if tmdb_id:
-                    tmdb_ids.append(tmdb_id)
+                }
+
+            for page, _ in plex_pages(server, library, 'movie', lambda: None, item_limit=None):
+                builder.add(page, lambda item: item.ratingKey, convert)
 
             with self._movies_cache_lock:
                 if self._active_server is not connection:
                     return None, "Media connection changed."
-                inventory = {
-                    'movies': movie_data,
-                    'tmdbIds': tmdb_ids,
-                }
+                inventory = builder.result()
                 self._movies_cache[library_name] = inventory
 
             return inventory, None
@@ -435,7 +431,7 @@ class PlexService:
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
         inventory, error = self.get_show_inventory(library_name, refresh=fresh, cache_result=not fresh)
-        return (inventory['shows'] if inventory is not None else None), error
+        return (list(inventory['shows']) if inventory is not None else None), error
 
     def get_show_inventory(self, library_name: str, *, refresh: bool = False,
                            cache_result: bool = True) -> tuple[dict | None, str | None]:
@@ -454,13 +450,9 @@ class PlexService:
 
         try:
             library = server.library.section(library_name)
-            shows = library.search(libtype='show', includeGuids=True)
+            builder = tv_store.Inventory()
 
-            show_data = []
-            tvdb_ids = []
-            tmdb_ids = []
-
-            for show in shows:
+            def convert(show):
                 imdb_id = None
                 tmdb_id = None
                 tvdb_id = None
@@ -486,7 +478,7 @@ class PlexService:
                     image_url = poster_url('plex', connection.get('serverUrl') or server._baseurl,
                                             connection.get('token', ''), thumb=show.thumb)
 
-                show_data.append({
+                return {
                     'serverId': str(show.ratingKey),
                     'name': show.title,
                     'year': show.year,
@@ -495,13 +487,11 @@ class PlexService:
                     'imdbId': imdb_id,
                     'tmdbId': tmdb_id,
                     'tvdbId': tvdb_id,
-                })
-                if tvdb_id:
-                    tvdb_ids.append(tvdb_id)
-                if tmdb_id:
-                    tmdb_ids.append(tmdb_id)
+                }
 
-            inventory = {'shows': show_data, 'tvdbIds': tvdb_ids, 'tmdbIds': tmdb_ids}
+            for page, _ in plex_pages(server, library, 'show', lambda: None, item_limit=None):
+                builder.add(map(convert, page))
+            inventory = builder.result()
             with self._shows_cache_lock:
                 if self._active_server is not connection:
                     return None, "Media connection changed."
@@ -514,12 +504,21 @@ class PlexService:
             return None, str(e)
 
 
-    def get_library_episodes(self, library_name: str):
+    def get_library_episodes(self, library_name: str, *, sink=None):
         active = self.get_active_server()
         server = self._get_server(active['server']) if active else None
         if server is None:
             return None, 'No active Plex server'
         library = server.library.section(library_name)
+        if sink is not None:
+            for page, _ in plex_pages(server, library, 'episode', lambda: None, item_limit=None):
+                sink.items({
+                    'Id': ep.ratingKey,
+                    'SeriesId': str(ep.grandparentRatingKey) if ep.grandparentRatingKey is not None else None,
+                    'ParentIndexNumber': ep.parentIndex,
+                    'IndexNumber': ep.index,
+                } for ep in page)
+            return {}, None
         episodes = {}
         for episode in library.search(libtype='episode'):
             if episode.grandparentRatingKey is None:

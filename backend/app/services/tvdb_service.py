@@ -1,18 +1,20 @@
 import json
 import logging
 import os
+import sqlite3
 import threading
 from collections.abc import Callable
 from contextvars import copy_context
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import requests
 
 from app.models.language import normalize_language
-from app.services import config_store, scan_history
+from app.services import config_store, scan_history, movie_store, tv_store
 from app.services.redaction import redact_sensitive_text
 from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
 
@@ -86,7 +88,7 @@ class TvdbService:
         self._token_at: float = 0.0
         self._auth_lock = threading.Lock()
 
-        # Persistent caches (mirrors tmdb_service's two-map shape):
+        # Small write buffers in front of the per-record SQLite cache.
         #   _series_cache:  series_id -> {name, year, image, slug, lists:[list base dicts]}
         #   _list_cache:    list_id   -> {name, image, url, series:[member series ids]}
         self._cache_lock = threading.Lock()
@@ -95,6 +97,8 @@ class TvdbService:
         self._series_ts: dict[int, float] = {}
         self._list_ts: dict[int, float] = {}
         self._cache_file = os.path.join(config_store.data_dir(), _CACHE_FILE_NAME)
+        self._epoch = 0
+        self._disk = None
         self._load_cache()
 
         # Scan progress, mirroring TmdbService so the frontend polls it the
@@ -260,6 +264,14 @@ class TvdbService:
 
     def clear_cache(self) -> None:
         with self._cache_lock:
+            self._epoch += 1
+            if self._disk:
+                try:
+                    with self._disk:
+                        self._disk.execute('DELETE FROM members')
+                        self._disk.execute('DELETE FROM entries')
+                except sqlite3.Error:
+                    self._disable_disk()
             self._series_cache.clear()
             self._list_cache.clear()
             self._series_ts.clear()
@@ -271,10 +283,47 @@ class TvdbService:
         except OSError as e:
             logger.warning("Failed to remove TVDB cache file: %s", e)
 
+    def _disable_disk(self):
+        logger.warning('TheTVDB cache unavailable. Continuing without disk cache.')
+        if self._disk:
+            self._disk.close()
+            self._disk = None
+
     def _load_cache(self) -> None:
+        try:
+            path = os.path.join(config_store.data_dir(), 'tvdb_metadata.sqlite3')
+            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+            self._disk = sqlite3.connect(path, timeout=3, check_same_thread=False)
+            if self._disk.execute('PRAGMA user_version').fetchone()[0] not in (0, 1):
+                raise sqlite3.DatabaseError('Unknown TheTVDB cache version')
+            with self._disk:
+                self._disk.execute("""CREATE TABLE IF NOT EXISTS entries (
+                    kind TEXT, id INTEGER, language TEXT, at REAL, payload TEXT,
+                    PRIMARY KEY(kind,id)) WITHOUT ROWID""")
+                self._disk.execute("""CREATE TABLE IF NOT EXISTS members (
+                    gid INTEGER, pos INTEGER, sid INTEGER, PRIMARY KEY(gid,pos)) WITHOUT ROWID""")
+                self._disk.execute('PRAGMA user_version=1')
+                self._disk.execute('DELETE FROM entries WHERE language<>? OR at<?',
+                                   (self._language, time.time() - _CACHE_TTL_SECONDS))
+                self._disk.execute("DELETE FROM members WHERE gid NOT IN (SELECT id FROM entries WHERE kind='lists')")
+            if self._disk.execute('SELECT 1 FROM entries LIMIT 1').fetchone():
+                for kind, cache, dates in self._buffers():
+                    if kind != 'series':
+                        continue
+                    for key, stamp, payload in self._disk.execute(
+                        'SELECT id,at,payload FROM entries WHERE kind=? AND length(payload)<16384 LIMIT 64', (kind,)
+                    ):
+                        cache[key] = self._decode(kind, key, payload)
+                        dates[key] = stamp
+                return
+        except (sqlite3.Error, OSError, ValueError):
+            self._disable_disk()
+            return
         if not os.path.isfile(self._cache_file):
             return
         try:
+            if os.path.getsize(self._cache_file) > 8 * 1024 * 1024:
+                return
             with open(self._cache_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
@@ -304,38 +353,108 @@ class TvdbService:
                     continue
                 dest[key] = value
                 ts_dest[key] = ts
-        if self._series_cache or self._list_cache:
-            logger.info(
-                "Loaded TVDB cache: %d series, %d franchise lists",
-                len(self._series_cache), len(self._list_cache),
-            )
+                if len(dest) >= 256:
+                    self._flush_cache(evict=True)
+        self._flush_cache(evict=True)
+
+    def _buffers(self):
+        return (('series', self._series_cache, self._series_ts), ('lists', self._list_cache, self._list_ts))
+
+    def _decode(self, kind, key, payload):
+        data = json.loads(payload)
+        if not isinstance(data, dict):
+            raise ValueError('Invalid TheTVDB cache record')
+        if kind == 'lists' and 'memberCount' in data:
+            # Snapshot before releasing the cache lock so clear_cache cannot
+            # invalidate the remaining pages of an active scan.
+            rows = movie_store.Rows.from_encoded(self._disk.execute(
+                'SELECT CAST(sid AS TEXT) FROM members WHERE gid=? ORDER BY pos', (key,)))
+            if len(rows) != data.pop('memberCount'):
+                raise ValueError('Incomplete franchise list')
+            data['series'] = rows
+        return data
+
+    def _encode(self, kind, key, value):
+        if kind == 'lists':
+            self._disk.execute('DELETE FROM members WHERE gid=?', (key,))
+            members = value.get('series', ())
+            if len(members) >= movie_store.BATCH or isinstance(members, movie_store.Rows):
+                self._disk.executemany('INSERT INTO members VALUES (?,?,?)',
+                                       ((key, i, sid) for i, sid in enumerate(members)))
+                value = dict(value, memberCount=len(members))
+                del value['series']
+        return json.dumps(value)
+
+    def _flush_cache(self, *, evict=False):
+        if self._disk:
+            try:
+                now = time.time()
+                with self._disk:
+                    for kind, cache, dates in self._buffers():
+                        self._disk.executemany('INSERT OR REPLACE INTO entries VALUES (?,?,?,?,?)', (
+                            (kind, key, self._language, dates.setdefault(key, now), self._encode(kind, key, value))
+                            for key, value in cache.items()
+                        ))
+            except (sqlite3.Error, OverflowError):
+                self._disable_disk()
+        if evict:
+            for _, cache, dates in self._buffers():
+                cache.clear()
+                dates.clear()
 
     def _save_cache(self) -> None:
-        now = time.time()
         with self._cache_lock:
-            for key in self._series_cache:
-                self._series_ts.setdefault(key, now)
-            for key in self._list_cache:
-                self._list_ts.setdefault(key, now)
-            payload = {
-                'version': 1,
-                'language': self._language,
-                'series': {
-                    str(k): {'value': v, 'at': self._series_ts.get(k, now)}
-                    for k, v in self._series_cache.items()
-                },
-                'lists': {
-                    str(k): {'value': v, 'at': self._list_ts.get(k, now)}
-                    for k, v in self._list_cache.items()
-                },
-            }
-        try:
-            tmp = self._cache_file + '.tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(payload, f)
-            os.replace(tmp, self._cache_file)
-        except OSError as e:
-            logger.warning("Failed to persist TVDB cache: %s", e)
+            self._flush_cache()
+
+    def _cached(self, kind, key):
+        _, cache, dates = self._buffers()[0 if kind == 'series' else 1]
+        cutoff = time.time() - _CACHE_TTL_SECONDS
+        if key in cache and dates.get(key, cutoff) >= cutoff:
+            return cache[key]
+        if self._disk:
+            try:
+                row = self._disk.execute(
+                    'SELECT payload FROM entries WHERE kind=? AND id=? AND language=? AND at>=?',
+                    (kind, key, self._language, cutoff)).fetchone()
+                if row:
+                    return self._decode(kind, key, row[0])
+            except (sqlite3.Error, ValueError, OverflowError):
+                self._disable_disk()
+        return None
+
+    def _scan_hits(self, kind, ids):
+        with self._cache_lock:
+            _, cache, dates = self._buffers()[0 if kind == 'series' else 1]
+            cutoff = time.time() - _CACHE_TTL_SECONDS
+            hits = {key: cache[key] for key in ids if key in cache and dates.get(key, cutoff) >= cutoff}
+            missing = [key for key in ids if key not in hits]
+            if self._disk and missing:
+                marks = ','.join('?' for _ in missing)
+                try:
+                    rows = self._disk.execute(
+                        f'SELECT id,payload FROM entries WHERE kind=? AND language=? AND at>=? AND id IN ({marks})',
+                        (kind, self._language, cutoff, *missing))
+                    hits.update((key, self._decode(kind, key, payload)) for key, payload in rows)
+                except (sqlite3.Error, ValueError, OverflowError):
+                    self._disable_disk()
+            if kind == 'series':
+                return {k: v for k, v in hits.items() if self._current_series(v)}
+            return hits
+
+    @staticmethod
+    def _current_series(value):
+        return (value is not None and 'firstAired' in value
+                and all('score' in item for item in value.get('lists', [])))
+
+    def _remember(self, kind, key, value, epoch):
+        if self._epoch != epoch:
+            return
+        _, cache, dates = self._buffers()[0 if kind == 'series' else 1]
+        cache[key] = value
+        dates[key] = time.time()
+        if (len(cache) >= 256 or isinstance(value.get('series'), movie_store.Rows)
+                or len(value.get('lists', ())) >= movie_store.BATCH):
+            self._flush_cache(evict=True)
 
     # -- TheTVDB lookups (cached) --
 
@@ -382,16 +501,16 @@ class TvdbService:
             data = next((item for item in data if isinstance(item, dict)), {})
         return data if isinstance(data, dict) else {}
 
-    def _get_series_extended(self, series_id: int, *, required: bool = False) -> dict | None:
+    def _get_series_extended(self, series_id: int, *, required: bool = False, checked=False) -> dict | None:
         """Fetch a series' extended record (metadata + franchise lists), cached.
 
         Returns {name, year, image, slug, lists:[list base dicts]}.
         """
         with self._cache_lock:
-            cached = self._series_cache.get(series_id)
+            epoch = self._epoch
+            cached = None if checked else self._cached('series', series_id)
             # Re-fetch older entries missing release dates or list popularity.
-            if (cached is not None and 'firstAired' in cached
-                    and all('score' in lst for lst in cached.get('lists', []))):
+            if self._current_series(cached):
                 return cached
 
         data = self._extended_data(
@@ -422,26 +541,33 @@ class TvdbService:
             ],
         }
         with self._cache_lock:
-            self._series_cache[series_id] = meta
+            self._remember('series', series_id, meta, epoch)
         return meta
 
-    def _get_list_members(self, list_id: int, *, required: bool = False) -> dict | None:
+    def _get_list_members(self, list_id: int, *, required: bool = False, checked=False) -> dict | None:
         """Fetch a franchise list's member series IDs (+ list metadata), cached."""
         with self._cache_lock:
-            if list_id in self._list_cache:
-                return self._list_cache[list_id]
+            epoch = self._epoch
+            cached = None if checked else self._cached('lists', list_id)
+            if cached is not None:
+                return cached
 
         data = self._extended_data(f'/lists/{list_id}/extended', 'entities', required=required)
         if data is None:
             return None
         translated = self._translation(f'/lists/{list_id}')
-        series_ids = []
-        seen_series = set()
-        for ent in (data.get('entities') or []):
-            sid = ent.get('seriesId')
-            if isinstance(sid, int) and sid > 0 and sid not in seen_series:
-                seen_series.add(sid)
-                series_ids.append(sid)
+        entities = data.get('entities') or []
+        ids = (item.get('seriesId') for item in entities)
+        valid = (sid for sid in ids if isinstance(sid, int) and sid > 0)
+        if len(entities) < movie_store.BATCH:
+            series_ids = list(dict.fromkeys(valid))
+        else:
+            series_ids = movie_store.Rows()
+            with series_ids.db:
+                series_ids.db.execute('CREATE UNIQUE INDEX unique_id ON records(payload)')
+                series_ids.db.executemany('INSERT OR IGNORE INTO records(payload) VALUES (?)',
+                                          ((str(int(sid)),) for sid in valid))
+                series_ids.count = series_ids.db.total_changes
         info = {
             'name': translated.get('name') or data.get('name', 'Unknown franchise'),
             'image': data.get('image'),
@@ -449,7 +575,7 @@ class TvdbService:
             'series': series_ids,
         }
         with self._cache_lock:
-            self._list_cache[list_id] = info
+            self._remember('lists', list_id, info, epoch)
         return info
 
     # -- Gap-finding --
@@ -468,168 +594,210 @@ class TvdbService:
         lookups, franchise-member lists, member metadata) so the bar keeps
         moving instead of stalling at 100% during the back half.
         """
-        def superseded() -> bool:
-            return not self._scan.is_current(generation)
+        with closing(movie_store.workspace()) as db:
+            return self._scan_lists(db, owned_shows, owned_series_ids, show_existing, generation)
 
-        owned = {show['tvdbId']: show for show in owned_shows if isinstance(show.get('tvdbId'), int)}
-        owned_series_ids.update(owned)
-        seeds_by_list: dict[int, set[int]] = {}
-        libraries_by_list: dict[int, set[str]] = {}
-        relevant_lists: list[dict] = []  # list-base dicts, deduped
-        series_metadata: dict[int, dict | None] = {}
-        unchecked_shows: set[int] = set()
-        failures: list[str] = []
-        denied = threading.Event()
+    def _scan_lists(self, db, shows, owned, show_existing, generation):
+        results = tv_store.Results(db)
+        db.executescript("""
+            CREATE TABLE seeds (id INTEGER PRIMARY KEY, label, libraries, failed DEFAULT 0);
+            CREATE TABLE groups_found (id INTEGER PRIMARY KEY, label, title, position);
+            CREATE TABLE links (gid, sid, PRIMARY KEY(gid,sid)) WITHOUT ROWID;
+            CREATE TABLE members (gid, sid);
+            CREATE INDEX by_member ON members(sid, gid);
+            CREATE INDEX by_list ON members(gid);
+            CREATE TABLE metadata (id INTEGER PRIMARY KEY, payload);
+            CREATE TABLE unchecked (id INTEGER PRIMARY KEY);
+        """)
+        for page in movie_store.batches(shows):
+            rows = [(s['tvdbId'], s.get('name') or '', json.dumps(s.get('libraries') or []))
+                    for s in page if isinstance(s.get('tvdbId'), int)]
+            owned.update(row[0] for row in rows)
+            with db:
+                db.executemany('INSERT OR REPLACE INTO seeds(id,label,libraries) VALUES (?,?,?)', rows)
 
-        def set_phase(phase: str, total: int) -> None:
-            self._scan.update(generation, phase=phase, total=total, processed=0)
+        def active():
+            return self._scan.is_current(generation)
 
-        def lookup(getter, item_id: int) -> dict | None:
-            if denied.is_set() or superseded():
-                return None
-            try:
-                return getter(item_id, required=True)
-            except TvdbScanError as error:
-                if error.authentication_failed:
-                    denied.set()
-                raise
+        def count(table):
+            return db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
 
-        def lookup_result(future, describe_failure: Callable[[], tuple[str, set[int]]]) -> dict | None:
-            try:
-                return future.result()
-            except TvdbScanError as error:
-                description, affected = describe_failure()
-                if error.authentication_failed:
-                    raise TvdbScanError(redact_sensitive_text(
-                        f'TheTVDB denied the scan. Check the TheTVDB credentials. {description} ({error}).'
-                    )) from None
-                unchecked_shows.update(affected)
-                failures.append(f'{description} ({error})')
-                return None
+        def libraries(gid):
+            return {name for row, in db.execute("""
+                SELECT DISTINCT s.libraries FROM links l JOIN seeds s ON s.id=l.sid WHERE l.gid=?
+            """, (gid,)) for name in json.loads(row)}
 
-        def library_suffix(libraries) -> str:
-            return f' in {", ".join(sorted(libraries))}' if libraries else ''
+        def suffix(names):
+            return f' in {", ".join(sorted(names))}' if names else ''
 
-        # Phase 1: fetch each owned show's extended record (which carries its
-        # franchise lists) in parallel. Each phase has its own count, so the
-        # denominator stays meaningful instead of growing as work is discovered.
-        set_phase('shows', len(owned))
-        processed = 0
-        with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(lookup, self._get_series_extended, sid): sid for sid in owned}
-            for fut in as_completed(futures):
-                if superseded():
-                    return TvdbFranchiseScanResult()
-                processed += 1
-                sid = futures[fut]
-                name = owned[sid].get('name') or ''
-                libraries = owned[sid].get('libraries') or []
-                label = f'owned show "{name}" (series {sid})' if name else f'owned series {sid}'
-                meta = lookup_result(fut, lambda: (label + library_suffix(libraries), {sid}))
-                series_metadata[sid] = meta
-                self._scan.update(generation, processed=processed,
-                                  current_show=name)
-                if not meta:
-                    continue
-                for lst in meta.get('lists', []):
-                    if not lst.get('isOfficial'):
-                        continue
-                    list_id = lst.get('id')
-                    if list_id not in libraries_by_list:
-                        libraries_by_list[list_id] = set()
-                        relevant_lists.append(lst)
-                    libraries_by_list[list_id].update(libraries)
-                    seeds_by_list.setdefault(list_id, set()).add(sid)
-                self._scan.update(generation, franchises_found=len(relevant_lists))
+        def failure(label, error):
+            if error.authentication_failed:
+                raise TvdbScanError(redact_sensitive_text(
+                    f'TheTVDB denied the scan. Check the TheTVDB credentials. {label} ({error}).'
+                ))
+            message = f'{label} ({error})'
+            db.execute('INSERT INTO failures VALUES (?,?)', (message, message))
 
-        if superseded():
-            return TvdbFranchiseScanResult()
+        def remember(sid, meta):
+            if meta:
+                db.execute('INSERT INTO metadata VALUES (?,?)',
+                           (sid, json.dumps({k: v for k, v in meta.items() if k != 'lists'})))
 
-        # Phase 2: fetch each relevant franchise's member list in parallel.
-        set_phase('franchises', len(relevant_lists))
-        processed = 0
-        members_by_list: list[tuple[dict, dict]] = []
+        def phase(name, table, getter):
+            self._scan.update(generation, phase=name, total=count(table), processed=0)
+            denied = threading.Event()
+
+            def lookup(sid):
+                if not active() or denied.is_set():
+                    return None
+                try:
+                    return getter(sid, required=True, checked=True)
+                except TvdbScanError as error:
+                    if error.authentication_failed:
+                        denied.set()
+                    return error
+
+            processed = 0
+            last = None
+            while active():
+                # No open cursor or transaction when submitting network work.
+                page = db.execute(f'SELECT id FROM {table} WHERE id>? ORDER BY id LIMIT 64',
+                                  (last,)).fetchall() if last is not None else db.execute(
+                    f'SELECT id FROM {table} ORDER BY id LIMIT 64').fetchall()
+                if not page:
+                    return
+                last = page[-1][0]
+                ids = [row[0] for row in page]
+                hits = self._scan_hits('lists' if name == 'franchises' else 'series', ids)
+                pending = (sid for sid in ids if sid not in hits)
+                ready = list(hits.items())
+                ready.extend((sid, task.result()) for sid, task in tv_store.completed(pool, lookup, pending, active))
+                if not active():
+                    return
+                with db:
+                    for sid, value in ready:
+                        processed += 1
+                        self._scan.update(generation, processed=processed)
+                        yield sid, value
+
+        total = count('seeds')
         verified_empty_list = False
-        with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {
-                ex.submit(lookup, self._get_list_members, lst['id']): lst for lst in relevant_lists
-            }
-            for fut in as_completed(futures):
-                if superseded():
-                    return TvdbFranchiseScanResult()
-                processed += 1
-                lst = futures[fut]
-                list_id = lst['id']
-                label = f'franchise list {list_id} "{lst["name"]}"' + library_suffix(libraries_by_list[list_id])
-                members = lookup_result(fut, lambda: (label, seeds_by_list[list_id]))
-                self._scan.update(generation, processed=processed)
-                if members is None:
+        with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as pool:
+            groups = 0
+            for sid, meta in phase('shows', 'seeds', self._get_series_extended):
+                name, libs = db.execute('SELECT label,libraries FROM seeds WHERE id=?', (sid,)).fetchone()
+                if isinstance(meta, TvdbScanError):
+                    label = f'owned show "{name}" (series {sid})' if name else f'owned series {sid}'
+                    failure(label + suffix(json.loads(libs)), meta)
+                    db.execute('UPDATE seeds SET failed=1 WHERE id=?', (sid,))
+                    db.execute('INSERT INTO unchecked VALUES (?)', (sid,))
+                elif meta:
+                    if show_existing:
+                        remember(sid, meta)
+                    for item in meta.get('lists', []):
+                        if item.get('isOfficial'):
+                            gid = item['id']
+                            groups += db.execute('INSERT OR IGNORE INTO groups_found(id,label) VALUES (?,?)',
+                                                 (gid, item.get('name', 'Unknown franchise'))).rowcount
+                            db.execute('INSERT OR IGNORE INTO links VALUES (?,?)', (gid, sid))
+                self._scan.update(generation, current_show=name, franchises_found=groups)
+
+            position = 0
+            for gid, data in phase('franchises', 'groups_found', self._get_list_members):
+                label = db.execute('SELECT label FROM groups_found WHERE id=?', (gid,)).fetchone()[0]
+                if isinstance(data, TvdbScanError):
+                    failure(f'franchise list {gid} "{label}"' + suffix(libraries(gid)), data)
+                    db.execute('INSERT OR IGNORE INTO unchecked SELECT sid FROM links WHERE gid=?', (gid,))
                     continue
-                if len(members.get('series', [])) >= 2:
-                    # A verified list can establish membership for an owned
-                    # show whose own metadata did not load.
-                    for sid in members['series']:
-                        if sid in owned and series_metadata[sid] is None:
-                            seeds_by_list[list_id].add(sid)
-                            libraries_by_list[list_id].update(owned[sid].get('libraries') or [])
-                    members_by_list.append((lst, members))
-                else:
+                if data is None:
+                    continue
+                ids = data.get('series', [])
+                if len(ids) < 2:
+                    verified_empty_list = True
+                    continue
+                position += 1
+                db.execute('UPDATE groups_found SET title=?,position=? WHERE id=?',
+                           (data.get('name') or label, position, gid))
+                for batch in movie_store.batches(ids):
+                    if not active():
+                        return TvdbFranchiseScanResult()
+                    db.executemany('INSERT INTO members VALUES (?,?)', ((gid, sid) for sid in batch))
+                db.execute("""
+                    INSERT OR IGNORE INTO links SELECT m.gid,m.sid FROM members m
+                    JOIN seeds s ON s.id=m.sid WHERE m.gid=? AND s.failed=1
+                """, (gid,))
+                if not verified_empty_list and all(sid in owned for sid in ids):
                     verified_empty_list = True
 
-        # Determine which member series still need metadata (cached ones are free).
-        needed: dict[int, list[dict]] = {}
-        for lst, members in members_by_list:
-            for sid in members.get('series', []):
-                if sid in owned_series_ids and not show_existing:
-                    continue
-                if sid not in series_metadata:
-                    needed.setdefault(sid, []).append(lst)
+            if not active():
+                return TvdbFranchiseScanResult()
+            db.execute('CREATE TABLE needed(id INTEGER PRIMARY KEY)')
+            with db:
+                candidates = db.execute("""
+                    SELECT DISTINCT sid FROM members WHERE sid NOT IN (SELECT id FROM seeds)
+                """)
+                db.executemany('INSERT INTO needed VALUES (?)',
+                               ((sid,) for sid, in candidates if show_existing or sid not in owned))
+            for sid, meta in phase('titles', 'needed', self._get_series_extended):
+                if isinstance(meta, TvdbScanError):
+                    names = set()
+                    labels = []
+                    for gid, name in db.execute("""
+                        SELECT g.id,g.label FROM members m JOIN groups_found g ON g.id=m.gid
+                        WHERE m.sid=? ORDER BY g.position
+                    """, (sid,)):
+                        names.update(libraries(gid))
+                        labels.append(f'"{name}" (list {gid})')
+                        db.execute('INSERT OR IGNORE INTO unchecked SELECT sid FROM links WHERE gid=?', (gid,))
+                    failure(f'franchise member series {sid} in {", ".join(labels)}' + suffix(names), meta)
+                else:
+                    remember(sid, meta)
 
-        def describe_member(sid: int) -> tuple[str, set[int]]:
-            lists = needed[sid]
-            affected = set().union(*(seeds_by_list[lst['id']] for lst in lists))
-            libraries = set().union(*(libraries_by_list[lst['id']] for lst in lists))
-            franchises = ', '.join(f'"{lst["name"]}" (list {lst["id"]})' for lst in lists)
-            return f'franchise member series {sid} in {franchises}' + library_suffix(libraries), affected
-
-        # Phase 3: prefetch member metadata in parallel.
-        set_phase('titles', len(needed))
-        processed = 0
-        with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as ex:
-            futures = {ex.submit(lookup, self._get_series_extended, sid): sid for sid in needed}
-            for fut in as_completed(futures):
-                if superseded():
-                    return TvdbFranchiseScanResult()
-                processed += 1
-                sid = futures[fut]
-                series_metadata[sid] = lookup_result(fut, lambda: describe_member(sid))
-                self._scan.update(generation, processed=processed)
-
-        if superseded():
+        if not active():
             return TvdbFranchiseScanResult()
         self._save_cache()
-
-        # Build gaps from the records verified by this scan.
-        gaps: list[dict] = []
-        for lst, members in members_by_list:
-            if owned_series_ids.issuperset(members['series']):
-                verified_empty_list = True
-            libraries = sorted(libraries_by_list[lst['id']])
-            for gap in self._collect_list_gaps(lst, members, owned_series_ids, show_existing, series_metadata.get):
-                gap['libraries'] = libraries
-                gaps.append(gap)
-
-        gaps.sort(key=lambda g: (g['franchiseName'], str(g['year'])))
-        checked = len(owned) - len(unchecked_shows)
-        failures.sort()
+        with db:
+            for gid, title in db.execute('SELECT id,title FROM groups_found WHERE position IS NOT NULL ORDER BY position'):
+                names = sorted(libraries(gid))
+                members = db.execute("""
+                    SELECT m.sid,t.payload FROM members m JOIN metadata t ON t.id=m.sid
+                    WHERE m.gid=? ORDER BY m.rowid
+                """, (gid,))
+                for page in movie_store.batches(members):
+                    if not active():
+                        return TvdbFranchiseScanResult()
+                    results.add(title, (
+                        # Without existing shows only unowned candidates were staged.
+                        dict(self._entry(sid, json.loads(payload), title, bool(show_existing) and sid in owned),
+                             libraries=names)
+                        for sid, payload in page
+                    ))
+        gaps = results.ordered()
+        unchecked = count('unchecked')
+        checked = total - unchecked
+        failure_count, failures = results.problems()
         if failures and not checked and not verified_empty_list and not any(not gap['owned'] for gap in gaps):
             raise TvdbScanError(redact_sensitive_text(
-                f'TheTVDB could not verify any franchises. {"; ".join(failures[:5])}.'
+                f'TheTVDB could not verify any franchises. {"; ".join(failures)}.'
             ))
-        warning = gap_scan_warning('shows', checked, len(unchecked_shows), gaps, failures)
+        warning = gap_scan_warning('shows', checked, unchecked, gaps, failures, problem_count=failure_count)
         return TvdbFranchiseScanResult(
-            gaps=gaps, warning=warning, checked_count=checked, unchecked_count=len(unchecked_shows),
+            gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked,
         )
+
+    @staticmethod
+    def _entry(sid, meta, franchise_name, is_owned):
+        return {
+            'tvdbId': sid,
+            'name': meta.get('name', 'Unknown'),
+            'year': meta.get('year') or 'N/A',
+            'releaseDate': meta.get('firstAired') or '',
+            'posterUrl': meta.get('image'),
+            'overview': meta.get('overview', ''),
+            'slug': meta.get('slug'),
+            'franchiseName': franchise_name,
+            'owned': is_owned,
+        }
 
     @staticmethod
     def _collect_list_gaps(
@@ -652,17 +820,7 @@ class TvdbService:
             meta = lookup_series(sid)
             if not meta:
                 continue
-            out.append({
-                'tvdbId': sid,
-                'name': meta.get('name', 'Unknown'),
-                'year': meta.get('year') or 'N/A',
-                'releaseDate': meta.get('firstAired') or '',
-                'posterUrl': meta.get('image'),
-                'overview': meta.get('overview', ''),
-                'slug': meta.get('slug'),
-                'franchiseName': franchise_name,
-                'owned': is_owned,
-            })
+            out.append(TvdbService._entry(sid, meta, franchise_name, is_owned))
         return out
 
     @staticmethod
@@ -742,7 +900,7 @@ class TvdbService:
         with self._cache_lock:
             for g in gaps:
                 sid = g.get('tvdbId')
-                meta = self._series_cache.get(sid) if sid is not None else None
+                meta = self._cached('series', sid) if sid is not None else None
                 if not meta:
                     out.append(g)
                     continue
@@ -803,7 +961,7 @@ class TvdbService:
         )
         thread = threading.Thread(
             target=copy_context().run,
-            args=(self._run_scan, list(owned_shows), set(owned_series_ids), show_existing, libraries, generation),
+            args=(self._run_scan, owned_shows, owned_series_ids, show_existing, libraries, generation),
             daemon=True,
         )
         thread.start()
@@ -840,17 +998,16 @@ class TvdbService:
                                      total_owned=len(owned_series_ids), completed_at=completed_at):
                 return
             self.persist_last_scan(result, owned_series_ids, libraries, completed_at)
-            missing_gaps = [g for g in result.gaps if not g.get('owned')]
             scan_history.record(
                 media_type='tv',
                 libraries=libraries,
                 total_owned=len(owned_series_ids),
-                missing=len(missing_gaps),
+                missing=0,  # record counts actionable rows during compaction
                 status='partial' if result.warning else 'success',
                 trigger='manual',
                 message=result.warning,
                 completed_at=completed_at,
-                gaps=missing_gaps,
+                gaps=result.gaps,
             )
         except Exception as e:
             if not self._scan.fail(generation, str(e)):

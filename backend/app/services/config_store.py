@@ -10,6 +10,7 @@ import threading
 import uuid
 
 from cryptography.fernet import Fernet, InvalidToken
+from app.services import movie_store
 from app.services.media_servers import scan_scope
 from app.services.redaction import remember_configured_secrets
 
@@ -244,7 +245,7 @@ _SIDECAR_KEYS = {
 _SCOPED_SCAN_KEYS = {'last_scan', 'last_tv_scan', 'last_tv_scan_tvdb', 'last_tv_scan_tmdb',
                      'scan_history', 'schedule_run_history', 'schedule_last_run',
                      'ignored_movies', 'ignored_shows', 'ignored_tmdb_shows'}
-_SCOPED_SIDECAR = re.compile(r'(?:last_scan|last_tv_scan(?:_tvdb|_tmdb)?|scan_history|schedule_run_history)_[0-9a-f]{64}')
+_SCOPED_SIDECAR = re.compile(r'(?:last_scan|last_tv_scan(?:_tvdb|_tmdb)?|scan_history|schedule_run_history|tv_completeness_results)_[0-9a-f]{64}')
 
 
 def _scoped_key(key):
@@ -274,7 +275,13 @@ def _sidecar_write(key: str, value) -> None:
         except OSError:
             pass  # best-effort on Windows
         os.replace(tmp, path)
-    except OSError as e:
+    except Exception as e:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.warning("Could not remove temporary sidecar %s", tmp)
         logger.warning("Failed to write sidecar %s: %s", path, e)
         raise
 
@@ -313,10 +320,21 @@ def _sidecar_get(key: str, default):
     return default
 
 
+def _scan_document(key):
+    return re.fullmatch(r'(?:last_scan|last_tv_scan_tvdb|last_tv_scan_tmdb|scan_history)(?:_[0-9a-f]{64})?'
+                        r'|tv_completeness_results_[0-9a-f]{64}', key)
+
+
 def get(key: str, default=None):
     key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
+            if _scan_document(key) and os.path.isfile(_sidecar_path(key + '.v1')):
+                with open(_sidecar_path(key + '.v1'), encoding='utf-8') as document:
+                    return movie_store.decode(_DATA_DIR, key, json.load(document))
+            path = _sidecar_path(key)
+            if (key == 'scan_history' or key.startswith('scan_history_')) and os.path.isfile(path):
+                return movie_store.import_history(_DATA_DIR, key, path, _sidecar_write)
             return _sidecar_get(key, default)
     return load().get(key, default)
 
@@ -325,7 +343,13 @@ def put(key: str, value) -> None:
     key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
-            _sidecar_write(key, value)
+            if _scan_document(key) and (
+                os.path.isfile(_sidecar_path(key + '.v1')) or movie_store.has_rows(value)
+            ):
+                _ensure_dir()
+                movie_store.publish(_DATA_DIR, key, value, _sidecar_write)
+            else:
+                _sidecar_write(key, value)
         return
     with _WRITE_LOCK:
         data = load()
@@ -341,6 +365,12 @@ def remove(key: str) -> None:
                 os.remove(_sidecar_path(key))
             except FileNotFoundError:
                 pass
+            if _scan_document(key):
+                try:
+                    os.remove(_sidecar_path(key + '.v1'))
+                except FileNotFoundError:
+                    pass
+                movie_store.purge(_DATA_DIR, key)
             _strip_encrypted_key(key)  # also clear any pre-migration copy
         return
     with _WRITE_LOCK:

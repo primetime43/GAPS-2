@@ -3,7 +3,7 @@ import threading
 from urllib.parse import quote
 import requests
 from app.models.media_connection import ItemServerConnection
-from app.services import config_store
+from app.services import config_store, movie_store, tv_store
 from app.services.poster_urls import poster_url
 
 logger = logging.getLogger(__name__)
@@ -216,7 +216,7 @@ class JellyfinService:
         with self._connection_lock:
             self._movies_cache = {}
 
-    def _fetch_all_items(self, connection: ItemServerConnection, base_params: dict, timeout, *, max_items=None) -> tuple[list | None, int | None]:
+    def _fetch_all_items(self, connection: ItemServerConnection, base_params: dict, timeout, *, max_items=None, page_sink=None) -> tuple[list | None, int | None]:
         """Fetch every item across pages. A single /Items response is capped, so a
         library larger than the cap would otherwise be silently truncated; page via
         StartIndex until TotalRecordCount is reached. Returns (items, None) on
@@ -224,36 +224,60 @@ class JellyfinService:
         the caller's try/except.
         """
         page_size = 10000 if max_items is None else min(1000, max_items + 1)
-        max_pages = 1000    # backstop against a server that ignores StartIndex
+        pages_left = 1000  # Legacy callers accumulating a list only.
+        if page_sink:
+            kind = base_params.get('IncludeItemTypes')
+            batch = 2000 if kind == 'Episode' else movie_store.BATCH
+            guard = None
+            page_size = batch
+        reported = None
         items: list = []
         start = 0
         headers = self.connection_headers(connection.api_key)
-        for _ in range(max_pages):
+        while page_sink or pages_left:
+            pages_left -= 1
             params = {**base_params, 'StartIndex': str(start), 'Limit': str(page_size)}
             resp = requests.get(connection.items_url, headers=headers, params=params, timeout=timeout, allow_redirects=False)
             if resp.status_code != 200:
                 return None, resp.status_code
             data = resp.json()
             page = data.get('Items', []) or []
-            if max_items is not None and len(items) + len(page) > max_items:
+            if max_items is not None and start + len(page) > max_items:
                 raise ValueError('Media inventory exceeds the item limit.')
-            items.extend(page)
+            if page_sink:
+                total = data.get('TotalRecordCount')
+                if not isinstance(data.get('Items'), list) or len(page) > page_size:
+                    raise ValueError('Invalid movie page.')
+                if total is not None:
+                    if type(total) is not int or (reported is not None and reported != total):
+                        raise ValueError('Movie inventory changed during scan.')
+                    reported = total
+                if reported is not None and (start + len(page) > reported or (not page and start < reported)):
+                    raise ValueError('Incomplete movie inventory.')
+                if reported is None:
+                    # A finite total already bounds the loop. Without one a
+                    # server ignoring StartIndex could repeat pages forever.
+                    guard = guard or movie_store.PageGuard()
+                    guard.check(item.get('Id') or item for item in page)
+                page_sink(page)
+            else:
+                items.extend(page)
             if not page:
                 break
             start += len(page)
-            total = data.get('TotalRecordCount')
+            total = reported if page_sink else data.get('TotalRecordCount')
             if isinstance(total, int):
                 # TotalRecordCount is authoritative — keep paging even if the
                 # server returned a short page (some configs cap below our Limit).
                 if start >= total:
                     break
-            elif len(page) < page_size:
+            elif len(page) < page_size and not (page_sink and kind == 'Episode'):
                 break
         return items, None
 
     def get_movies(self, library_name: str) -> tuple[list[dict] | None, str | None]:
         inventory, error = self.get_movie_inventory(library_name)
-        return (inventory['movies'] if inventory is not None else None), error
+        return (list(inventory['movies']) if inventory is not None else None), error
 
     def get_movie_inventory(self, library_name: str, *, refresh: bool = False) -> tuple[dict | None, str | None]:
         with self._connection_lock:
@@ -290,14 +314,9 @@ class JellyfinService:
 
             prefs = config_store.get('preferences', {})
             timeout = prefs.get('mediaServerTimeout', 30)
-            items, status = self._fetch_all_items(connection, base_params, timeout)
-            if status is not None:
-                return None, f'Failed to fetch movies (HTTP {status})'
+            builder = movie_store.Inventory()
 
-            movie_data = []
-            tmdb_ids = []
-
-            for item in items:
+            def convert(item):
                 provider_ids = item.get('ProviderIds', {})
                 imdb_id = provider_ids.get('Imdb')
                 tmdb_id = None
@@ -317,7 +336,7 @@ class JellyfinService:
 
                 year = item.get('ProductionYear')
 
-                movie_data.append({
+                return {
                     'name': item.get('Name', ''),
                     'year': year,
                     'overview': item.get('Overview', ''),
@@ -325,17 +344,19 @@ class JellyfinService:
                     'imdbId': imdb_id,
                     'tmdbId': tmdb_id,
                     'tvdbId': tvdb_id,
-                })
-                if tmdb_id:
-                    tmdb_ids.append(tmdb_id)
+                }
+
+            def consume(page):
+                builder.add(page, lambda item: item.get('Id'), convert)
+
+            _, status = self._fetch_all_items(connection, base_params, timeout, page_sink=consume)
+            if status is not None:
+                return None, f'Failed to fetch movies (HTTP {status})'
 
             with self._connection_lock:
                 if self.connection_snapshot() != connection:
                     return None, "Media connection changed."
-                inventory = {
-                    'movies': movie_data,
-                    'tmdbIds': tmdb_ids,
-                }
+                inventory = builder.result()
                 self._movies_cache[library_name] = inventory
 
             return inventory, None
@@ -357,7 +378,7 @@ class JellyfinService:
     def get_shows(self, library_name: str, *, fresh: bool = False) -> tuple[list[dict] | None, str | None]:
         """Fetch TV shows (with TheTVDB IDs) from a library, cached per library."""
         inventory, error = self.get_show_inventory(library_name, refresh=fresh, cache_result=not fresh)
-        return (inventory['shows'] if inventory is not None else None), error
+        return (list(inventory['shows']) if inventory is not None else None), error
 
     def get_show_inventory(self, library_name: str, *, refresh: bool = False,
                            cache_result: bool = True) -> tuple[dict | None, str | None]:
@@ -394,15 +415,9 @@ class JellyfinService:
 
             prefs = config_store.get('preferences', {})
             timeout = prefs.get('mediaServerTimeout', 30)
-            items, status = self._fetch_all_items(connection, base_params, timeout)
-            if status is not None:
-                return None, f'Failed to fetch shows (HTTP {status})'
+            builder = tv_store.Inventory()
 
-            show_data = []
-            tvdb_ids = []
-            tmdb_ids = []
-
-            for item in items:
+            def convert(item):
                 provider_ids = item.get('ProviderIds', {})
                 imdb_id = provider_ids.get('Imdb')
                 tmdb_id = None
@@ -427,7 +442,7 @@ class JellyfinService:
                     image_url = poster_url('jellyfin', connection.base_url, connection.api_key,
                                            item_id=item['Id'], image_tag=item['ImageTags']['Primary'])
 
-                show_data.append({
+                return {
                     'serverId': item.get('Id'),
                     'name': item.get('Name', ''),
                     'year': item.get('ProductionYear'),
@@ -436,13 +451,15 @@ class JellyfinService:
                     'imdbId': imdb_id,
                     'tmdbId': tmdb_id,
                     'tvdbId': tvdb_id,
-                })
-                if tvdb_id:
-                    tvdb_ids.append(tvdb_id)
-                if tmdb_id:
-                    tmdb_ids.append(tmdb_id)
+                }
 
-            inventory = {'shows': show_data, 'tvdbIds': tvdb_ids, 'tmdbIds': tmdb_ids}
+            def consume(page):
+                builder.add(map(convert, page))
+
+            _, status = self._fetch_all_items(connection, base_params, timeout, page_sink=consume)
+            if status is not None:
+                return None, f'Failed to fetch shows (HTTP {status})'
+            inventory = builder.result()
             with self._connection_lock:
                 if self.connection_snapshot() != connection:
                     return None, "Media connection changed."
@@ -455,14 +472,14 @@ class JellyfinService:
             return None, str(e)
 
 
-    def get_library_episodes(self, library_name: str):
+    def get_library_episodes(self, library_name: str, *, sink=None):
         from app.services.media_servers import load_item_episodes
 
         connection = self.connection_snapshot()
         if not connection:
             return None, 'Not connected'
         timeout = config_store.get('preferences', {}).get('mediaServerTimeout', 30)
-        return load_item_episodes(self, library_name, connection, timeout)
+        return load_item_episodes(self, library_name, connection, timeout, sink=sink)
 
     @property
     def shows_cache(self) -> dict:

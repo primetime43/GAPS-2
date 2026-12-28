@@ -52,7 +52,8 @@ def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str 
         logger.warning('Failed to persist %s: %s', key, error)
 
 
-def gap_scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict], problems: list[str]) -> str:
+def gap_scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict], problems: list[str],
+                     *, problem_count: int | None = None) -> str:
     if not problems:
         return ''
     missing = sum(not gap['owned'] for gap in gaps)
@@ -61,8 +62,9 @@ def gap_scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict],
         f'Scan completed with warnings. {checked} of {checked + unchecked} {items} checked, '
         f'{unchecked} unchecked, {missing} missing {items} verified. {examples}'
     )
-    if len(problems) > 5:
-        warning += f' (+{len(problems) - 5} more lookup failures)'
+    count = len(problems) if problem_count is None else problem_count
+    if count > 5:
+        warning += f' (+{count - 5} more lookup failures)'
     return redact_sensitive_text(warning)
 
 

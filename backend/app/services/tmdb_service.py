@@ -5,14 +5,16 @@ import re
 import threading
 from contextvars import copy_context
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 import requests
 
 from app.models.language import normalize_language
-from app.services import config_store, scan_history
+from app.services import config_store, movie_scan, movie_store, scan_history, tv_store
+from app.services.movie_cache import MovieCache
 from app.services.redaction import redact_sensitive_text
 from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
 
@@ -127,10 +129,8 @@ class TmdbService:
         # (see _POPULAR_CACHE_TTL_SECONDS). In-memory only.
         self._popular_people_cache: dict[str, dict] = {}
 
-        # Persistent cache for the collection lookups (the expensive ones).
-        # _id_cache is intentionally not persisted — its search-key entries are
-        # cheap to regenerate and least stable. Per-entry timestamps live in
-        # parallel dicts so the in-memory cache shape stays unchanged.
+        # Only pending collection writes and timestamps for legacy imports
+        # live in memory. Search results are bounded and non-persistent.
         self._mc_cache_ts: dict[int, float] = {}
         self._coll_cache_ts: dict[int, float] = {}
         self._imdb_id_cache_ts: dict[int, float] = {}
@@ -146,6 +146,8 @@ class TmdbService:
         # the multi-MB JSON write to disk.
         self._cache_lock = threading.Lock()
         self._cache_save_lock = threading.Lock()
+        self._movie_db = MovieCache(os.path.join(config_store.data_dir(), 'tmdb_collections.sqlite3'),
+                                    self._language, _CACHE_TTL_SECONDS)
         self._load_persistent_cache()
 
         # Scan progress tracking (shared between request thread and scan thread).
@@ -179,6 +181,7 @@ class TmdbService:
             self._collection_cache.clear()
             self._mc_cache_ts.clear()
             self._coll_cache_ts.clear()
+            self._movie_db.clear(self._language)
             self._person_credits_cache.clear()
             self._popular_people_cache.clear()
             self._genre_cache.clear()
@@ -231,11 +234,12 @@ class TmdbService:
 
     def notification_gaps(self, gaps: list[dict]) -> list[dict]:
         """Apply notification thresholds without discarding stored scan results."""
-        return [g for g in gaps if self._passes_quality_filter({
+        selected = (g for g in gaps if self._passes_quality_filter({
             'release_date': g.get('releaseDate'),
             'vote_average': g.get('voteAverage'),
             'vote_count': g.get('voteCount'),
-        })]
+        }))
+        return movie_store.Rows(selected) if isinstance(gaps, movie_store.Rows) else list(selected)
 
     def clear_cache(self) -> None:
         """Clear all TMDB response caches for a fresh scan."""
@@ -247,6 +251,7 @@ class TmdbService:
             self._tv_external_cache.clear()
             self._mc_cache_ts.clear()
             self._coll_cache_ts.clear()
+            self._movie_db.clear(self._language)
             self._imdb_id_cache_ts.clear()
             self._tv_external_cache_ts.clear()
             self._id_cache_dirty = False
@@ -283,32 +288,24 @@ class TmdbService:
                 logger.warning("Failed to persist cache %s: %s", path, e)
 
     def _load_persistent_cache(self) -> None:
-        """Populate in-memory caches from disk, dropping entries older than the TTL.
-
-        Collections live in `_cache_file`; the external-id maps live in their own
-        `_id_cache_file`. For installs that predate the split, the id maps may
-        still be embedded in the collection file — read them from there as a
-        one-time migration when the dedicated file isn't present yet.
-        """
-        collection_data = self._read_cache_json(self._cache_file)
+        """Seed the SQLite cache from legacy JSON and load external-id maps."""
+        # Large legacy caches are rebuildable. Never load an unbounded JSON map.
+        collection_data = None
+        if self._movie_db.import_legacy:
+            try:
+                if os.path.getsize(self._cache_file) <= 8 * 1024 * 1024:
+                    collection_data = self._read_cache_json(self._cache_file)
+            except OSError:
+                pass
         if collection_data and collection_data.get('language', 'en') == self._language:
             self._load_collection_sections(collection_data)
+            self._save_collection_cache()
 
         id_data = self._read_cache_json(self._id_cache_file)
         if id_data is None:
             id_data = collection_data  # migrate from the legacy combined file
         if id_data:
             self._load_id_sections(id_data)
-
-        if self._movie_collection_cache or self._collection_cache:
-            logger.info(
-                "Loaded TMDB cache: %d collection memberships, %d collections, "
-                "%d imdb ids, %d tv external ids",
-                len(self._movie_collection_cache),
-                len(self._collection_cache),
-                len(self._imdb_id_cache),
-                len(self._tv_external_cache),
-            )
 
     def _load_collection_sections(self, data: dict) -> None:
         now = time.time()
@@ -385,35 +382,25 @@ class TmdbService:
             }
             self._tv_external_cache_ts[key] = ts
 
-    def _save_collection_cache(self) -> None:
-        """Write the collection caches (the large maps) to `_cache_file`. Called
-        at scan end, so the big write is infrequent."""
-        now = time.time()
-        # Snapshot under the cache lock so concurrent inserts can't corrupt the
-        # iteration; serialization + file I/O happen outside it.
+    def _memberships(self, ids):
+        if not hasattr(self, '_movie_db'):
+            return {}
         with self._cache_lock:
-            for key in self._movie_collection_cache:
-                self._mc_cache_ts.setdefault(key, now)
-            for key in self._collection_cache:
-                self._coll_cache_ts.setdefault(key, now)
-            mc_snapshot = list(self._movie_collection_cache.items())
-            coll_snapshot = list(self._collection_cache.items())
-            mc_ts = dict(self._mc_cache_ts)
-            coll_ts = dict(self._coll_cache_ts)
+            hits = self._movie_db.memberships(ids)
+            hits.update((mid, self._movie_collection_cache[mid]) for mid in ids if mid in self._movie_collection_cache)
+            return hits
 
-        payload: dict = {
-            'version': _COLLECTION_CACHE_VERSION,
-            'language': self._language,
-            'movie_collection': {
-                str(key): {'value': value, 'at': mc_ts.get(key, now)}
-                for key, value in mc_snapshot
-            },
-            'collections': {
-                str(key): {'value': value, 'at': coll_ts.get(key, now)}
-                for key, value in coll_snapshot
-            },
-        }
-        self._atomic_write_json(self._cache_file, payload)
+    def _flush_collections(self):
+        self._movie_db.save(self._movie_collection_cache, self._collection_cache,
+                            self._mc_cache_ts, self._coll_cache_ts)
+        self._movie_collection_cache.clear()
+        self._collection_cache.clear()
+        self._mc_cache_ts.clear()
+        self._coll_cache_ts.clear()
+
+    def _save_collection_cache(self) -> None:
+        with self._cache_lock:
+            self._flush_collections()
 
     def _save_id_cache(self) -> None:
         """Write the external-id maps to their own (small) file. Only *positive*
@@ -512,6 +499,8 @@ class TmdbService:
                     raise TmdbMovieLookupError('TMDB returned invalid IMDb lookup results.')
                 resolved = results[0]['id'] if results else None
                 with self._cache_lock:
+                    if len(self._id_cache) >= 2048:
+                        self._id_cache.clear()
                     self._id_cache[cache_key] = resolved
             if resolved is not None:
                 return resolved
@@ -540,6 +529,8 @@ class TmdbService:
                     resolved = result['id']
                     break
             with self._cache_lock:
+                if len(self._id_cache) >= 2048:
+                    self._id_cache.clear()
                 self._id_cache[cache_key] = resolved
             return resolved
 
@@ -608,11 +599,15 @@ class TmdbService:
         """
         return self._resolve_external_batch(self.get_imdb_id, tmdb_ids)
 
-    def _get_collection_id(self, api_key: str, tmdb_id: int) -> int | None:
+    def _get_collection_id(self, api_key: str, tmdb_id: int, *, checked=False) -> int | None:
         """Get the collection ID for a movie, using cache."""
         with self._cache_lock:
             if tmdb_id in self._movie_collection_cache:
                 return self._movie_collection_cache[tmdb_id]
+            epoch = self._movie_db.epoch
+            hit = {} if checked else self._movie_db.memberships([tmdb_id])
+            if tmdb_id in hit:
+                return hit[tmdb_id]
 
         data = self._movie_lookup(api_key, f'/movie/{tmdb_id}', language=self._language)
         collection = data.get('belongs_to_collection')
@@ -623,14 +618,33 @@ class TmdbService:
         coll_id = collection['id'] if collection else None
 
         with self._cache_lock:
-            self._movie_collection_cache[tmdb_id] = coll_id
+            if epoch == self._movie_db.epoch:
+                self._movie_collection_cache[tmdb_id] = coll_id
+                if len(self._movie_collection_cache) >= movie_store.BATCH:
+                    self._flush_collections()
         return coll_id
 
-    def _get_collection(self, api_key: str, collection_id: int) -> dict:
+    def _scan_collections(self, ids):
+        """Keep cache hits off the network worker queue."""
+        if not hasattr(self, '_movie_db'):
+            return {}
+        hits = {}
+        for group in ids:
+            with self._cache_lock:
+                value = self._collection_cache.get(group) or self._movie_db.collection(group, paged=True)
+            if value is not None:
+                hits[group] = value
+        return hits
+
+    def _get_collection(self, api_key: str, collection_id: int, *, checked=False) -> dict:
         """Fetch full collection data, using cache."""
         with self._cache_lock:
             if collection_id in self._collection_cache:
                 return self._collection_cache[collection_id]
+            epoch = self._movie_db.epoch
+            cached = None if checked else self._movie_db.collection(collection_id)
+            if cached is not None:
+                return cached
 
         data = self._movie_lookup(api_key, f'/collection/{collection_id}', language=self._language)
         parts = data.get('parts')
@@ -643,7 +657,10 @@ class TmdbService:
             raise TmdbMovieLookupError('TMDB returned invalid collection details.')
 
         with self._cache_lock:
-            self._collection_cache[collection_id] = data
+            if epoch == self._movie_db.epoch:
+                self._collection_cache[collection_id] = data
+                if len(self._collection_cache) >= 64 or len(parts) >= movie_store.BATCH:
+                    self._flush_collections()
         return data
 
     def _build_gap_entries(
@@ -662,6 +679,7 @@ class TmdbService:
         """
         collection_name = coll_data.get("name", "Unknown Collection")
         entries = []
+        today = date.today().isoformat()
         for part in coll_data.get("parts", []):
             part_id = part["id"]
             is_owned = part_id in owned_tmdb_ids
@@ -677,7 +695,7 @@ class TmdbService:
             # filters. Scheduled notifications apply their thresholds separately.
             poster = part.get("poster_path")
             release_date = part.get("release_date") or ""
-            if not is_owned and (not release_date or release_date > date.today().isoformat()):
+            if not is_owned and (not release_date or release_date > today):
                 continue
             entries.append({
                 "tmdbId": part_id,
@@ -721,9 +739,12 @@ class TmdbService:
         for legacy entries that predate persisted URLs.
         """
         out = []
-        with self._cache_lock:
-            parts_by_id = self._cached_parts_by_id()
-            for g in gaps:
+        for batch in movie_store.batches(gaps):
+            with self._cache_lock:
+                ids = [g['tmdbId'] for g in batch if g.get('tmdbId') is not None]
+                parts_by_id = self._movie_db.parts(ids) if hasattr(self, '_movie_db') else {}
+                parts_by_id.update(self._cached_parts_by_id())
+            for g in batch:
                 tmdb_id = g.get("tmdbId")
                 part = parts_by_id.get(tmdb_id) if tmdb_id is not None else None
                 if not part:
@@ -807,7 +828,8 @@ class TmdbService:
                 or not prior.get('release_filter_complete') or not prior.get('library_provenance_complete')
                 or not prior.get('tmdb_lookup_complete')):
             return None
-        if not isinstance(prior.get('gaps'), list) or not isinstance(prior.get('owned_keys'), list):
+        if not isinstance(prior.get('gaps'), (list, movie_store.Rows)) or not isinstance(
+                prior.get('owned_keys'), (list, movie_store.Rows)):
             return None
         if set(prior.get('libraries') or []) != set(libraries):
             return None
@@ -837,8 +859,9 @@ class TmdbService:
         """
         libraries = list(library_names or [])
         prior = self._load_incremental_prior(libraries) if incremental else None
-        if prior and not set(prior['owned_keys']).issubset(self._movie_key(movie) for movie in owned_movies):
-            prior = None
+        if prior:
+            keys = movie_scan.incremental_keys(prior, owned_movies, self._movie_key)
+            prior = dict(prior, _keys=keys) if keys is not None else None
         generation = self._scan.begin(
             total=len(owned_movies),
             total_owned=len(owned_tmdb_ids),
@@ -870,11 +893,11 @@ class TmdbService:
         incremental Update diffs). Shared by the manual background scan
         (`_run_scan`) and the scheduled scan so both leave identical state."""
         snapshot = {
-            'gaps': gaps or [],
+            'gaps': gaps if gaps is not None else [],
             'total_owned': len(owned_tmdb_ids),
             'libraries': list(libraries),
             'completed_at': completed_at,
-            'owned_keys': [self._movie_key(m) for m in owned_movies],
+            'owned_keys': movie_store.Rows(self._movie_key(m) for m in owned_movies),
             'rating_filter_complete': True,
             'ownership_reconciled': True,
             'release_filter_complete': True,
@@ -908,17 +931,16 @@ class TmdbService:
                                      total_owned=len(owned_tmdb_ids), completed_at=completed_at):
                 return
             self.persist_last_scan(result.gaps, owned_movies, owned_tmdb_ids, libraries, completed_at, warning=result.warning)
-            missing_gaps = [g for g in result.gaps if not g.get('owned')]
             scan_history.record(
                 media_type='movie',
                 libraries=libraries,
                 total_owned=len(owned_tmdb_ids),
-                missing=len(missing_gaps),
+                missing=0,  # record derives the actionable count while compacting rows
                 status='partial' if result.warning else 'success',
                 trigger='manual',
                 message=result.warning,
                 completed_at=completed_at,
-                gaps=missing_gaps,
+                gaps=result.gaps,
             )
         except Exception as e:
             if not self._scan.fail(generation, str(e)):
@@ -949,162 +971,10 @@ class TmdbService:
         remaining library using the same results and warm cache so an incomplete
         scan can publish only gaps verified against the current inventory.
         """
-        movie_results: dict[int, tuple[int | None, int | None, TmdbMovieLookupError | None]] = {}
-        collection_movies: dict[int, list[int]] = {}
-        collections: dict[int, dict | TmdbMovieLookupError] = {}
-        denied = threading.Event()
-
-        def active() -> bool:
-            return not denied.is_set() and self._scan.is_current(generation)
-
-        def resolve(index: int):
-            if not active():
-                return None
-            movie = owned_movies[index]
-            tmdb_id = movie.get('tmdbId')
-            try:
-                tmdb_id = self.resolve_tmdb_id(
-                    api_key, tmdb_id, movie.get('imdbId'), movie.get('name'), movie.get('year'),
-                )
-                collection_id = self._get_collection_id(api_key, tmdb_id) if tmdb_id else None
-                return tmdb_id, collection_id, None
-            except TmdbMovieLookupError as error:
-                if error.status in (401, 403):
-                    denied.set()
-                return tmdb_id, None, error
-
-        def resolve_movies(pool: ThreadPoolExecutor, indices: list[int]) -> None:
-            self._scan.update(generation, total=len(movie_results) + len(indices))
-            futures = {pool.submit(resolve, index): index for index in indices}
-            for future in as_completed(futures):
-                index = futures[future]
-                outcome = future.result()
-                if outcome is None:
-                    continue
-                movie_results[index] = outcome
-                tmdb_id, collection_id, _ = outcome
-                if tmdb_id:
-                    owned_tmdb_ids.add(tmdb_id)
-                if collection_id:
-                    collection_movies.setdefault(collection_id, []).append(index)
-                self._scan.update(
-                    generation, processed=len(movie_results), current_movie=owned_movies[index].get('name', ''),
-                )
-            self._scan.update(generation, collections_found=len(collection_movies))
-
-        def fetch(collection_id: int):
-            if not active():
-                return None
-            try:
-                return self._get_collection(api_key, collection_id)
-            except TmdbMovieLookupError as error:
-                if error.status in (401, 403):
-                    denied.set()
-                return error
-
-        def fetch_collections(pool: ThreadPoolExecutor) -> None:
-            futures = {
-                pool.submit(fetch, collection_id): collection_id
-                for collection_id in collection_movies.keys() - collections.keys()
-            }
-            for future in as_completed(futures):
-                outcome = future.result()
-                if outcome is not None:
-                    collections[futures[future]] = outcome
-
-        owned_tmdb_ids.update(movie['tmdbId'] for movie in owned_movies if movie.get('tmdbId'))
-        prior_keys = set(prior['owned_keys']) if prior else set()
-        new_movies = [
-            index for index, movie in enumerate(owned_movies) if self._movie_key(movie) not in prior_keys
-        ]
-        with ThreadPoolExecutor(max_workers=_EXTERNAL_ID_WORKERS) as pool:
-            resolve_movies(pool, new_movies)
-            fetch_collections(pool)
-            if prior and active() and (
-                any(error for _, _, error in movie_results.values())
-                or any(isinstance(outcome, TmdbMovieLookupError) for outcome in collections.values())
-            ):
-                prior = None
-                resolve_movies(pool, [index for index in range(len(owned_movies)) if index not in movie_results])
-                fetch_collections(pool)
-
-        if not self._scan.is_current(generation):
-            return TmdbGapScanResult()
-        self._save_collection_cache()
-
-        def movie_label(index: int) -> str:
-            movie = owned_movies[index]
-            tmdb_id = movie_results[index][0]
-            label = f'"{movie.get("name") or "Unknown title"}"'
-            if movie.get('year'):
-                label += f' ({movie["year"]})'
-            if tmdb_id:
-                label += f', TMDB {tmdb_id}'
-            if movie.get('libraries'):
-                label += f' in {", ".join(movie["libraries"])}'
-            return label
-
-        failed_movies = {index for index, (_, _, error) in movie_results.items() if error}
-        unknown_ownership = any(not movie_results[index][0] for index in failed_movies)
-        failed_membership_libraries: dict[int, set[str]] = {}
-        for index in failed_movies:
-            tmdb_id = movie_results[index][0]
-            if tmdb_id:
-                failed_membership_libraries.setdefault(tmdb_id, set()).update(owned_movies[index].get('libraries') or [])
-        problems = [
-            f'{movie_label(index)}: {movie_results[index][2]}'
-            for index in sorted(failed_movies)
-        ]
-        for collection_id, outcome in sorted(collections.items()):
-            if isinstance(outcome, TmdbMovieLookupError):
-                sources = collection_movies[collection_id]
-                failed_movies.update(sources)
-                problems.append(f'Collection {collection_id} for {movie_label(min(sources))}: {outcome}')
-
-        unchecked = len(failed_movies)
-        if denied.is_set():
-            error = 'TMDB denied the movie scan. Check the TMDB API key and permissions.'
-            return TmdbGapScanResult(error=redact_sensitive_text(f'{error} {"; ".join(problems[:5])}'))
-        if unchecked and unchecked == len(owned_movies):
-            return TmdbGapScanResult(error=redact_sensitive_text(
-                f'TMDB could not verify any movies. {"; ".join(problems[:5])}'
-            ))
-
-        owned_title_year = {
-            f'{(movie.get("name") or "").strip().lower()}|{str(movie.get("year") or "")[:4]}'
-            for index, movie in enumerate(owned_movies)
-            if movie.get('name') and not movie_results.get(index, (movie.get('tmdbId'),))[0]
-        }
-        prior_gaps = prior['gaps'] if prior else []
-        previous_libraries: dict[str, set[str]] = {}
-        for gap in prior_gaps:
-            previous_libraries.setdefault(gap['collectionName'], set()).update(gap.get('libraries') or [])
-        affected_names: set[str] = set()
-        gaps: list[dict] = []
-        for collection_id, data in collections.items():
-            if isinstance(data, TmdbMovieLookupError):
-                continue
-            name = data.get('name', 'Unknown Collection')
-            affected_names.add(name)
-            libraries = {
-                library for index in collection_movies[collection_id]
-                for library in owned_movies[index].get('libraries') or []
-            }
-            libraries.update(previous_libraries.get(name, ()))
-            for part in data['parts']:
-                libraries.update(failed_membership_libraries.get(part['id'], ()))
-            gaps.extend(self._build_gap_entries(data, owned_tmdb_ids, show_existing, owned_title_year, libraries))
-        gaps.extend(gap for gap in prior_gaps if gap['collectionName'] not in affected_names)
-        if unknown_ownership:
-            # An unresolved owned title may be a collection member under a different name.
-            gaps = [gap for gap in gaps if gap['owned']]
-        gaps.sort(key=lambda gap: (gap['collectionName'], gap['year'], gap['tmdbId']))
-
-        checked = len(owned_movies) - unchecked
-        warning = gap_scan_warning('movies', checked, unchecked, gaps, problems)
-        if unknown_ownership:
-            warning += ' Missing results are unavailable until TMDB can identify the affected owned movies.'
-        return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
+        if prior and '_keys' not in prior:
+            prior = dict(prior, _keys=movie_store.IdSet(prior['owned_keys']))
+        return movie_scan.find(self, api_key, owned_movies, owned_tmdb_ids, show_existing, generation, prior,
+                               _EXTERNAL_ID_WORKERS)
 
     def find_gaps_for_movie(
         self,
@@ -1159,15 +1029,20 @@ class TmdbService:
         franchise lists. Keep each recommendation set grouped under the owned
         show that produced it so the relationship remains clear to the user.
         """
-        shows = [show for show in owned_shows if isinstance(show.get('tmdbId'), int)]
-        owned_tmdb_ids.update(show['tmdbId'] for show in shows)
-        title_year = {
-            f"{(show.get('name') or '').strip().lower()}|{show.get('year') or ''}"
-            for show in owned_shows
-        }
-        self._tv_scan.update(generation, phase='shows', total=len(shows), processed=0)
-        gaps: list[dict] = []
-        failures: dict[int, str] = {}
+        with closing(movie_store.workspace()) as db:
+            return self._recommendations_scan(db, owned_shows, owned_tmdb_ids, show_existing, generation)
+
+    def _recommendations_scan(self, db, owned_shows, owned_tmdb_ids, show_existing, generation):
+        shows = (show for show in owned_shows if isinstance(show.get('tmdbId'), int))
+        total = 0
+        title_year = movie_store.IdSet()
+        for page in movie_store.batches(owned_shows):
+            ids = [s['tmdbId'] for s in page if isinstance(s.get('tmdbId'), int)]
+            total += len(ids)
+            owned_tmdb_ids.update(ids)
+            title_year.update(f"{(s.get('name') or '').strip().lower()}|{s.get('year') or ''}" for s in page)
+        self._tv_scan.update(generation, phase='shows', total=total, processed=0)
+        results = tv_store.Results(db)
         denied = threading.Event()
 
         def fetch(show: dict):
@@ -1175,7 +1050,7 @@ class TmdbService:
                 return None
             try:
                 return self._collect_recommendations(
-                    self._api_key or '', show['tmdbId'], owned_tmdb_ids, title_year, 1, 'tv', scan=True,
+                    self._api_key or '', show['tmdbId'], set(), None, 1, 'tv', scan=True,
                 )
             except TmdbMetadataError as error:
                 if error.status in (401, 403):
@@ -1185,57 +1060,62 @@ class TmdbService:
         processed = 0
         checked = 0
         with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = {pool.submit(fetch, show): show for show in shows}
-            for future in as_completed(futures):
-                if not self._tv_scan.is_current(generation):
-                    for pending in futures:
-                        pending.cancel()
-                    return TmdbGapScanResult()
-                source = futures[future]
-                entries = future.result()
-                if entries is None:
-                    continue
-                processed += 1
-                source_name = source.get('name') or ''
-                source_libraries = source.get('libraries') or []
-                if isinstance(entries, TmdbMetadataError):
-                    source_id = source['tmdbId']
-                    label = f'"{source_name or "Unknown show"}"'
-                    if source.get('year'):
-                        label += f' ({source["year"]})'
-                    label += f', TMDB {source_id}'
-                    if source_libraries:
-                        label += f' in {", ".join(source_libraries)}'
-                    failures[source_id] = f'{label}: {entries}'
-                else:
-                    checked += 1
-                    for entry in entries:
-                        if entry.get('owned') and not show_existing:
-                            continue
-                        gaps.append({
-                            **entry, 'recommendationSource': source_name,
-                            'franchiseName': '', 'libraries': source_libraries,
-                        })
-                self._tv_scan.update(
-                    generation,
-                    processed=processed,
-                    current_show=source.get('name', ''),
-                    franchises_found=checked,
-                )
+            def active():
+                return self._tv_scan.is_current(generation)
 
-        problems = [problem for _, problem in sorted(failures.items())]
-        if denied.is_set() or (failures and not checked):
+            for batch in movie_store.batches(shows, 64):
+                if not active() or denied.is_set():
+                    break
+                # Resolve ownership on one thread after network I/O. Concurrent
+                # queries on the same connection would serialize all workers.
+                ready = list(tv_store.completed(pool, fetch, batch, active))
+                with db:
+                    for source, future in ready:
+                        entries = future.result()
+                        if entries is None:
+                            continue
+                        processed += 1
+                        source_name = source.get('name') or ''
+                        source_libraries = source.get('libraries') or []
+                        if isinstance(entries, TmdbMetadataError):
+                            source_id = source['tmdbId']
+                            label = f'"{source_name or "Unknown show"}"'
+                            if source.get('year'):
+                                label += f' ({source["year"]})'
+                            label += f', TMDB {source_id}'
+                            if source_libraries:
+                                label += f' in {", ".join(source_libraries)}'
+                            db.execute('INSERT OR REPLACE INTO failures VALUES (?,?)', (source_id, f'{label}: {entries}'))
+                        else:
+                            checked += 1
+                            for entry in entries:
+                                year = (entry.get('releaseDate') or '')[:4]
+                                title = (entry.get('name') or '').strip().lower()
+                                entry['owned'] = entry['tmdbId'] in owned_tmdb_ids or f'{title}|{year}' in title_year
+                            results.add(source_name.casefold(), (
+                                {**entry, 'recommendationSource': source_name,
+                                 'franchiseName': '', 'libraries': source_libraries}
+                                for entry in entries if show_existing or not entry['owned']
+                            ))
+                        self._tv_scan.update(
+                            generation,
+                            processed=processed,
+                            current_show=source.get('name', ''),
+                            franchises_found=checked,
+                        )
+
+        if not active():
+            return TmdbGapScanResult()
+        unchecked, problems = results.problems()
+        if denied.is_set() or (unchecked and not checked):
             reason = (
                 'TMDB denied the TV recommendation scan. Check the TMDB API key and permissions.'
                 if denied.is_set() else 'TMDB could not verify recommendations for any shows.'
             )
             return TmdbGapScanResult(error=redact_sensitive_text(f'{reason} {"; ".join(problems[:5])}'))
 
-        gaps.sort(key=lambda gap: (
-            gap.get('recommendationSource', '').casefold(), str(gap.get('year', '')),
-        ))
-        unchecked = len(failures)
-        warning = gap_scan_warning('shows', checked, unchecked, gaps, problems)
+        gaps = results.ordered()
+        warning = gap_scan_warning('shows', checked, unchecked, gaps, problems, problem_count=unchecked)
         return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
 
     @property
@@ -1260,7 +1140,7 @@ class TmdbService:
         )
         threading.Thread(
             target=copy_context().run,
-            args=(self._run_tv_scan, list(owned_shows), set(owned_tmdb_ids), show_existing, libraries, generation),
+            args=(self._run_tv_scan, owned_shows, owned_tmdb_ids, show_existing, libraries, generation),
             daemon=True,
         ).start()
 
@@ -1299,12 +1179,11 @@ class TmdbService:
             ):
                 return
             self.persist_last_tv_scan(result, owned_tmdb_ids, libraries, completed_at)
-            missing = [gap for gap in result.gaps if not gap.get('owned')]
             scan_history.record(
                 media_type='tv', provider='tmdb', libraries=libraries,
-                total_owned=len(owned_tmdb_ids), missing=len(missing),
+                total_owned=len(owned_tmdb_ids), missing=0,
                 status='partial' if result.warning else 'success', message=result.warning,
-                completed_at=completed_at, gaps=missing,
+                completed_at=completed_at, gaps=result.gaps,
             )
         except Exception as error:
             if self._tv_scan.fail(generation, str(error)):

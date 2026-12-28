@@ -7,7 +7,7 @@ from tzlocal import get_localzone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from app.services import config_store, scan_history
+from app.services import config_store, movie_store, scan_history
 from app.services.media_servers import (
     DISCONNECTED_SCAN_SCOPE, active_scan_scope, collect_tv_inventory,
     load_scan_library_cache, media_service_for, scan_scope,
@@ -255,21 +255,7 @@ class ScheduleService:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error)
                 return
 
-            owned_movies: list[dict] = []
-            owned_ids: set = set()
-            seen_movies: dict = {}
-            for name in library_names:
-                data = cache.get(name, {})
-                for movie in data.get('movies', []):
-                    key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-                    if key not in seen_movies:
-                        tagged = {**movie, 'libraries': [name]}
-                        seen_movies[key] = tagged
-                        owned_movies.append(tagged)
-                    elif name not in seen_movies[key]['libraries']:
-                        seen_movies[key]['libraries'].append(name)
-                owned_ids.update(data.get('tmdbIds', []))
-
+            owned_movies, owned_ids = movie_store.merge(cache, library_names)
             result = tmdb.find_collection_gaps(
                 api_key=api_key, owned_movies=owned_movies, owned_tmdb_ids=owned_ids, show_existing=True,
             )
@@ -285,9 +271,9 @@ class ScheduleService:
                 datetime.now(timezone.utc).isoformat(), warning=result.warning,
             )
 
-            missing = [g for g in result.gaps if not g.get('owned')]
+            missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
             missing = scan_history.actionable_missing('movie', missing)
-            collections = len(set(g['collectionName'] for g in missing)) if missing else 0
+            collections = len(movie_store.IdSet(g['collectionName'] for g in missing)) if missing else 0
             logger.info(
                 "Scheduled movie scan complete for %s: %d missing across %d collections",
                 library_names, len(missing), collections,
@@ -301,7 +287,7 @@ class ScheduleService:
             if not owned_movies:
                 return
             notification_gaps = tmdb.notification_gaps(missing)
-            notification_collections = len({g['collectionName'] for g in notification_gaps})
+            notification_collections = len(movie_store.IdSet(g['collectionName'] for g in notification_gaps))
             verification = {}
             if result.warning:
                 verification = {
@@ -378,10 +364,10 @@ class ScheduleService:
                 tvdb.persist_last_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
 
             warning = result.warning
-            missing = [g for g in result.gaps if not g.get('owned')]
+            missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
             missing = scan_history.actionable_missing('tv', missing, provider)
             group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
-            franchises = len({g.get(group_key) for g in missing}) if missing else 0
+            franchises = len(movie_store.IdSet(g.get(group_key) or '' for g in missing)) if missing else 0
             logger.info(
                 "Scheduled TV scan complete for %s: %d missing across %d franchises",
                 library_names, len(missing), franchises,

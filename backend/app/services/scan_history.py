@@ -5,13 +5,15 @@ Each completed scan appends a single entry so the dashboard can render a
 export the gaps that were found.
 """
 
+import json
 import logging
 import re
 import threading
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 
-from app.services import config_store
+from app.services import config_store, movie_store
 from app.services.redaction import redact_sensitive_text, redact_text_field
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,7 @@ def _is_future_release(gap: dict, today: str, current_year: int) -> bool:
     return year <= 0 or year > current_year
 
 
-def actionable_missing(media_type: str, gaps: list[dict], provider: str | None = None) -> list[dict]:
+def _actionable(media_type, gaps, provider):
     """Filter a not-owned 'missing' list down to the gaps a user would act on,
     the same way the dashboard does — so manual and scheduled scans report
     identical counts (issue #47 follow-up):
@@ -63,17 +65,22 @@ def actionable_missing(media_type: str, gaps: list[dict], provider: str | None =
     id_key = 'tmdbId' if is_movie or tmdb_tv else 'tvdbId'
     ignored_key = 'ignored_movies' if is_movie else ('ignored_tmdb_shows' if tmdb_tv else 'ignored_shows')
     ignored = set(config_store.get(ignored_key, []) or [])
-    result = [g for g in gaps if g.get(id_key) not in ignored]
+    result = (g for g in gaps if g.get(id_key) not in ignored)
 
     prefs = config_store.get('preferences', {}) or {}
     if not is_movie or prefs.get('hideFutureReleasesByDefault'):
         now = datetime.now(timezone.utc)
         today = now.strftime('%Y-%m-%d')
         if is_movie:
-            result = [g for g in result if not _is_future_release(g, today, now.year)]
+            result = (g for g in result if not _is_future_release(g, today, now.year))
         else:
-            result = [g for g in result if not _is_unaired_show(g, today, now.year)]
+            result = (g for g in result if not _is_unaired_show(g, today, now.year))
     return result
+
+
+def actionable_missing(media_type, gaps, provider=None):
+    selected = _actionable(media_type, gaps, provider)
+    return movie_store.Rows(selected) if isinstance(gaps, movie_store.Rows) else list(selected)
 
 
 def _is_unaired_show(gap: dict, today: str, year: int) -> bool:
@@ -143,8 +150,12 @@ def record(
     mt = 'tv' if media_type == 'tv' else 'movie'
     normalized_provider = ('tmdb' if provider == 'tmdb' else 'tvdb') if mt == 'tv' else 'tmdb'
     if gaps is not None:
-        gaps = actionable_missing(mt, gaps, normalized_provider)
-        missing = len(gaps)
+        selected = _actionable(mt, gaps, normalized_provider)
+        reduced = (_strip_gap(mt, g, normalized_provider) for g in selected if not g.get('owned'))
+        stored = movie_store.Rows(reduced) if isinstance(gaps, movie_store.Rows) else list(reduced)
+        missing = len(stored)
+    else:
+        stored = []
     entry = {
         'id': uuid.uuid4().hex,
         'timestamp': completed_at or datetime.now(timezone.utc).isoformat(),
@@ -156,7 +167,7 @@ def record(
         'status': status,
         'trigger': trigger,  # 'manual' | 'scheduled'
         'message': redact_sensitive_text(message),
-        'gaps': [_strip_gap(mt, g, normalized_provider) for g in (gaps or [])],
+        'gaps': stored,
         'rating_filter_complete': mt == 'movie',
     }
     try:
@@ -217,27 +228,75 @@ def get_by_id(entry_id: str) -> dict | None:
     return None
 
 
-def save_posters(
-    entry_id: str, media_type: str, gaps: list[dict], provider: str | None = None,
-) -> None:
-    """Backfill legacy poster fields without replacing a concurrent history update."""
-    id_key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
-    posters = {g.get(id_key): g['posterUrl'] for g in gaps if 'posterUrl' in g}
-    if not posters:
-        return
-    try:
-        with _RECORD_LOCK:
-            history = _load_raw()
-            for entry in history:
-                if entry.get('id') != entry_id:
-                    continue
-                changed = False
-                for gap in entry.get('gaps') or []:
-                    if 'posterUrl' not in gap and gap.get(id_key) in posters:
-                        gap['posterUrl'] = posters[gap[id_key]]
+def reopen(entry_id, media_type, provider, stored, hydrate, poster_loader):
+    """Hydrate in batches. Remember failed lookups only for this request."""
+    key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
+    needs_save = False
+
+    def hydrated(db):
+        nonlocal needs_save
+        for batch in movie_store.batches(stored):
+            needs_save |= any('posterUrl' not in gap for gap in batch)
+            gaps = hydrate(batch)
+            missing = dict.fromkeys(g[key] for g in gaps if 'posterUrl' not in g and g.get(key))
+            if missing:
+                marks = ','.join('?' for _ in missing)
+                known = dict(db.execute(f'SELECT id, poster FROM attempts WHERE id IN ({marks})', tuple(missing)))
+                ids = [i for i in missing if i not in known]
+                if ids:
+                    loaded = poster_loader(ids)
+                    new = {i: json.dumps(loaded[i]) if i in loaded else None for i in ids}
+                    with db:
+                        db.executemany('INSERT INTO attempts VALUES (?,?)', new.items())
+                    known.update(new)
+                for gap in gaps:
+                    poster = known.get(gap.get(key))
+                    if poster is not None:
+                        gap['posterUrl'] = json.loads(poster)
+            yield from gaps
+
+    with closing(movie_store.workspace()) as db:
+        db.execute('CREATE TABLE attempts (id PRIMARY KEY, poster TEXT)')
+        result = movie_store.Rows(hydrated(db))
+    if needs_save:
+        save_posters(entry_id, media_type, result, provider)
+    return result
+
+
+def save_posters(entry_id, media_type, gaps, provider=None):
+    """Merge recovered posters into the current history, preserving newer scans."""
+    key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
+    with closing(movie_store.workspace()) as db:
+        db.execute('CREATE TABLE posters (id TEXT PRIMARY KEY, poster TEXT)')
+        with db:
+            db.executemany('INSERT OR REPLACE INTO posters VALUES (?,?)', (
+                (json.dumps(g.get(key)), json.dumps(g['posterUrl'])) for g in gaps if 'posterUrl' in g
+            ))
+        if not db.total_changes:
+            return
+
+        changed = False
+
+        def merge(stored):
+            nonlocal changed
+            for gap in stored:
+                if 'posterUrl' not in gap:
+                    row = db.execute('SELECT poster FROM posters WHERE id=?', (json.dumps(gap.get(key)),)).fetchone()
+                    if row:
+                        gap = dict(gap, posterUrl=json.loads(row[0]))
                         changed = True
-                if changed:
-                    config_store.put(HISTORY_KEY, history)
-                break
-    except OSError as e:
-        logger.warning("Failed to save scan history posters: %s", e)
+                yield gap
+
+        try:
+            with _RECORD_LOCK:
+                history = _load_raw()
+                for entry in history:
+                    if entry.get('id') == entry_id:
+                        stored = entry.get('gaps') or []
+                        build = movie_store.Rows if isinstance(stored, movie_store.Rows) else list
+                        entry['gaps'] = build(merge(stored))
+                        if changed:
+                            config_store.put(HISTORY_KEY, history)
+                        break
+        except OSError as e:
+            logger.warning("Failed to save scan history posters: %s", e)

@@ -1,0 +1,493 @@
+"""Private SQLite workspaces and immutable row sets for movie scans."""
+import hashlib
+import json
+import logging
+import os
+import re
+import sqlite3
+import weakref
+from contextlib import closing
+from itertools import islice
+from pathlib import Path
+from uuid import uuid4
+
+BATCH = 500
+_encode = json.JSONEncoder(separators=(',', ':')).encode
+logger = logging.getLogger(__name__)
+
+
+class _HistoryReader:
+    """Read the legacy array of entries one gap at a time using the JSON decoder."""
+
+    def __init__(self, source):
+        self.source = source
+        self.decoder = json.JSONDecoder()
+        self.buffer = ''
+        self.pos = 0
+
+    def _fill(self):
+        chunk = self.source.read(65536)
+        self.buffer = self.buffer[self.pos:] + chunk
+        self.pos = 0
+        return bool(chunk)
+
+    def _peek(self):
+        while True:
+            while self.pos < len(self.buffer):
+                if self.buffer[self.pos] not in ' \t\r\n':
+                    return self.buffer[self.pos]
+                self.pos += 1
+            if not self._fill():
+                return ''
+
+    def _expect(self, token):
+        if self._peek() != token:
+            raise OSError('Invalid scan history delimiter')
+        self.pos += 1
+
+    def _value(self):
+        self._peek()
+        while True:
+            try:
+                value, end = self.decoder.raw_decode(self.buffer, self.pos)
+            except json.JSONDecodeError as error:
+                if not self._fill():
+                    raise OSError('Incomplete scan history value') from error
+                continue
+            # A number can end at the buffer boundary or just before an
+            # incomplete fractional part. Require a delimiter before accepting.
+            if end < len(self.buffer) and self.buffer[end] in ' \t\r\n,]}:':
+                self.pos = end
+                return value
+            if end < len(self.buffer) and self.buffer[end] not in '.eE':
+                raise OSError('Invalid scan history value')
+            if not self._fill():
+                raise OSError('Incomplete scan history')
+
+    def _array(self, read):
+        self._expect('[')
+        if self._peek() != ']':
+            while True:
+                yield read()
+                if self._peek() != ',':
+                    break
+                self.pos += 1
+        self._expect(']')
+
+    def _gap(self):
+        value = self._value()
+        if not isinstance(value, dict):
+            raise OSError('Invalid legacy gap')
+        return value
+
+    def _entry(self):
+        self._expect('{')
+        entry = {}
+        if self._peek() != '}':
+            while True:
+                name = self._value()
+                if not isinstance(name, str) or name in entry:
+                    raise OSError('Invalid history field')
+                self._expect(':')
+                if name == 'gaps' and self._peek() == '[':
+                    entry[name] = Rows(self._array(self._gap))
+                else:
+                    entry[name] = self._value()
+                    if name == 'gaps' and entry[name] is not None:
+                        raise OSError('Invalid history gaps')
+                if self._peek() != ',':
+                    break
+                self.pos += 1
+        self._expect('}')
+        return entry
+
+    def read(self):
+        entries = list(self._array(self._entry))
+        if self._peek():
+            raise OSError('Trailing scan history data')
+        return entries
+
+
+def import_history(folder, key, path, write):
+    # Publish only after validating the entire source. Keep the legacy file
+    # untouched for rollback and retry after an interrupted import.
+    try:
+        with open(path, encoding='utf-8') as source:
+            entries = _HistoryReader(source).read()
+    except (ValueError, sqlite3.Error) as error:
+        raise OSError('Cannot import scan history') from error
+    if has_rows(entries):
+        return decode(folder, key, publish(folder, key, entries, write))
+    return entries
+
+
+def batches(items, size=BATCH):
+    iterator = iter(items)
+    while batch := list(islice(iterator, size)):
+        yield batch
+
+
+def workspace():
+    # The request prepares inventory and hands it off to the worker. After
+    # publication all users of the same workspace are readers.
+    db = sqlite3.connect('', check_same_thread=False)
+    db.execute('PRAGMA cache_size=-1024')
+    db.execute('PRAGMA temp_store=FILE')
+    return db
+
+
+class _Ordered:
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, index):
+        if index < 0:
+            index += self.count
+        if not 0 <= index < self.count:
+            raise IndexError(index)
+        return next(islice(self, index, None))
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        return isinstance(other, (_Ordered, list)) and len(self) == len(other) and all(
+            a == b for a, b in zip(self, other)
+        )
+
+
+class Rows(_Ordered):
+    """Ordered JSON records, one per row. Only the current batch is decoded."""
+
+    def __init__(self, iterable=()):
+        self.db = workspace()
+        weakref.finalize(self, self.db.close)
+        self.db.execute('CREATE TABLE records (pos INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
+        self.count = 0
+        self.path = None
+        self.extend(iterable)
+
+    def extend(self, items):
+        for batch in batches(items):
+            with self.db:
+                self.db.executemany('INSERT INTO records(payload) VALUES (?)',
+                                    ((_encode(item), ) for item in batch))
+            self.count += len(batch)
+
+    @classmethod
+    def from_encoded(cls, records):
+        """Copy an ordered stream of single-column JSON rows without re-encoding."""
+        rows = cls()
+        with rows.db:
+            rows.db.executemany('INSERT INTO records(payload) VALUES (?)', records)
+        rows.count = rows.db.total_changes
+        return rows
+
+    def __iter__(self):
+        if self.path is None:
+            yield from self._read(self.db)
+        else:
+            with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+                if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+                    raise OSError('Unsupported movie result format')
+                yield from self._read(db)
+
+    def has_stored_posters(self):
+        """Only immutable histories can safely use a separate preflight read."""
+        if self.path is None:
+            return False
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+                raise OSError('Unsupported movie result format')
+            try:
+                # A JSON null means artwork was checked. Only an absent field
+                # requires recovery before sending the response.
+                count, first, last, known = db.execute("""
+                    SELECT count(*), min(pos), max(pos), count(json_type(payload, '$.posterUrl'))
+                    FROM records
+                """).fetchone()
+            except sqlite3.OperationalError as error:
+                if 'no such function' in str(error):
+                    return False
+                raise
+            if count != self.count or (count and (first != 1 or last != count)):
+                raise OSError('Incomplete movie result')
+            return known == count
+
+    def _read(self, db):
+        seen = 0
+        for pos, payload in db.execute('SELECT pos, payload FROM records ORDER BY pos'):
+            seen += 1
+            if pos != seen:
+                raise OSError('Invalid movie row order')
+            yield json.loads(payload)
+        if seen != self.count:
+            raise OSError('Incomplete movie result')
+
+
+class PageGuard:
+    """Detect cyclic pages without retaining the inventory in Python."""
+
+    def __init__(self):
+        self.seen = IdSet()
+
+    def check(self, identities):
+        fingerprint = hashlib.sha256(_encode(list(identities)).encode()).digest()
+        if fingerprint in self.seen:
+            raise ValueError('Media server repeated an inventory page.')
+        self.seen.update([fingerprint])
+
+
+class IdSet:
+    def __init__(self, values=()):
+        self.db = workspace()
+        weakref.finalize(self, self.db.close)
+        self.db.execute('CREATE TABLE ids (id PRIMARY KEY) WITHOUT ROWID')
+        self.update(values)
+
+    def update(self, values):
+        for page in batches(values):
+            with self.db:
+                self.db.executemany('INSERT OR IGNORE INTO ids VALUES (?)', ((value,) for value in page))
+
+    def matching(self, values):
+        result = set()
+        for batch in batches(values):
+            marks = ','.join('?' for _ in batch)
+            result.update(row[0] for row in self.db.execute(f'SELECT id FROM ids WHERE id IN ({marks})', batch))
+        return result
+
+    def __bool__(self):
+        return self.db.execute('SELECT 1 FROM ids LIMIT 1').fetchone() is not None
+
+    def __contains__(self, value):
+        return self.db.execute('SELECT 1 FROM ids WHERE id=?', (value,)).fetchone() is not None
+
+    def __len__(self):
+        return self.db.execute('SELECT count(*) FROM ids').fetchone()[0]
+
+    def __iter__(self):
+        for row in self.db.execute('SELECT id FROM ids'):
+            yield row[0]
+
+    def __eq__(self, other):
+        return isinstance(other, (set, IdSet)) and len(self) == len(other) and all(x in self for x in other)
+
+
+def title_keys(movies):
+    for movie in movies:
+        title = (movie.get('name') or '').strip().lower()
+        if title:
+            yield f"{title}|{movie.get('year') or ''}"
+
+
+class Ownership:
+    """Probe the selected library indexes without merging them on every recommendation."""
+
+    def __init__(self, cache, names):
+        self.indexes = []
+        for name in dict.fromkeys(names):
+            library = cache.get(name, {})
+            movies = library.get('movies', ())
+            if isinstance(movies, Inventory):
+                self.indexes.append(movies.ownership)
+            else:
+                index = IdSet(library.get('tmdbIds', ()))
+                index.update(title_keys(movies))
+                self.indexes.append(index)
+
+    def __contains__(self, value):
+        return any(value in index for index in self.indexes)
+
+
+class Inventory(_Ordered):
+    """Keep browse metadata on disk and project only the four scan fields."""
+    fields = ('tmdbId', 'imdbId', 'name', 'year', 'overview', 'posterUrl', 'tvdbId')
+
+    def __init__(self):
+        self.db = workspace()
+        weakref.finalize(self, self.db.close)
+        self.ownership = IdSet()
+        self.count = 0
+        self.db.execute('CREATE TABLE movies (tmdbId, imdbId, name, year, overview, posterUrl, tvdbId)')
+        self.db.execute('CREATE TABLE seen (id TEXT PRIMARY KEY) WITHOUT ROWID')
+
+    def __iter__(self):
+        for row in self.db.execute('SELECT * FROM movies ORDER BY rowid'):
+            yield dict(zip(self.fields, row))
+
+    def seeds(self):
+        for row in self.db.execute('SELECT tmdbId, imdbId, name, year FROM movies ORDER BY rowid'):
+            yield dict(zip(self.fields, row))
+
+    def add(self, page, identify, convert):
+        records = [convert(item) for item in page]
+        with self.db:
+            self.db.executemany('INSERT INTO seen VALUES (?)',
+                                ((key,) for key in map(identify, page) if key is not None))
+            self.db.executemany('INSERT INTO movies VALUES (?,?,?,?,?,?,?)',
+                                (tuple(row.get(k) for k in self.fields) for row in records))
+        self.ownership.update(row['tmdbId'] for row in records if row.get('tmdbId'))
+        self.ownership.update(title_keys(records))
+        self.count += len(records)
+
+    def result(self):
+        with self.db:
+            self.db.execute('DROP TABLE seen')
+        return {'movies': self, 'tmdbIds': _InventoryIds(self)}
+
+
+class _InventoryIds(_Ordered):
+    """Project IDs in original order including repeated editions."""
+
+    def __init__(self, inventory):
+        self.inventory = inventory
+        self.count = inventory.db.execute('SELECT count(*) FROM movies WHERE tmdbId != 0').fetchone()[0]
+
+    def __iter__(self):
+        for mid, in self.inventory.db.execute('SELECT tmdbId FROM movies WHERE tmdbId != 0 ORDER BY rowid'):
+            yield mid
+
+
+def merge(cache, names):
+    """Deduplicate seeds in first-seen order and retain all source libraries."""
+    movies = Rows()
+    ids = IdSet()
+    with closing(workspace()) as db:
+        db.execute('CREATE TABLE seeds (identity UNIQUE, payload TEXT)')
+        db.execute('CREATE TABLE sources (identity, library TEXT, UNIQUE(identity, library))')
+        for name in dict.fromkeys(names):
+            library = cache.get(name, {})
+            ids.update(library.get('tmdbIds', ()))
+            items = library.get('movies', ())
+            for page in batches(items.seeds() if isinstance(items, Inventory) else items):
+                pairs = [(m.get('tmdbId') or f"{m.get('name')}|{m.get('year')}",
+                          _encode({k: m[k] for k in ('tmdbId', 'imdbId', 'name', 'year') if k in m}))
+                         for m in page]
+                with db:
+                    db.executemany('INSERT OR IGNORE INTO seeds VALUES (?,?)', pairs)
+                    db.executemany('INSERT OR IGNORE INTO sources VALUES (?,?)', ((k, name) for k, _ in pairs))
+
+        def merged():
+            previous = None
+            for pos, payload, library in db.execute("""
+                SELECT m.rowid, m.payload, s.library FROM seeds m
+                JOIN sources s ON s.identity=m.identity ORDER BY m.rowid, s.rowid
+            """):
+                if previous != pos:
+                    if previous is not None:
+                        yield movie
+                    movie = dict(json.loads(payload), libraries=[])
+                    previous = pos
+                movie['libraries'].append(library)
+            if previous is not None:
+                yield movie
+
+        movies.extend(merged())
+    return movies, ids
+
+
+# config_store holds its sidecar lock during publication and opening. A live
+# reference pins the immutable file across a concurrent replacement or purge.
+_readers = weakref.WeakValueDictionary()
+
+
+def _open(path, count):
+    if not path.is_file() or type(count) is not int or count < 0:
+        raise OSError('Invalid movie result reference')
+    existing = _readers.get(path)
+    if existing is not None:
+        return existing
+    rows = Rows.__new__(Rows)
+    rows.db, rows.path, rows.count = None, path, count
+    _readers[path] = rows
+    return rows
+
+
+_ARRAY_FIELDS = ('gaps', 'owned_keys', 'shows', 'uncheckedDetails')
+
+
+def _map_arrays(data, transform):
+    if isinstance(data, list):
+        return [_map_arrays(entry, transform) for entry in data]
+    if not isinstance(data, dict):
+        return data
+    result = dict(data)
+    for field in _ARRAY_FIELDS:
+        if field in result:
+            result[field] = transform(result[field])
+    if 'last_verified' in result:
+        result['last_verified'] = _map_arrays(result['last_verified'], transform)
+    return result
+
+
+def has_rows(value):
+    entries = value if isinstance(value, list) else (value,)
+    return any(isinstance(entry, dict) and any(isinstance(entry.get(k), Rows) for k in _ARRAY_FIELDS)
+               for entry in entries)
+
+
+def decode(folder, key, data):
+    def resolve(value):
+        if not isinstance(value, dict) or 'movieRowsV1' not in value:
+            return value
+        token = value['movieRowsV1']
+        if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
+            raise OSError('Invalid movie result id')
+        return _open(Path(folder).resolve() / f'{key}.{token}.sqlite3', value.get('count'))
+
+    return _map_arrays(data, resolve)
+
+
+def publish(folder, key, data, write):
+    root = Path(folder).resolve()
+    keep = set()
+    created = []
+
+    def save(rows):
+        if not isinstance(rows, Rows):
+            return rows
+        if rows.path is None:
+            token = uuid4().hex
+            path = root / f'{key}.{token}.sqlite3'
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            created.append(path)
+            with closing(sqlite3.connect(path)) as db:
+                rows.db.backup(db)
+                count, first, last = db.execute('SELECT count(*), min(pos), max(pos) FROM records').fetchone()
+                if count != len(rows) or (count and (first != 1 or last != count)):
+                    raise OSError('Incomplete movie result')
+                db.execute('PRAGMA user_version=1')
+        else:
+            path = rows.path
+            token = path.name.split('.')[-2]
+            if path != root / f'{key}.{token}.sqlite3':
+                raise OSError('Movie result belongs to another scope')
+        keep.add(path)
+        return {'movieRowsV1': token, 'count': len(rows)}
+
+    try:
+        manifest = _map_arrays(data, save)
+        write(key + '.v1', manifest)
+    except Exception as exc:
+        # Only discard files created for this unpublished manifest. The old
+        # generation and any concurrent readers still own their references.
+        for path in created:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning('Could not reclaim unpublished movie results')
+        if isinstance(exc, sqlite3.Error):
+            raise OSError('Unable to store movie results') from exc
+        raise
+    purge(root, key, keep)
+    return manifest
+
+
+def purge(root, key, keep=()):
+    try:
+        for path in Path(root).resolve().glob(f'{key}.*.sqlite3'):
+            if (path not in keep and path not in _readers
+                    and re.fullmatch(re.escape(key) + r'\.[0-9a-f]{32}\.sqlite3', path.name)):
+                path.unlink()
+    except OSError:
+        logger.warning('Could not reclaim unused movie result files')

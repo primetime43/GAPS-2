@@ -1,5 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
 
+from app.services import movie_store
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import CompletenessError, server_scope
 
@@ -22,10 +23,36 @@ def handle_scan_error(error):
     return jsonify(error=str(error)), 400
 
 
+def _status_response(status):
+    result = status.get('result')
+    if not result or not isinstance(result.get('shows'), movie_store.Rows):
+        return jsonify(status)
+    dumps = current_app.json.dumps
+
+    def encode(data):
+        return dumps(data, separators=(',', ':')).encode()
+
+    def chunks():
+        # Each show contains nested seasons. Keep batches smaller than for films.
+        yield encode({k: v for k, v in status.items() if k != 'result'})[:-1] + b',"result":'
+        fields = ('shows', 'uncheckedDetails')
+        yield encode({k: v for k, v in result.items() if k not in fields})[:-1]
+        for field in fields:
+            yield b',' + encode(field) + b':['
+            for i, batch in enumerate(movie_store.batches(result[field], 16)):
+                if i:
+                    yield b','
+                yield encode(batch)[1:-1]
+            yield b']'
+        yield b'}}\n'
+
+    return current_app.response_class(chunks(), mimetype='application/json')
+
+
 @tv_completeness_bp.route('', methods=['GET'])
 def get_status():
     source, media, active = _connection()
-    return jsonify(current_app.tv_completeness_service.status(server_scope(source, active, media)))
+    return _status_response(current_app.tv_completeness_service.status(server_scope(source, active, media)))
 
 
 @tv_completeness_bp.route('/scan', methods=['POST'])
@@ -50,6 +77,6 @@ def set_exclusion():
             or (season is not None and (type(season) is not int or season < 0))
             or (episode is not None and (season is None or type(episode) is not int or episode < 0))):
         return jsonify(error='Invalid show, season, or episode exclusion.'), 400
-    return jsonify(current_app.tv_completeness_service.set_exclusion(
+    return _status_response(current_app.tv_completeness_service.set_exclusion(
         server_scope(source, active, media), tmdb_id, season, episode, exclude,
     ))

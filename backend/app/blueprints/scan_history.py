@@ -1,5 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
-from app.services import scan_history
+from app.blueprints.scan_response import scan_response
+from app.services import movie_store, scan_history
 
 scan_history_bp = Blueprint('scan_history', __name__)
 
@@ -19,11 +20,12 @@ def get_scan_history():
     if media_type not in ('movie', 'tv'):
         media_type = None
     limit = request.args.get('limit', default=None, type=int)
-    history = scan_history.load(media_type=media_type, limit=limit)
+    entries = scan_history.load()
+    history = [e for e in entries if not media_type or e.get('mediaType') == media_type]
     return jsonify(
-        history=history,
-        lastMovie=scan_history.latest('movie'),
-        lastTv=scan_history.latest('tv'),
+        history=history[:limit] if limit and limit > 0 else history,
+        lastMovie=next((e for e in entries if e.get('mediaType') == 'movie'), None),
+        lastTv=next((e for e in entries if e.get('mediaType') == 'tv'), None),
     )
 
 
@@ -33,7 +35,7 @@ def get_scan_entry(entry_id: str):
     entry = scan_history.get_by_id(entry_id)
     if not entry:
         return jsonify(error='Scan history entry not found'), 404
-    return jsonify(entry)
+    return scan_response(entry)
 
 
 @scan_history_bp.route('/<entry_id>/gaps', methods=['GET'])
@@ -52,25 +54,17 @@ def get_scan_entry_gaps(entry_id: str):
     stored = entry.get('gaps') or []
     if media_type == 'tv' and provider == 'tmdb':
         service = current_app.tmdb_service
-        gaps = service.hydrate_tv_gaps(stored)
+        hydrate = service.hydrate_tv_gaps
         poster_loader = service.get_tv_history_posters
     else:
         service = current_app.tvdb_service if media_type == 'tv' else current_app.tmdb_service
-        gaps = service.hydrate_gaps(stored)
+        hydrate = service.hydrate_gaps
         poster_loader = service.get_history_posters
-    id_key = 'tmdbId' if media_type != 'tv' or provider == 'tmdb' else 'tvdbId'
-    missing_ids = list(dict.fromkeys(
-        g[id_key] for g in gaps if 'posterUrl' not in g and g.get(id_key)
-    ))
-    if missing_ids:
-        posters = poster_loader(missing_ids)
-        gaps = [
-            {**g, 'posterUrl': posters[g[id_key]]} if g.get(id_key) in posters else g
-            for g in gaps
-        ]
-    if any('posterUrl' not in g for g in stored):
-        scan_history.save_posters(entry_id, media_type, gaps, provider)
-    return jsonify(
+    # Only cache reads can be deferred past Flask request teardown. Keep
+    # provider lookups and scoped history updates inside the request.
+    stream = isinstance(stored, movie_store.Rows) and stored.has_stored_posters()
+    gaps = stored if stream else scan_history.reopen(entry_id, media_type, provider, stored, hydrate, poster_loader)
+    return scan_response(dict(
         gaps=gaps,
         mediaType=media_type,
         provider=provider,
@@ -79,4 +73,4 @@ def get_scan_entry_gaps(entry_id: str):
         timestamp=entry.get('timestamp'),
         rating_filter_complete=bool(entry.get('rating_filter_complete')),
         scan_warning=entry.get('message', '') if entry.get('status') == 'partial' else '',
-    )
+    ), transform=hydrate if stream else None)

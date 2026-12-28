@@ -1,6 +1,7 @@
 """Saved audio scan profiles and their last successful library snapshots."""
 import json
 import logging
+import sqlite3
 import threading
 from collections import deque
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pycountry
 
-from app.services import config_store
+from app.services import audio_store, config_store
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
 from app.services.media_servers import legacy_server_scope, media_service_for, server_scope
 
@@ -19,7 +20,7 @@ PROFILES_KEY = 'audio_scan_profiles'
 SOURCES = ('plex', 'jellyfin', 'emby')
 LIBRARY_TYPES = {'movie': ('movie', 'movies'), 'tv': ('show', 'tvshows')}
 MAX_QUEUED_SCANS = 16
-MAX_RESULT_BYTES = 32 * 1024 * 1024
+MAX_RESULT_BYTES = None
 
 
 def result_key(profile_id):
@@ -179,7 +180,7 @@ class AudioAnalysisService:
         return saved, len(self._recoverable(profiles, source, active, scope))
 
     def _public(self, profile):
-        private = ('scope', 'source', 'serverIdentity', 'recoveryRoot', 'recovered')
+        private = ('scope', 'source', 'serverIdentity', 'recoveryRoot', 'recovered', 'snapshot')
         public = {key: value for key, value in profile.items() if key not in private}
         public['nextRunAt'] = self.app.schedule_service.next_audio_run(profile['id']) if profile['schedule'] else None
         return public
@@ -242,6 +243,7 @@ class AudioAnalysisService:
                            'scope': scope, 'source': source, 'exclusions': {}, 'serverIdentity': identity,
                            'recoveryRoot': old.get('recoveryRoot', old['id'])}
                 legacy_id = None
+                profile.pop('snapshot', None)
                 if old['scope'] == identity:
                     old['recovered'] = True
                     legacy_id = old['id']
@@ -295,7 +297,7 @@ class AudioAnalysisService:
     def delete(self, scope, profile_id):
         with self._lock:
             profiles = self._profiles()
-            self._profile(profiles, scope, profile_id)
+            profile = self._profile(profiles, scope, profile_id)
             if profile_id in self._running:
                 raise AudioAnalysisError('Wait for the scan to finish before deleting its configuration.', 'activeDelete')
             del profiles[profile_id]
@@ -303,8 +305,19 @@ class AudioAnalysisService:
             self.app.schedule_service.set_audio_schedule({'id': profile_id, 'schedule': None})
             config_store.remove(result_key(profile_id))
             self._errors.pop(profile_id, None)
+        audio_store.purge(scope, profile_id)
 
-    def status(self, scope, profile_id, summary=False):
+    @staticmethod
+    def _exclusion_label(profile, key):
+        if profile.get('snapshot'):
+            try:
+                return audio_store.label(profile, key)
+            except (sqlite3.Error, OSError, ValueError) as error:
+                raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from error
+        result = config_store.get(result_key(profile['id']))
+        return exclusion_labels(result).get(key)
+
+    def status(self, scope, profile_id, summary=False, *, render_snapshot=None):
         with self._lock:
             profile = self._profile(self._profiles(), scope, profile_id)
             progress = self._running.get(profile_id)
@@ -314,6 +327,17 @@ class AudioAnalysisService:
                       'error': str(error) if error else None, 'errorKey': error.key if error else None,
                       'lastRun': profile.get('lastRun')}
             if not summary:
+                if profile.get('snapshot'):
+                    try:
+                        with audio_store.read(profile) as (result, rows):
+                            status.update(profile=self._public(profile), result=result,
+                                          languageLabels=language_options(result.pop('codes'), include_standard=False))
+                            if render_snapshot:
+                                return render_snapshot(status, rows)
+                            result['rows'] = list(rows)
+                            return status
+                    except (sqlite3.Error, OSError, ValueError) as exc:
+                        raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from exc
                 result = config_store.get(result_key(profile_id))
                 codes = {code for row in result['rows'] for code in (*row['languages'], *row['missing'])} if result else set()
                 status.update(profile=self._public(profile), result=result,
@@ -330,7 +354,7 @@ class AudioAnalysisService:
             profiles = self._profiles()
             profile = self._profile(profiles, scope, profile_id)
             if data['excluded']:
-                label = exclusion_labels(config_store.get(result_key(profile_id))).get(key)
+                label = self._exclusion_label(profile, key)
                 if label is None:
                     raise AudioAnalysisError('The selected item is no longer in the scan results.', 'exclusionMissing')
                 profile['exclusions'][key] = label
@@ -398,17 +422,25 @@ class AudioAnalysisService:
             if self._running[profile_id]['cancelling']:
                 raise ScanCancelled()
 
-    def _record_run(self, profile_id, trigger, state, error_key=None):
+    def _record_run(self, profile_id, trigger, state, error_key=None, *, snapshot=None):
         profiles = self._profiles()
         profile = profiles.get(profile_id)
         if profile is None:
+            if snapshot or profile_id in self._running:
+                raise AudioAnalysisError('Scan configuration not found.', 'notFound')
             return
+        if state == 'completed':
+            if snapshot:
+                profile['snapshot'] = snapshot
+            else:
+                profile.pop('snapshot', None)
         run = self._running.get(profile_id, {})
         profile['lastRun'] = {
             'trigger': trigger, 'status': state, 'startedAt': run.get('startedAt'),
             'completedAt': datetime.now(timezone.utc).isoformat(), 'errorKey': error_key,
         }
         config_store.put(PROFILES_KEY, profiles)
+        return profile.get('snapshot')
 
     def run_scheduled(self, profile_id):
         profile = self._profiles().get(profile_id)
@@ -430,65 +462,92 @@ class AudioAnalysisService:
                 if profile_id not in self._running:
                     self._record_run(profile_id, 'scheduled', 'skipped', 'audio.error.connect')
 
-    def _run(self, source, scope, profile_id, settings, trigger):
-        media = media_service_for(self.app, source)
-        rows = []
-        kind = settings['kind']
-        outcome = 'failed'
-        failure = None
-        bytes_written = 0
-
-        def report_total(total):
-            with self._lock:
-                self._check_cancelled(profile_id)
-                self._running[profile_id]['libraryItemsTotal'] = total
-
-        try:
+    def _scan_audio(self, source, media, scope, profile_id, settings, snapshot):
+        def check():
             self._check_cancelled(profile_id)
-            inventory = None if source == 'plex' else ItemAudioInventory(source, media, kind == 'movie')
-            for index, library in enumerate(settings['libraries']):
-                with self._lock:
-                    self._check_cancelled(profile_id)
-                    self._running[profile_id].update(processed=index, library=library,
-                                                     libraryItemsProcessed=0, libraryItemsTotal=None)
-                if not self._same_server(media, source, scope):
-                    raise AudioAnalysisError('The active media server changed during the scan.', 'serverChanged')
-                items = (plex_items(media, library, kind, report_total=report_total) if inventory is None
-                         else inventory.library_items(library, kind, report_total=report_total))
-                for row in items:
-                    self._check_cancelled(profile_id)
-                    if len(rows) >= AUDIO_ITEM_LIMIT:
-                        raise AudioAnalysisError('Too many items to scan together. Select fewer libraries.', 'resultLimit')
-                    row.update(classify_versions(row.pop('versions'), settings))
-                    bytes_written += len(json.dumps(row, ensure_ascii=True))
-                    if bytes_written > MAX_RESULT_BYTES:
-                        raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
-                    rows.append(row)
-                    with self._lock:
-                        progress = self._running[profile_id]
-                        progress['itemsProcessed'] = len(rows)
-                        progress['libraryItemsProcessed'] += 1
-            if inventory and kind == 'movie':
-                with self._lock:
-                    self._check_cancelled(profile_id)
-                    self._running[profile_id].update(phase='collections', processed=len(settings['libraries']))
-                inventory.load_collections({row['id'] for row in rows},
-                                           check_cancelled=lambda: self._check_cancelled(profile_id))
-                for row in rows:
-                    row['collections'] = inventory.collections.get(row['id'], [])
-                    bytes_written += len(json.dumps(row['collections'], ensure_ascii=True))
-                    if bytes_written > MAX_RESULT_BYTES:
-                        raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
             if not self._same_server(media, source, scope):
                 raise AudioAnalysisError('The active media server changed during the scan.', 'serverChanged')
-            result = {
-                'completedAt': datetime.now(timezone.utc).isoformat(),
-                'settings': settings, 'rows': rows, 'versionAware': True,
-                'collectionWarning': bool(inventory and inventory.collection_warning),
-            }
+
+        def update(**values):
+            with self._lock:
+                self._running[profile_id].update(values)
+
+        def report_total(total):
+            update(libraryItemsTotal=total)
+
+        def items(library):
+            if source == 'plex':
+                yield from plex_items(media, library, kind, report_total=report_total, check=check)
+            else:
+                pages = inventory.movie_pages if kind == 'movie' else inventory.episode_pages
+                for rows, total in pages(library, audio_store.BATCH_SIZE, check):
+                    report_total(total)
+                    yield from rows
+
+        check()
+        kind = settings['kind']
+        inventory = None if source == 'plex' else ItemAudioInventory(source, media)
+        libraries = settings['libraries']
+        size = 0
+        codes = set()
+        for index, library in enumerate(libraries):
+            check()
+            start = snapshot.count
+            update(library=library, processed=index, libraryItemsProcessed=0, libraryItemsTotal=None)
+            batch = []
+            for row in items(library):
+                self._check_cancelled(profile_id)
+                if AUDIO_ITEM_LIMIT is not None and snapshot.count + len(batch) >= AUDIO_ITEM_LIMIT:
+                    raise AudioAnalysisError('Too many items to scan together. Select fewer libraries.', 'resultLimit')
+                row.update(classify_versions(row.pop('versions'), settings))
+                codes.update(row['languages'])
+                codes.update(row['missing'])
+                payload = json.dumps(row)
+                size += len(payload)
+                if MAX_RESULT_BYTES is not None and size > MAX_RESULT_BYTES:
+                    raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
+                batch.append((row, payload))
+                count = snapshot.count + len(batch)
+                if len(batch) == audio_store.BATCH_SIZE:
+                    snapshot.append(batch, index)
+                    batch = []
+                if source == 'plex' or not batch:
+                    update(itemsProcessed=count, libraryItemsProcessed=count - start)
+            if batch:
+                snapshot.append(batch, index)
+            update(itemsProcessed=snapshot.count, libraryItemsProcessed=snapshot.count - start,
+                   libraryItemsTotal=snapshot.count - start, processed=index + 1)
+        if inventory and kind == 'movie':
+            update(phase='collections')
+            inventory.store_collections(snapshot, audio_store.BATCH_SIZE, check)
+            if MAX_RESULT_BYTES is not None:
+                size += snapshot.collection_bytes()
+        check()
+        if MAX_RESULT_BYTES is not None and size > MAX_RESULT_BYTES:
+            raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')
+        snapshot.finish({
+            'completedAt': datetime.now(timezone.utc).isoformat(),
+            'settings': settings, 'versionAware': True,
+            'codes': sorted(codes),
+            'collectionWarning': bool(inventory and inventory.collection_warning),
+        })
+
+    def _run(self, source, scope, profile_id, settings, trigger):
+        media = media_service_for(self.app, source)
+        outcome = 'failed'
+        failure = None
+        snapshot_id = None
+        try:
+            self._check_cancelled(profile_id)
+            with audio_store.build(scope, profile_id) as snapshot:
+                self._scan_audio(source, media, scope, profile_id, settings, snapshot)
+                snapshot_id = snapshot.run
             with self._lock:
                 self._check_cancelled(profile_id)
-                config_store.put(result_key(profile_id), result)
+                if not self._same_server(media, source, scope):
+                    raise AudioAnalysisError('The active media server changed during the scan.', 'serverChanged')
+                # Atomically publish the finished generation with its lastRun.
+                self._record_run(profile_id, trigger, 'completed', snapshot=snapshot_id)
                 outcome = 'completed'
                 self._running[profile_id]['committed'] = True
         except ScanCancelled:
@@ -502,6 +561,7 @@ class AudioAnalysisService:
             logger.warning('Audio scan failed (%s).', type(error).__name__)
             failure = AudioAnalysisError('Could not read the selected media libraries. Check the server connection.', 'read')
         finally:
+            recorded = False
             with self._lock:
                 if profile_id in self._running:
                     try:
@@ -509,11 +569,16 @@ class AudioAnalysisService:
                             outcome, failure = 'cancelled', None
                         if failure and outcome != 'completed':
                             self._errors[profile_id] = failure
-                        self._record_run(profile_id, trigger, outcome, failure.key if failure and outcome != 'completed' else None)
-                    except OSError:
+                        if outcome != 'completed':
+                            snapshot_id = self._record_run(profile_id, trigger, outcome,
+                                                           failure.key if failure else None)
+                        recorded = True
+                    except (OSError, AudioAnalysisError):
                         logger.warning('Could not store audio scan outcome.')
                     finally:
                         self._running.pop(profile_id, None)
+            if recorded:
+                audio_store.purge(scope, profile_id, keep=snapshot_id)
 
     @staticmethod
     def _same_server(media, source, scope):
@@ -525,13 +590,6 @@ def exclusion_labels(result):
     labels = {}
     for row in result['rows'] if result else []:
         labels[f"item/{row['id']}"] = row['title']
-        for collection in row['collections']:
-            labels[f"collection/{collection['id']}"] = collection['name']
-        if row['seriesId']:
-            series = row['seriesTitle'] or ''
-            show_key = f"show/{row['seriesId']}"
-            labels[show_key] = series
-            season = row['season']
-            labels[f"{show_key}/season/{season if season is not None else 'unknown'}"] = series
+        labels.update(audio_store.group_labels(row))
     return labels
 

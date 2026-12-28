@@ -1,3 +1,6 @@
+from app.blueprints.scan_response import scan_response
+
+from app.services import movie_store
 from flask import Blueprint, jsonify, request, current_app
 from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
@@ -34,7 +37,7 @@ def get_gaps_for_movie():
     cache, error = load_library_cache(_get_service(source), names, 'movie')
     if error:
         return jsonify(error=error), 502
-    owned_ids = set()
+    owned_ids = movie_store.IdSet()
     for name in names:
         library_data = cache.get(name, {})
         owned_ids.update(library_data.get('tmdbIds', []))
@@ -74,22 +77,12 @@ def get_similar_movies():
     cache, error = load_library_cache(_get_service(source), library_names, 'movie')
     if error:
         return jsonify(error=error), 502
-    owned_ids: set[int] = set()
-    owned_title_year: set[str] = set()
-    for name in library_names:
-        library_data = cache.get(name, {})
-        owned_ids.update(library_data.get('tmdbIds', []))
-        for movie in library_data.get('movies', []):
-            title = (movie.get('name') or '').strip().lower()
-            year = str(movie.get('year') or '')
-            if title:
-                owned_title_year.add(f"{title}|{year}")
-
+    ownership = movie_store.Ownership(cache, library_names)
     movies, error = current_app.tmdb_service.find_similar_movies(
         api_key=api_key,
         tmdb_id=movie_id,
-        owned_tmdb_ids=owned_ids,
-        owned_title_year=owned_title_year,
+        owned_tmdb_ids=ownership,
+        owned_title_year=ownership,
     )
     if error:
         return jsonify(error=error), 502
@@ -177,23 +170,7 @@ def scan_library_gaps():
     if error:
         return jsonify(error=error), 502
 
-    # Merge movies and IDs from all selected libraries
-    owned_movies = []
-    owned_ids = set()
-    seen_movies = {}
-    for name in names:
-        library_data = cache.get(name, {})
-        for movie in library_data.get('movies', []):
-            # Deduplicate by tmdbId or name+year
-            key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-            if key not in seen_movies:
-                tagged = {**movie, 'libraries': [name]}
-                seen_movies[key] = tagged
-                owned_movies.append(tagged)
-            elif name not in seen_movies[key]['libraries']:
-                seen_movies[key]['libraries'].append(name)
-        owned_ids.update(library_data.get('tmdbIds', []))
-
+    owned_movies, owned_ids = movie_store.merge(cache, names)
     used_incremental = tmdb.start_scan(
         api_key=api_key,
         owned_movies=owned_movies,
@@ -219,7 +196,7 @@ def scan_progress():
     progress = service.last_completed_scan if request.args.get('completed') == 'true' else service.scan_progress
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
-    return jsonify(progress)
+    return scan_response(progress)
 
 
 @recommendations_bp.route('/scan/cancel', methods=['POST'])

@@ -3,6 +3,7 @@ from flask import Blueprint, jsonify, request, current_app
 from app.services import config_store
 from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
+from app.blueprints.scan_response import scan_response
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def scan_progress():
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
         progress['provider'] = provider
-    return jsonify(progress)
+    return scan_response(progress)
 
 
 @tvdb_bp.route('/scan/cancel', methods=['POST'])

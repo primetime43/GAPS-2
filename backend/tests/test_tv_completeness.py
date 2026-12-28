@@ -1,18 +1,176 @@
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import date, timedelta
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
 from flask import Flask
 
 from app.blueprints.tv_completeness import tv_completeness_bp
+from app.services import config_store, episode_store, movie_store
 from app.services.media_servers import load_item_episodes
 from app.services.notification_service import NotificationService
 from app.services.plex_service import PlexService
 from app.services.schedule_service import HISTORY_KEY, ScheduleService
-from app.services.tv_completeness import TvCompletenessService, server_scope
+from app.services.tv_completeness import CompletenessError, RESULTS_KEY, TvCompletenessService, server_scope
 from app.services.tmdb_service import TmdbEpisodeMetadataError, TmdbService
+
+
+class EpisodeStorageTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(folder)
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=folder, _cache={}, _fernet=None,
+                                         _CONFIG_FILE=str(self.root / 'config.enc'),
+                                         _KEY_FILE=str(self.root / '.config.key')))
+        self.tmdb = Mock(api_key='fixture')
+        self.tmdb.get_tv_scan_metadata.return_value = dict(name='Title', posterUrl=None, seasons=[1])
+        self.tmdb.get_tv_season_episodes.return_value = [
+            dict(episode_number=i, air_date='2020-01-01') for i in (1, 2)]
+        self.service = TvCompletenessService(self.tmdb)
+
+    def media(self, name):
+        active = dict(server=name, serverUrl='http://lab.invalid/' + name)
+        media = Mock(_api_key='fixture')
+        media.get_active_server.return_value = active
+        media.get_show_inventory.return_value = (dict(shows=[dict(serverId='1', name=name, tmdbId=42)]), None)
+        media.get_library_episodes.return_value = ({}, None)
+        return media, active, server_scope('jellyfin', active, media)
+
+    def test_bulk_seeds_keep_first_edition_order_and_all_ranges(self):
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            shows = [dict(serverId=str(i), tmdbId=600-i, name=str(i)) for i in range(501)]
+            shows.extend([dict(serverId='extra', tmdbId=600, name='later'),
+                          dict(serverId='bad', tmdbId=700, name='invalid')])
+            catalog.items(dict(Id=str(i), SeriesId=str(i), ParentIndexNumber=1, IndexNumber=1)
+                          for i in range(501))
+            catalog.items([dict(Id='other', SeriesId='extra', ParentIndexNumber=1, IndexNumber=5),
+                           dict(Id='bad', SeriesId='bad')])
+            catalog.library('Z', shows, None)
+            catalog.library('A', shows[:1], None)
+            self.assertEqual(list(catalog.ids()), list(range(600, 99, -1)))
+            editions, ownership = catalog.page([600, 100])
+            self.assertEqual(editions[600], [('Z', '0', None), ('A', '0', None)])
+            self.assertIn((1, 1), ownership[600, 'Z'])
+            self.assertIn((1, 5), ownership[600, 'Z'])
+            self.assertNotIn((600, 'A'), ownership)
+            self.assertIn((1, 1), ownership[100, 'Z'])
+            self.assertEqual(db.execute('SELECT id FROM unchecked').fetchall(), [('700',)])
+
+    def test_sorted_results_reopen_without_temporary_keys_and_keep_ties(self):
+        key = RESULTS_KEY + '_' + 'a' * 64
+        data = [dict(name=('z', 'ß', 'SS')[i % 3], library=('Z', 'A')[i % 2],
+                     tmdbId=i, overview='x' * (530000 if i == 130 else 1)) for i in range(259)]
+        expected = sorted(data, key=lambda row: (row['name'].casefold(), row['library']))
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            for row in data:
+                catalog.add(row)
+            ordered = catalog.ordered()
+            self.assertEqual(list(ordered), expected)
+            self.assertEqual(catalog.pending, [])
+            self.assertFalse(ordered.db.execute('SELECT 1 FROM sqlite_temp_master').fetchone())
+            config_store.put(key, dict(shows=ordered))
+        reopened = config_store.get(key)['shows']
+        self.assertIsNotNone(reopened.path)
+        self.assertEqual(list(reopened), expected)
+
+    def test_partial_output_batch_is_not_published_on_failure(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])
+        before = self.service.status(scope)['result']
+        with patch.object(episode_store.Catalog, 'flush', side_effect=OSError('full')):
+            _, error = self.service.run_scheduled('jellyfin', media, active, ['New'])
+        self.assertIsNotNone(error)
+        self.assertEqual(self.service.status(scope)['result'], before)
+
+    def test_ranges_do_not_expand_and_invalid_editions_are_skipped(self):
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            catalog.items([
+                dict(Id='a', SeriesId='1', ParentIndexNumber=0, IndexNumber=2, IndexNumberEnd=10**9),
+                dict(Id='b', SeriesId='1', ParentIndexNumber=0, IndexNumber=1),
+                dict(Id='c', SeriesId='1', IsVirtualItem=True),
+                dict(Id='d', SeriesId='2', ParentIndexNumber=0, IndexNumber=0),
+                dict(Id='e', SeriesId='2'),
+            ])
+            catalog.library('TV', [dict(serverId=s, tmdbId=42, name='X') for s in ('1', '2')], None)
+            _, ownership = catalog.page([42])
+            owned = ownership[42, 'TV']
+            self.assertIn((0, 10**9), owned)
+            self.assertIn((0, 1), owned)
+            self.assertNotIn((0, 0), owned)
+            self.assertEqual(db.execute('SELECT count(*) FROM unchecked').fetchone()[0], 1)
+
+    def test_concurrent_scopes_keep_readers_and_reject_duplicate_scan(self):
+        first, second = self.media('A'), self.media('B')
+        rendezvous = threading.Barrier(3, timeout=10)
+        release = threading.Event()
+
+        def wait_for_both(key):
+            rendezvous.wait()
+            self.assertTrue(release.wait(10))
+            return dict(name='Title', posterUrl=None, seasons=[1])
+
+        self.tmdb.get_tv_scan_metadata.side_effect = wait_for_both
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(self.service.run_scheduled, 'jellyfin', media, active, [active['server']])
+                    for media, active, _ in (first, second)]
+            try:
+                rendezvous.wait()
+                for media, active, scope in (first, second):
+                    self.assertTrue(self.service.status(scope)['scanning'])
+                    with self.assertRaises(CompletenessError):
+                        self.service.start('jellyfin', media, active, ['TV'])
+            finally:
+                release.set()
+            for job in jobs:
+                self.assertIsNone(job.result()[1])
+        for name, (_, _, scope) in zip(('A', 'B'), (first, second)):
+            self.assertEqual(self.service.status(scope)['result']['shows'][0]['library'], name)
+
+    def test_legacy_and_active_reader_survive_failure_and_replacement(self):
+        media, active, scope = self.media('A')
+        config_store.put(RESULTS_KEY, {scope: dict(shows=[], checkedCount=9)})
+        path = self.root / (RESULTS_KEY + '.json')
+        previous = path.read_bytes()
+        self.assertEqual(self.service.status(scope)['result']['checkedCount'], 9)
+
+        def scan(name):
+            return self.service.run_scheduled('jellyfin', media, active, [name])
+
+        self.assertIsNone(scan('first')[1])
+        reopened = TvCompletenessService(self.tmdb)
+        reader = reopened.status(scope)['result']['shows']
+        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+            self.assertIsNotNone(scan('fail')[1])
+        self.assertEqual(reopened.status(scope)['result']['libraries'], ['first'])
+        self.assertIsNone(scan('second')[1])
+        self.assertEqual(reader[0]['library'], 'first')
+        self.assertEqual(reopened.status(scope)['result']['libraries'], ['second'])
+        self.assertEqual(path.read_bytes(), previous)
+
+    def test_streamed_exclusions_are_reversible_after_restart(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
+        client = app.test_client()
+        url = '/api/tv-completeness/exclusions?source=jellyfin'
+        with client.put(url, json=dict(tmdbId=42, exclude=True)) as response:
+            self.assertTrue(response.is_streamed)
+            self.assertEqual(response.json['result']['shows'], [])
+        app.tv_completeness_service = TvCompletenessService(self.tmdb)
+        self.assertEqual(app.tv_completeness_service.status(scope)['result']['incompleteCount'], 0)
+        with client.put(url, json=dict(tmdbId=42, exclude=False)) as response:
+            self.assertEqual(response.json['result']['shows'][0]['missingEpisodeCount'], 2)
 
 
 class TvCompletenessTests(unittest.TestCase):
@@ -20,6 +178,8 @@ class TvCompletenessTests(unittest.TestCase):
         self.active = {'server': 'Test', 'server_url': 'http://media.example'}
         self.media = Mock()
         self.media.get_active_server.return_value = self.active
+        self.media.get_show_inventory.side_effect = self.inventory
+        self.media.get_library_episodes.side_effect = self.episodes
         self.tmdb = Mock(api_key='configured')
         self.tmdb.get_tv_scan_metadata.return_value = {
             'name': 'Série localisée',
@@ -41,13 +201,28 @@ class TvCompletenessTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def inventory(self, library, *, refresh, cache_result):
+        self.assertTrue(refresh)
+        self.assertFalse(cache_result)
+        rows, error = self.media.get_shows(library, fresh=refresh)
+        return {'shows': rows}, error
+
+    def episodes(self, library, *, sink):
+        data, error = self.media.episode_rows(library)
+        for series, owned in data.items():
+            if owned is None:
+                sink.items([dict(SeriesId=series)])
+            else:
+                sink.items(dict(SeriesId=series, ParentIndexNumber=s, IndexNumber=e) for s, e in owned)
+        return {}, error
+
     def scan(self):
         self.media.get_shows.side_effect = [
             ([{'name': 'Series', 'tmdbId': 42, 'serverId': 'one'},
               {'name': 'Unmatched', 'serverId': 'unknown'}], None),
             ([{'name': 'Series', 'imdbId': 'tt123', 'serverId': 'two'}], None),
         ]
-        self.media.get_library_episodes.side_effect = [
+        self.media.episode_rows.side_effect = [
             ({'one': {(1, 1)}}, None), ({'two': {(1, 2), (2, 1)}}, None),
         ]
         return self.service.run_scheduled('jellyfin', self.media, self.active, ['TV', 'Archive'])
@@ -74,7 +249,7 @@ class TvCompletenessTests(unittest.TestCase):
             {'name': f'Show {number}', 'tmdbId': number, 'serverId': str(number)}
             for number in ({'TV': [1, 2, 3], 'Archive': [2]}[library])
         ], None)
-        self.media.get_library_episodes.return_value = ({}, None)
+        self.media.episode_rows.return_value = ({}, None)
         return tmdb
 
     def test_dated_episodes_library_inventory_and_unique_count(self):
@@ -329,7 +504,7 @@ class TvCompletenessTests(unittest.TestCase):
                     self.media.get_shows.side_effect = None
                     self.media.get_shows.return_value = ([], None)
                 else:
-                    self.media.get_library_episodes.return_value = ({str(n): {(1, 1)} for n in range(1, 4)}, None)
+                    self.media.episode_rows.return_value = ({str(n): {(1, 1)} for n in range(1, 4)}, None)
                 result, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
                 self.assertIsNone(error)
                 self.assertEqual(result['checkedCount'], 0 if empty else 3)
@@ -351,7 +526,7 @@ class TvCompletenessTests(unittest.TestCase):
 
     def test_unnumbered_server_episodes_do_not_create_false_gaps(self):
         self.media.get_shows.return_value = ([{'name': 'Series', 'tmdbId': 42, 'serverId': 'one'}], None)
-        self.media.get_library_episodes.return_value = ({'one': None}, None)
+        self.media.episode_rows.return_value = ({'one': None}, None)
         result, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
         self.assertIsNone(result)
         self.assertIn('1 show could not be checked', error)

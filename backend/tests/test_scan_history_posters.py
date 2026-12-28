@@ -1,4 +1,5 @@
 import copy
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -26,9 +27,11 @@ class ScanHistoryPosterTests(unittest.TestCase):
         self.movie._api_key = 'test'
         self.movie._language = 'en'
         self.movie._session = Mock()
-        self.tv = TvdbService.__new__(TvdbService)
-        self.tv._cache_lock = threading.Lock()
-        self.tv._series_cache = {}
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        with patch('app.services.config_store.data_dir', return_value=folder):
+            self.tv = TvdbService('https://tvdb.test')
+        self.addCleanup(self.tv._session.close)
+        self.addCleanup(self.tv._disk.close)
         self.tv._request = Mock()
         self.app = Flask(__name__)
         self.app.tmdb_service = self.movie

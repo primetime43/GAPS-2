@@ -1,9 +1,10 @@
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import date, datetime, timezone
 
-from app.services import config_store
+from app.services import config_store, episode_store, movie_store
 from app.services.media_servers import server_scope
 from app.services.redaction import redact_sensitive_text
 from app.services.tmdb_service import TmdbEpisodeMetadataError
@@ -32,11 +33,8 @@ def aired_episodes(episodes, today):
             yield {'number': number, 'name': episode.get('name') or '', 'airDate': air_date.isoformat()}
 
 
-def visible_results(result, exclusions):
-    if result is None:
-        return None
-    shows = []
-    for show in result['shows']:
+def _visible(shows, exclusions):
+    for show in shows:
         tmdb_id = show['tmdbId']
         if exclusion_key(tmdb_id) in exclusions:
             continue
@@ -55,33 +53,69 @@ def visible_results(result, exclusions):
                 missing_count += season_missing
                 affected_seasons += int(season_missing > 0)
         if missing_count:
-            shows.append({**show, 'seasons': seasons, 'missingEpisodeCount': missing_count,
-                          'affectedSeasonCount': affected_seasons})
-    return {**result, 'shows': shows, 'incompleteCount': len({show['tmdbId'] for show in shows})}
+            yield {**show, 'seasons': seasons, 'missingEpisodeCount': missing_count,
+                   'affectedSeasonCount': affected_seasons}
+
+
+def visible_results(result, exclusions):
+    if result is None:
+        return None
+    if isinstance(result['shows'], movie_store.Rows) and not exclusions:
+        return result
+    selected = _visible(result['shows'], exclusions)
+    if isinstance(result['shows'], movie_store.Rows):
+        ids = movie_store.IdSet()
+
+        def counted():
+            for batch in movie_store.batches(selected, 16):
+                ids.update(row['tmdbId'] for row in batch)
+                yield from batch
+
+        shows = movie_store.Rows.from_encoded((movie_store._encode(row),) for row in counted())
+        count = len(ids)
+    else:
+        shows = list(selected)
+        count = len({row['tmdbId'] for row in shows})
+    return {**result, 'shows': shows, 'incompleteCount': count}
+
+
+def _saved(scope):
+    current = config_store.get(f'{RESULTS_KEY}_{scope}')
+    if current is None:
+        return config_store.get(RESULTS_KEY, {}).get(scope)
+    return current
 
 
 def _exclusion_details(result, exclusions):
     if not exclusions:
         return []
+    wanted = {entry['tmdbId'] for entry in exclusions}
+    episodes = {(e['tmdbId'], e['season'], e['episode']): None for e in exclusions if e['episode'] is not None}
     shows = {}
     for show in (result or {}).get('shows', []):
-        shows.setdefault(show['tmdbId'], []).append(show)
+        key = show['tmdbId']
+        if key not in wanted:
+            continue
+        info = shows.setdefault(key, dict(year=show.get('year'), posterUrl=None, libraries={}))
+        if show.get('library'):
+            info['libraries'][show['library']] = None
+        if not info['posterUrl'] and show.get('posterUrl'):
+            info['posterUrl'] = show['posterUrl']
+        if episodes:
+            for season in show['seasons']:
+                for ep in season['episodes']:
+                    target = (key, season['number'], ep['number'])
+                    if target in episodes and episodes[target] is None:
+                        episodes[target] = ep
     details = []
     for exclusion in exclusions:
         entry = dict(exclusion)
-        show_rows = shows.get(entry['tmdbId'], [])
-        if show_rows:
-            entry.update(
-                year=show_rows[0].get('year'),
-                posterUrl=next((show['posterUrl'] for show in show_rows if show.get('posterUrl')), None),
-                library=', '.join(dict.fromkeys(show['library'] for show in show_rows if show.get('library'))),
-            )
-            if entry['episode'] is not None:
-                episode = next((episode for show in show_rows for season in show['seasons']
-                                if season['number'] == entry['season'] for episode in season['episodes']
-                                if episode['number'] == entry['episode']), None)
-                if episode:
-                    entry.update(episodeName=episode.get('name'), airDate=episode.get('airDate'))
+        info = shows.get(entry['tmdbId'])
+        if info:
+            entry.update(year=info['year'], posterUrl=info['posterUrl'], library=', '.join(info['libraries']))
+            episode = episodes.get((entry['tmdbId'], entry['season'], entry['episode']))
+            if episode:
+                entry.update(episodeName=episode.get('name'), airDate=episode.get('airDate'))
         details.append(entry)
     return details
 
@@ -123,14 +157,15 @@ class TvCompletenessService:
     def status(self, scope):
         with self._lock:
             exclusions = config_store.get(EXCLUSIONS_KEY, {}).get(scope, {})
-            result = config_store.get(RESULTS_KEY, {}).get(scope)
-            return {
+            result = _saved(scope)
+            status = {
                 'scanning': scope in self._running,
                 'error': self._errors.get(scope),
                 'progress': self._progress.get(scope),
-                'result': visible_results(result, exclusions),
-                'exclusions': _exclusion_details(result, exclusions.values()),
             }
+        status['result'] = visible_results(result, exclusions)
+        status['exclusions'] = _exclusion_details(result, exclusions.values())
+        return status
 
     def set_exclusion(self, scope, tmdb_id, season, episode, exclude):
         key = exclusion_key(tmdb_id, season, episode)
@@ -138,7 +173,7 @@ class TvCompletenessService:
             all_exclusions = config_store.get(EXCLUSIONS_KEY, {})
             exclusions = all_exclusions.setdefault(scope, {})
             if exclude:
-                result = config_store.get(RESULTS_KEY, {}).get(scope, {})
+                result = _saved(scope) or {}
                 for show in result.get('shows', []):
                     if show['tmdbId'] != tmdb_id:
                         continue
@@ -165,11 +200,10 @@ class TvCompletenessService:
             if not current or server_scope(source, current, media) != scope:
                 raise CompletenessError('The active media server changed during the scan.')
             with self._lock:
-                results = config_store.get(RESULTS_KEY, {})
-                results[scope] = result
-                config_store.put(RESULTS_KEY, results)
                 exclusions = config_store.get(EXCLUSIONS_KEY, {}).get(scope, {})
-                return visible_results(result, exclusions), None
+                visible = visible_results(result, exclusions)
+                config_store.put(f'{RESULTS_KEY}_{scope}', result)
+                return visible, None
         except Exception as error:
             # HTTP exception messages can include upstream URLs with credentials.
             message = str(error) if isinstance(error, CompletenessError) else 'Could not finish the episode scan. Check the media server and TMDB connections.'
@@ -182,87 +216,86 @@ class TvCompletenessService:
                 self._running.discard(scope)
 
     def _scan(self, scope, media, active, libraries):
-        inventory = {}
-        unchecked = set()
-        resolved = {}
-        for library in libraries:
-            shows, error = media.get_shows(library, fresh=True)
-            if error:
-                raise CompletenessError(f'Could not load shows in "{library}".')
-            episodes, error = media.get_library_episodes(library)
-            if error:
-                raise CompletenessError(f'Could not load episodes in "{library}".')
-            for show in shows:
-                tmdb_id = show.get('tmdbId')
-                imdb_id = show.get('imdbId')
-                if not tmdb_id and imdb_id:
-                    if imdb_id not in resolved:
-                        resolved[imdb_id], _ = self._tmdb.resolve_tv_tmdb_id(imdb_id=imdb_id)
-                    tmdb_id = resolved[imdb_id]
-                show_id = show.get('serverId')
-                owned = episodes.get(show_id, set())
-                if not tmdb_id or not show_id or owned is None:
-                    unchecked.add(tmdb_id or show_id or (library, show['name'], show.get('year')))
-                    continue
-                records = inventory.setdefault(tmdb_id, {})
-                record = records.setdefault(library, {
-                    'name': show['name'], 'year': show.get('year'), 'owned': set(),
-                })
-                record['owned'].update(owned)
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            for library in libraries:
+                inventory, error = media.get_show_inventory(library, refresh=True, cache_result=False)
+                if error:
+                    raise CompletenessError(f'Could not load shows in "{library}".')
+                _, error = media.get_library_episodes(library, sink=catalog)
+                if error:
+                    raise CompletenessError(f'Could not load episodes in "{library}".')
+                catalog.library(library, inventory['shows'], self._tmdb.resolve_tv_tmdb_id)
+                del inventory
+            return self._compare(scope, catalog, media, active, libraries)
 
+    def _compare(self, scope, catalog, media, active, libraries):
+        db = catalog.db
         today = date.today()
-        unchecked_details = []
+        total = db.execute('SELECT count(*) FROM titles').fetchone()[0]
         with self._lock:
-            self._progress[scope] = {'processed': 0, 'total': len(inventory), 'currentShow': ''}
+            self._progress[scope] = {'processed': 0, 'total': total, 'currentShow': ''}
+        checked = processed = incomplete = 0
+        empty = episode_store.Ownership(())
         with ThreadPoolExecutor(max_workers=5) as pool:
-            catalog = pool.map(lambda tmdb_id: self._aired_catalog(tmdb_id, today), inventory)
-            missing = []
-            checked = 0
-            for processed, ((tmdb_id, records), (metadata, failure, season)) in enumerate(
-                zip(inventory.items(), catalog), 1,
-            ):
-                name = next(iter(records.values()))['name']
-                with self._lock:
-                    self._progress[scope] = {
-                        'processed': processed,
-                        'total': len(inventory),
-                        'currentShow': name,
-                    }
-                if metadata is None:
-                    unchecked.add(tmdb_id)
-                    detail = f'{name} (TMDB {tmdb_id}) · {", ".join(records)}'
-                    if season is not None:
-                        detail += f' · Season {season}'
-                    detail = redact_sensitive_text(f'{detail} · {failure}')
-                    unchecked_details.append(detail)
-                    continue
-                checked += 1
-                seasons = metadata['seasons']
-                for library, record in records.items():
-                    episode_seasons = self._episode_seasons(seasons, record['owned'])
-                    if any(not episode['owned'] for season in episode_seasons for episode in season['episodes']):
-                        missing.append({'tmdbId': tmdb_id, 'name': metadata['name'] or record['name'], 'year': record['year'],
-                                        'posterUrl': metadata['posterUrl'], 'library': library,
-                                        'seasons': episode_seasons})
+            # Keep provider concurrency but never queue the complete library.
+            for keys in movie_store.batches(catalog.ids(), 16):
+                responses = list(pool.map(lambda key: self._aired_catalog(key, today), keys))
+                editions, ownership = catalog.page(keys)
+                with db:
+                    for key, (metadata, failure, season) in zip(keys, responses):
+                        processed += 1
+                        records = editions[key]
+                        name = records[0][1]
+                        with self._lock:
+                            self._progress[scope] = {
+                                'processed': processed, 'total': total, 'currentShow': name,
+                            }
+                        if metadata is None:
+                            catalog.skip(key)
+                            detail = f'{name} (TMDB {key}) · {", ".join(row[0] for row in records)}'
+                            if season is not None:
+                                detail += f' · Season {season}'
+                            message = redact_sensitive_text(f'{detail} · {failure}')
+                            db.execute('INSERT INTO failures VALUES (?)', (message,))
+                            continue
+                        checked += 1
+                        found = False
+                        for library, label, year in records:
+                            owned = ownership.get((key, library), empty)
+                            seasons = self._episode_seasons(metadata['seasons'], owned)
+                            missing = sum(s['missingCount'] for s in seasons)
+                            if missing:
+                                found = True
+                                catalog.add({
+                                    'tmdbId': key, 'name': metadata['name'] or label, 'year': year,
+                                    'posterUrl': metadata['posterUrl'], 'library': library, 'seasons': seasons,
+                                    'missingEpisodeCount': missing,
+                                    'affectedSeasonCount': sum(s['missingCount'] > 0 for s in seasons),
+                                })
+                        incomplete += int(found)
+                del responses
         if media.get_active_server() is not active:
             raise CompletenessError('The media server connection changed during the scan. Run it again.')
-        if not checked and unchecked:
-            count = len(unchecked)
+        count = db.execute('SELECT count(*) FROM unchecked').fetchone()[0]
+        if not checked and count:
             label = 'show' if count == 1 else 'shows'
             message = f'The episode scan could not verify any shows. {count} {label} could not be checked.'
-            if unchecked_details:
-                message += ' ' + '; '.join(unchecked_details[:5])
-                if len(unchecked_details) > 5:
-                    message += f' (+{len(unchecked_details) - 5} more)'
+            failures = db.execute('SELECT count(*) FROM failures').fetchone()[0]
+            if failures:
+                message += ' ' + '; '.join(r[0] for r in db.execute('SELECT detail FROM failures ORDER BY rowid LIMIT 5'))
+                if failures > 5:
+                    message += f' (+{failures - 5} more)'
             raise CompletenessError(message)
         return {
             'libraries': libraries,
             'checkedCount': checked,
-            'uncheckedCount': len(unchecked),
-            'uncheckedDetails': unchecked_details,
+            'uncheckedCount': count,
+            'uncheckedDetails': movie_store.Rows(r[0] for r in db.execute('SELECT detail FROM failures ORDER BY rowid')),
             'completedAt': datetime.now(timezone.utc).isoformat(),
             'includesOwnedEpisodes': True,
-            'shows': sorted(missing, key=lambda show: (show['name'].casefold(), show['library'])),
+            'incompleteCount': incomplete,
+            'shows': catalog.ordered(),
         }
 
     def _aired_catalog(self, tmdb_id, today):
@@ -283,15 +316,13 @@ class TvCompletenessService:
 
     @staticmethod
     def _episode_seasons(seasons, owned):
-        owned_seasons = {season for season, _ in owned}
-        return [
-            {
-                'number': season,
-                'wholeSeason': season not in owned_seasons,
-                'episodes': [
-                    {**episode, 'owned': (season, episode['number']) in owned}
-                    for episode in episodes
-                ],
-            }
-            for season, episodes in seasons.items() if episodes
-        ]
+        result = []
+        for season, episodes in seasons.items():
+            if not episodes:
+                continue
+            rows = [{**ep, 'owned': (season, ep['number']) in owned} for ep in episodes]
+            result.append({
+                'number': season, 'wholeSeason': season not in owned.seasons,
+                'episodes': rows, 'missingCount': sum(not ep['owned'] for ep in rows),
+            })
+        return result

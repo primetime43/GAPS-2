@@ -88,29 +88,13 @@ def load_scan_library_cache(app, source, names, media_type):
 
 
 def collect_tv_inventory(cache: dict, names: list[str], provider: str,
-                         *, include_unidentified: bool = False) -> tuple[list[dict], set[int]]:
+                         *, include_unidentified: bool = False):
     """Merge TV scan seeds while retaining every library that supplied each seed."""
-    id_field = 'tmdbId' if provider == 'tmdb' else 'tvdbId'
-    shows = {}
-    owned_ids = set()
-    for name in dict.fromkeys(names):
-        library = cache.get(name, {})
-        owned_ids.update(library.get(f'{id_field}s', []))
-        for show in library.get('shows', []):
-            series_id = show.get(id_field)
-            if isinstance(series_id, int):
-                key = series_id
-            elif include_unidentified:
-                key = (show.get('name'), show.get('year'))
-            else:
-                continue
-            seed = shows.setdefault(key, {**show, 'libraries': []})
-            if name not in seed['libraries']:
-                seed['libraries'].append(name)
-    return list(shows.values()), owned_ids
+    from app.services.tv_store import merge
+    return merge(cache, names, provider, include_unidentified)
 
 
-def load_item_episodes(service, library_name, connection, timeout):
+def load_item_episodes(service, library_name, connection, timeout, *, sink=None):
     """Load Emby/Jellyfin episode numbers without accessing any media paths."""
     libraries, error = service.fetch_libraries(connection=connection)
     if error:
@@ -121,7 +105,7 @@ def load_item_episodes(service, library_name, connection, timeout):
     items, status = service._fetch_all_items(connection, {
         'ParentId': library_id, 'IncludeItemTypes': 'Episode', 'Recursive': 'true',
         'ExcludeLocationTypes': 'Virtual',
-    }, timeout)
+    }, timeout, page_sink=sink.items if sink is not None else None)
     if status is not None:
         return None, f'Could not load episodes (HTTP {status})'
     episodes = {}

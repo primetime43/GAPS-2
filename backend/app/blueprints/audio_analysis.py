@@ -1,6 +1,11 @@
+from itertools import islice
+from tempfile import SpooledTemporaryFile
+
 from flask import Blueprint, current_app, jsonify, request
+from werkzeug.wsgi import wrap_file
 
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
+from app.services.audio_store import BATCH_SIZE
 from app.services.media_servers import media_service_for, server_scope
 
 audio_analysis_bp = Blueprint('audio_analysis', __name__)
@@ -48,6 +53,37 @@ def search_languages():
     return jsonify(language_options(query=query) if 2 <= len(query) <= 80 else [])
 
 
+def _snapshot_response(status, rows):
+    """Keep the original JSON envelope without holding the entire decoded catalog.
+
+    Finish reading before sending so a slow client cannot hold a SQLite reader.
+    """
+    def encode(value):
+        return current_app.json.dumps(value, separators=(',', ':')).encode()
+
+    result = status.pop('result')
+    body = SpooledTemporaryFile(max_size=1024 * 1024)
+    try:
+        body.write(encode(status)[:-1])
+        body.write(b',"result":')
+        body.write(encode(result)[:-1])
+        body.write(b',"rows":[')
+        separator = b''
+        while batch := list(islice(rows, BATCH_SIZE)):
+            body.write(separator)
+            body.write(encode(batch)[1:-1])
+            separator = b','
+        body.write(b']}}\n')
+        length = body.tell()
+        body.seek(0)
+        response = current_app.response_class(wrap_file(request.environ, body), mimetype='application/json')
+        response.content_length = length
+        return response
+    except Exception:
+        body.close()
+        raise
+
+
 @audio_analysis_bp.route('/<profile_id>', methods=['GET', 'PUT', 'DELETE'])
 def profile(profile_id):
     source, active, scope = _connection()
@@ -57,7 +93,8 @@ def profile(profile_id):
     if request.method == 'DELETE':
         service.delete(scope, profile_id)
         return '', 204
-    return jsonify(service.status(scope, profile_id, request.args.get('summary') == 'true'))
+    return service.status(scope, profile_id, request.args.get('summary') == 'true',
+                          render_snapshot=_snapshot_response)
 
 
 @audio_analysis_bp.route('/<profile_id>/scan', methods=['POST', 'DELETE'])
