@@ -120,6 +120,43 @@ describe('TV completeness', () => {
 
   afterEach(() => localStorage.removeItem(includeSpecialsKey));
 
+  it('warns before excluding or restoring shared episode rules when routine confirmations are off', fakeAsync(() => {
+    const result = status.result!;
+    const show = result.shows[0];
+    const rule = { tmdbId: show.tmdbId, name: show.name, library: 'TV, Archive', season: 2, episode: 3 };
+    const sharedStatus = { ...status, result: { ...result, shows: [...result.shows, { ...show, library: 'Archive' }] },
+      exclusions: [rule] };
+    service.status.and.returnValue(of(sharedStatus));
+    service.setExclusion.and.returnValue(of(status));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    const key = 'gaps-confirm-exclusions.episodes';
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, 'off');
+      component.library = 'TV';
+      component.exclude(show);
+      expect(component.pendingAction?.message).toContain('Archive, TV');
+      expect(service.setExclusion).not.toHaveBeenCalled();
+      component.pendingAction = null;
+
+      component.displayExclusions(true);
+      component.exclusionLibrary = 'TV';
+      component.restore(component.visibleExclusions[0], 2, 3);
+      expect(component.pendingAction?.message).toContain('Archive, TV');
+      expect(service.setExclusion).not.toHaveBeenCalled();
+      confirmExclusion(fixture);
+      expect(service.setExclusion).toHaveBeenCalledOnceWith('jellyfin', {
+        tmdbId: show.tmdbId, name: show.name, season: 2, episode: 3,
+      }, false);
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  }));
+
   it('starts with the last scanned libraries and remembers an empty next-scan selection', fakeAsync(() => {
     TestBed.overrideProvider(ActiveServerService, { useValue: { getActive: () => of({
       source: 'jellyfin', server: 'Episode selection test', libraries: [

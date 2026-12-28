@@ -210,21 +210,21 @@ export class TvCompletenessComponent implements OnInit {
       (!this.library || show.library === this.library) && show.name.toLowerCase().includes(query));
   }
 
-  private exclusionSources(show: EpisodeTableShow): string[] {
+  private exclusionSources(library?: string): string[] {
     // The scan API joins the libraries sharing a server-wide rule.
-    if (!show.library) return [];
-    return this.status?.result?.libraries.includes(show.library) ? [show.library] : show.library.split(', ');
+    if (!library) return [];
+    return this.status?.result?.libraries.includes(library) ? [library] : library.split(', ');
   }
 
   get exclusionLibraries(): string[] {
-    return [...new Set(this.excludedShows.flatMap(show => this.exclusionSources(show)))].sort();
+    return [...new Set(this.excludedShows.flatMap(show => this.exclusionSources(show.library)))].sort();
   }
 
   get visibleExclusions(): EpisodeTableShow[] {
     const query = this.exclusionQuery.trim().toLowerCase();
     return this.sorted(this.excludedShows.flatMap(show => {
       if (this.exclusionOptions.year && String(show.year) !== this.exclusionOptions.year) return [];
-      if ((this.exclusionLibrary && !this.exclusionSources(show).includes(this.exclusionLibrary)) ||
+      if ((this.exclusionLibrary && !this.exclusionSources(show.library).includes(this.exclusionLibrary)) ||
           !show.name.toLowerCase().includes(query)) return [];
       if (this.includeExcludedSpecials || !show.seasons.some(season => season.number === 0)) return [show];
       const seasons = show.seasons.filter(season => season.number !== 0);
@@ -369,13 +369,21 @@ export class TvCompletenessComponent implements OnInit {
 
   saveExclusion(exclusion: EpisodeExclusion, exclude: boolean): void {
     if (!this.server || this.saving || this.scanning || this.pendingAction) return;
-    if (confirmationMode('episodes') !== 'off') {
-      const { season, episode } = exclusion;
+    const { tmdbId, season, episode } = exclusion;
+    const libraryNames = exclude
+      ? (this.status?.result?.shows ?? []).filter(show => show.tmdbId === tmdbId).map(show => show.library)
+      : this.exclusionSources(this.status?.exclusions.find(rule =>
+        rule.tmdbId === tmdbId && rule.season === season && rule.episode === episode)?.library);
+    const libraries = [...new Set(libraryNames.filter(Boolean))].sort();
+    if (libraries.length > 1 || confirmationMode('episodes') !== 'off') {
       const scope = season == null ? '' : episode == null
         ? this.i18n.translate('tvCompleteness.seasonNumber', { number: season }) : this.episodeCode(season, episode);
       const name = [exclusion.name, scope].filter(Boolean).join(' · ');
-      this.pendingAction = { exclusion, exclude, message: this.i18n.translate(
-        exclude ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
+      let message = this.i18n.translate(exclude ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name });
+      if (libraries.length > 1) {
+        message += ' ' + this.i18n.translate('confirmations.sharedLibraries', { libraries: libraries.join(', ') });
+      }
+      this.pendingAction = { exclusion, exclude, message };
       return;
     }
     this.applyExclusion(exclusion, exclude);

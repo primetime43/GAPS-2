@@ -312,6 +312,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'confirmations.off': { en: 'Skip confirmation', fr: 'Sans confirmation' },
   'confirmations.failed': { en: 'Could not save confirmation settings in this browser.', fr: 'Impossible d’enregistrer les confirmations dans ce navigateur.' },
   'confirmations.exclude': { en: 'Exclude “{{name}}”?', fr: 'Exclure « {{name}} » ?' },
+  'confirmations.sharedLibraries': { en: 'This rule applies across libraries, including {{libraries}}.', fr: 'Cette règle s’applique à plusieurs bibliothèques, dont {{libraries}}.' },
   'preferences.browsing.title': { en: 'Browsing & Display', fr: 'Navigation et affichage' },
   'preferences.browsing.description': { en: 'How you browse libraries and what content appears on the Missing page.', fr: 'Définissez la navigation dans les bibliothèques et le contenu affiché sur la page Manquants.' },
   'preferences.defaultLibrary.title': { en: 'Default Library', fr: 'Bibliothèque par défaut' },
