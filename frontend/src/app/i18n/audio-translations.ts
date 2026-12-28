@@ -71,7 +71,7 @@ export const AUDIO_TRANSLATIONS = {
   "audio.previousCriteria": { en: "Preferred: {{preferred}} · Required: {{required}} · Minimum: {{minimum}}", fr: "Préférée : {{preferred}} · Requises : {{required}} · Minimum : {{minimum}}" },
   "audio.none": { en: "None", fr: "Aucune" },
   "audio.multilingualRequired": { en: "Multilingual required", fr: "Audio multilingue exigé" },
-  "audio.collectionWarning": { en: "Some collection memberships could not be loaded. Movies with unavailable memberships are still listed.", fr: "Certaines collections n’ont pas pu être chargées. Les films concernés restent affichés." },
+  "audio.collectionWarning": { en: "Some collection memberships could not be loaded. Movies without a known collection are listed individually.", fr: "Certaines collections n’ont pas pu être chargées. Les films sans collection connue sont affichés individuellement." },
   "audio.unignore": { en: "Restore", fr: "Rétablir" },
   "audio.unignoreItem": { en: "Restore {{name}}", fr: "Rétablir {{name}}" },
   "audio.noIgnoredItems": { en: "No exclusions for this profile.", fr: "Aucune exclusion pour ce profil." },

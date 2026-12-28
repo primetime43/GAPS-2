@@ -128,9 +128,11 @@ export function audioResults(result: AudioResult, filters: AudioFilters, exclusi
     const series = item.seriesId ? `show/${item.seriesId}` : '';
     if (series && (Object.hasOwn(exclusions, series) || Object.hasOwn(exclusions, seasonKey(series, item)))) continue;
     if (item.collections.some(collection => Object.hasOwn(exclusions, `collection/${collection.id}`))) continue;
+    // After a failed lookup, rows without memberships may still belong to a collection.
+    const groupByCollection = grouped && (item.collections.length > 0 || !result.collectionWarning);
     const memberships = grouped && result.settings.kind === 'tv'
       ? [{ key: series || itemKey(item), title: item.seriesTitle || '', poster: item.posterUrl }]
-      : grouped
+      : groupByCollection
         ? item.collections.map(collection => ({
           key: `collection/${collection.id}`, title: collection.name, poster: collection.posterUrl ?? null,
         }))
