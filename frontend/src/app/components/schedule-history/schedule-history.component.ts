@@ -1,7 +1,10 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import { Component, EventEmitter, inject, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ScheduleLastRun, SCHEDULE_LABELS } from '../../services/schedule.service';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { distinctUntilChanged, skip } from 'rxjs';
+import { I18nService } from '../../services/i18n.service';
+import { ScheduleLastRun } from '../../services/schedule.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { EpisodeRunSummaryComponent } from './episode-run-summary.component';
@@ -35,7 +38,7 @@ export class ScheduleHistoryComponent implements OnChanges {
   @Input() error = '';
   @Input() message = '';
   @Output() retentionChange = new EventEmitter<number>();
-  readonly labels = SCHEDULE_LABELS;
+  private readonly i18n = inject(I18nService);
 
   draftLimit = 50;
   page = 1;
@@ -49,15 +52,31 @@ export class ScheduleHistoryComponent implements OnChanges {
   activePoint: { label: string; run: ScheduleLastRun } | null = null;
   private readonly colors = ['#00d6a0', '#65bfff', '#ffc857', '#e794d6', '#c0b4ff', '#ff9a76'];
 
+  constructor() {
+    this.i18n.languageChanges.pipe(distinctUntilChanged(), skip(1), takeUntilDestroyed()).subscribe(() => {
+      this.updateGroups();
+      this.activePoint = null;
+      this.buildChart();
+    });
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['retentionLimit']) this.draftLimit = this.retentionLimit;
     if (changes['runs']) {
-      const groups = new Map<string, string>();
-      for (const run of this.runs) groups.set(this.groupKey(run), this.groupLabel(run));
-      this.groups = Array.from(groups, ([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label));
-      if (!groups.has(this.groupFilter)) this.groupFilter = '';
+      this.updateGroups();
       this.refresh();
     }
+  }
+
+  private updateGroups(): void {
+    const groups = new Map<string, string>();
+    for (const run of this.runs) groups.set(this.groupKey(run), this.groupLabel(run));
+    this.groups = Array.from(groups, ([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label));
+    if (!groups.has(this.groupFilter)) this.groupFilter = '';
+  }
+
+  get dateFormat(): string {
+    return this.i18n.language === 'fr' ? 'dd/MM/yyyy HH:mm:ss' : 'medium';
   }
 
   get validLimit(): boolean {
@@ -85,7 +104,7 @@ export class ScheduleHistoryComponent implements OnChanges {
   private groupLabel(run: ScheduleLastRun): string {
     const libraries = run.libraries?.length ? [...new Set(run.libraries)].sort().join(', ') : run.library || 'Unknown library';
     const origin = [run.source, run.server].filter(Boolean).join(' / ') || 'older scans';
-    return `${this.labels[run.mediaType || 'movie']} · ${libraries} · ${origin}`;
+    return `${this.i18n.translate('schedule.type.' + (run.mediaType || 'movie'))} · ${libraries} · ${origin}`;
   }
 
   private buildChart(): void {

@@ -61,6 +61,10 @@ describe('Scheduled scan history', () => {
     try {
       fixture.detectChanges();
       const [partial, older, complete] = fixture.nativeElement.querySelectorAll('tbody tr');
+      expect(partial.cells[0].textContent).toMatch(/\d{2}\/01\/2026/);
+      expect(partial.cells[1].textContent).toContain('Épisodes TV');
+      expect(component.groups[0].label).toContain('Épisodes TV');
+      expect(component.series[0].label).toContain('Épisodes TV');
       expect(partial.textContent).toContain('Terminée avec des avertissements');
       expect(partial.textContent).toContain('Séries TV vérifiées : 8 sur 10.');
       expect(partial.textContent).toContain('Séries incomplètes parmi les séries TV vérifiées : 3.');
@@ -70,6 +74,10 @@ describe('Scheduled scan history', () => {
       expect(older.textContent).not.toContain('Séries TV vérifiées :');
       expect(complete.textContent).toContain('4 séries TV incomplètes');
       expect(component.series[0].points.map(point => point.run.missing)).toEqual([4]);
+      i18n.use('en');
+      fixture.detectChanges();
+      expect(partial.cells[1].textContent).toContain('TV episodes');
+      expect(component.series[0].label).toContain('TV episodes');
     } finally {
       i18n.use('en');
     }

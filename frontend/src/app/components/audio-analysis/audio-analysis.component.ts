@@ -1,9 +1,12 @@
+import { confirmationMode } from '../../services/exclusion-confirmations';
+import { collectionName } from '../../i18n/collection-name';
 import { CommonModule } from '@angular/common';
 import { Component, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timer } from 'rxjs';
+import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import {
@@ -16,16 +19,17 @@ import { ExportFormat, ExportRow, ExportService } from '../../services/export.se
 import { SortDirection } from '../../services/gap-view.service';
 import {
   AudioExclusion, AudioFilters, AudioGroup, AudioSort, audioExclusions, audioItemIdentity, audioResults,
-  DEFAULT_AUDIO_FILTERS, itemKey, sortAudioGroups,
+  DEFAULT_AUDIO_FILTERS, excludedAudio, itemKey, sortAudioGroups,
 } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
+import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -54,16 +58,139 @@ export class AudioAnalysisComponent {
   id = '';
   draft = this.newSettings();
   exclusions: Record<string, string> = {};
-  filters: AudioFilters = { ...DEFAULT_AUDIO_FILTERS };
+  private lastGrouping: AudioFilters['grouped'] = true;
+  private readonly scanView = this.newView();
+  private excludedView = this.newView();
+  private itemRules = new Map<string, AudioExclusion[]>();
+  pendingCollection: { key: string; exclude: boolean; message: string } | null = null;
+
+  private newView() {
+    return {
+      filters: { ...DEFAULT_AUDIO_FILTERS }, sort: 'title' as AudioSort, direction: 'asc' as SortDirection,
+      page: 1, cardLimit: CARD_BATCH_SIZE, results: this.emptyResults(), open: new Set<string>(), seasons: new Set<string>(),
+      collapsed: new Set<string>(), complete: new Set<string>(),
+    };
+  }
+
+  episodeNumber(item: AudioItem): string {
+    if (item.episode === null) return '';
+    const season = item.season === null ? '' : 'S' + String(item.season).padStart(2, '0');
+    return season + 'E' + String(item.episode).padStart(2, '0');
+  }
+
+  showSummary(group: AudioGroup): string {
+    const count = (n: number) => this.i18n.translate(this.resultCountKey('tv', n), { count: n });
+    if (this.showExclusions && !this.isExcluded(group.exclusion)) {
+      const parts: string[] = [];
+      if (group.excludedEpisodes) parts.push(count(group.excludedEpisodes));
+      if (group.excludedSeasons) parts.push(this.i18n.translate(group.excludedSeasons === 1
+        ? 'audio.oneSeasonRule' : 'audio.seasonRules', { count: group.excludedSeasons }));
+      return parts.join(' · ');
+    }
+    return group.rows.length === group.count ? count(group.count)
+      : this.i18n.translate('audio.shownEpisodes', { shown: group.rows.length, total: group.count });
+  }
+
+  get rangeLabel(): string {
+    if (this.results.groups.some(group => group.unavailable)) return 'pagination.range';
+    if (this.result?.settings.kind === 'tv') return this.grouped ? 'pagination.shows' : 'audio.episodeRange';
+    if (!this.grouped) return 'audio.movieRange';
+    return this.results.groups.every(group => group.exclusion.startsWith('collection/'))
+      ? 'audio.collectionRange' : 'audio.groupRange';
+  }
+
+  get grouped(): boolean {
+    return this.filters.grouped === true || this.filters.inconsistent;
+  }
+
+  get standaloneOnly(): boolean {
+    return !this.grouped && this.filters.grouped === 'standalone';
+  }
+
+  setGrouped(grouped: AudioFilters['grouped']): void {
+    if (this.filters.grouped === grouped || this.filters.inconsistent) return;
+    this.filters.grouped = grouped;
+    this.changeFilters();
+  }
+
+  get expandableGroups(): AudioGroup[] {
+    return this.pageGroups.filter(group => !group.unavailable &&
+      (this.result?.settings.kind === 'tv' || group.exclusion.startsWith('collection/')));
+  }
+
+  get anyGroupOpen(): boolean {
+    return this.expandableGroups.some(group => this.display === 'table' && this.result?.settings.kind === 'movie'
+      ? !this.collapsedCollections.has(group.key) : this.openGroups.has(group.key));
+  }
+
+  togglePageGroups(): void {
+    const collapse = this.anyGroupOpen;
+    for (const { key } of this.expandableGroups) {
+      this.completeCollections.delete(key);
+      if (collapse) {
+        this.openGroups.delete(key);
+        this.collapsedCollections.add(key);
+      } else {
+        this.openGroups.add(key);
+        this.collapsedCollections.delete(key);
+      }
+    }
+  }
+
+  collectionNames(item: AudioItem): string {
+    return item.collections.map(collection => collectionName(collection.name || '') || this.i18n.translate('audio.unnamedCollection')).join(', ');
+  }
+
+  private get view() { return this.showExclusions ? this.excludedView : this.scanView; }
+  get filters() { return this.view.filters; }
+  get sort() { return this.view.sort; }
+  get sortDirection() { return this.view.direction; }
+  get results() { return this.view.results; }
+  get page() { return this.view.page; }
+  get completeCollections() { return this.view.complete; }
+  get collapsedCollections() { return this.view.collapsed; }
+
+  isExcluded(key: string): boolean {
+    return Object.hasOwn(this.exclusions, key);
+  }
+
+  rulesFor(item: AudioItem): AudioExclusion[] {
+    return this.itemRules.get(audioItemIdentity(item)) ?? [];
+  }
+
+  requestCollection(key: string, title: string, exclude: boolean): void {
+    const rows = this.result?.rows.filter(item => item.collections.some(c => 'collection/' + c.id === key)) ?? [];
+    const sources = [...new Set(rows.map(item => item.library))];
+    if (confirmationMode('audioMovies') === 'off' && sources.length === 1) {
+      this.applyExclusion(key, exclude);
+      return;
+    }
+    const libraries = sources.sort().join(', ');
+    const count = this.i18n.translate(this.resultCountKey('movie', rows.length), { count: rows.length });
+    const scope = rows.length ? count + ' · ' + libraries : this.i18n.translate('audio.metadataUnavailable');
+    const message = this.i18n.translate(exclude ? 'audio.excludeScope' : 'audio.restoreScope',
+      { name: title, scope, profile: this.selectedProfile?.name ?? '' });
+    this.pendingCollection = { key, exclude, message };
+  }
+
+  confirmCollection(): void {
+    const action = this.pendingCollection;
+    this.pendingCollection = null;
+    if (action) this.applyExclusion(action.key, action.exclude);
+  }
+
+  toggleCollection(key: string): void {
+    this.completeCollections.delete(key);
+    this.toggle(this.collapsedCollections, key);
+    if (this.collapsedCollections.has(key)) this.openGroups.delete(key);
+    else this.openGroups.add(key);
+  }
+
   result: AudioResult | null = null;
-  results = this.emptyResults();
   resultLanguages: AudioLanguage[] = [];
   display: AudioDisplay = 'table';
-  sort: AudioSort = 'title';
-  sortDirection: SortDirection = 'asc';
   progress: AudioProgress | null = null;
   lastRun: AudioRun | null = null;
-  page = 1;
   readonly pageSize = 50;
   loading = true;
   busy = false;
@@ -79,10 +206,9 @@ export class AudioAnalysisComponent {
   languageSearch = '';
   languageMatches: AudioLanguage[] = [];
   languageSearchStatus = '';
-  readonly openGroups = new Set<string>();
-  readonly openSeasons = new Set<string>();
+  get openGroups() { return this.view.open; }
+  get openSeasons() { return this.view.seasons; }
   readonly openExclusionDetails = new Set<string>();
-  readonly completeCollections = new Set<string>();
 
   constructor(private active: ActiveServerService, private api: AudioAnalysisService) {
     forkJoin({
@@ -159,7 +285,7 @@ export class AudioAnalysisComponent {
     const filters = this.filters;
     return [filters.library, filters.available, filters.missing, filters.languageCount !== null,
       filters.missingPreferred, filters.monolingual, filters.multilingualWithoutPreferred,
-      filters.unknown, filters.inconsistent, this.result?.settings.kind === 'movie' && !filters.grouped]
+      filters.unknown, filters.inconsistent]
       .filter(Boolean).length;
   }
 
@@ -180,7 +306,17 @@ export class AudioAnalysisComponent {
   }
 
   get pageGroups(): AudioGroup[] {
-    return this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
+    return this.display === 'cards'
+      ? this.results.groups.slice(0, this.view.cardLimit)
+      : this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
+  }
+
+  get hasMoreCards(): boolean {
+    return this.view.cardLimit < this.results.groups.length;
+  }
+
+  loadMoreCards(): void {
+    this.view.cardLimit += CARD_BATCH_SIZE;
   }
 
   select(id: string): void {
@@ -192,7 +328,12 @@ export class AudioAnalysisComponent {
     this.result = null;
     this.progress = null;
     this.lastRun = null;
-    this.page = 1;
+    this.pendingCollection = null;
+    this.scanView.page = 1;
+    this.scanView.cardLimit = CARD_BATCH_SIZE;
+    this.scanView.collapsed.clear();
+    this.scanView.complete.clear();
+    this.excludedView = this.newView();
     this.exclusions = {};
     this.exclusionEntries = [];
     this.findLanguages('');
@@ -205,12 +346,14 @@ export class AudioAnalysisComponent {
     this.openExclusionDetails.clear();
     this.completeCollections.clear();
     this.draft = this.newSettings(this.selectedProfile);
-    this.filters = id ? { ...DEFAULT_AUDIO_FILTERS, ...this.readStorage<AudioFilters>(this.filterKey()) }
+    this.scanView.filters = id ? { ...DEFAULT_AUDIO_FILTERS, ...this.readStorage<AudioFilters>(this.filterKey()) }
       : { ...DEFAULT_AUDIO_FILTERS };
     const layout = id ? this.readStorage<{ display: AudioDisplay; sort: AudioSort; direction: SortDirection }>(this.layoutKey()) : null;
     this.display = layout?.display === 'cards' ? 'cards' : 'table';
-    this.sort = layout?.sort === 'library' || layout?.sort === 'year' || layout?.sort === 'issues' ? layout.sort : 'title';
-    this.sortDirection = layout?.direction === 'desc' ? 'desc' : 'asc';
+    this.scanView.sort = layout?.sort === 'library' || layout?.sort === 'year' || layout?.sort === 'issues' ? layout.sort : 'title';
+    this.scanView.direction = layout?.direction === 'desc' ? 'desc' : 'asc';
+    this.lastGrouping = this.scanView.filters.grouped;
+    this.excludedView.filters.grouped = this.lastGrouping;
     this.rebuild();
     this.loading = !!id;
     if (id) {
@@ -345,7 +488,22 @@ export class AudioAnalysisComponent {
     });
   }
 
-  setExclusion(key: string, excluded: boolean): void {
+  setExclusion(key: string, excluded: boolean, title = ''): void {
+    const view = (this.result?.settings.kind ?? this.selectedProfile?.kind) === 'tv' ? 'audioShows' : 'audioMovies';
+    if (confirmationMode(view) !== 'off') {
+      const item = key.startsWith('item/') ? this.result?.rows.find(row => itemKey(row) === key) : undefined;
+      const target = item?.seriesTitle
+        ? [item.seriesTitle, this.episodeNumber(item), item.title].filter(Boolean).join(' · ')
+        : title || key;
+      const name = [this.selectedProfile?.name, target].filter(Boolean).join(' · ');
+      this.pendingCollection = { key, exclude: excluded, message: this.i18n.translate(
+        excluded ? 'confirmations.exclude' : 'recommended.confirmRestoreTitle', { name }) };
+      return;
+    }
+    this.applyExclusion(key, excluded);
+  }
+
+  private applyExclusion(key: string, excluded: boolean): void {
     if (!this.server || this.busy) return;
     const id = this.id;
     this.busy = true;
@@ -366,8 +524,17 @@ export class AudioAnalysisComponent {
   }
 
   changeFilters(): void {
-    this.writeStorage(this.filterKey(), this.filters);
-    this.page = 1;
+    if (!this.showExclusions) {
+      this.writeStorage(this.filterKey(), this.filters);
+      if (this.scanView.filters.grouped !== this.lastGrouping) {
+        this.lastGrouping = this.filters.grouped;
+        this.excludedView.filters.grouped = this.filters.grouped;
+        this.excludedView.page = 1;
+        this.excludedView.cardLimit = CARD_BATCH_SIZE;
+      }
+    }
+    this.view.page = 1;
+    this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
     this.rebuild();
   }
@@ -384,25 +551,26 @@ export class AudioAnalysisComponent {
   }
 
   setSort(sort: AudioSort): void {
-    this.sort = sort;
-    this.sortDirection = sort === 'issues' ? 'desc' : 'asc';
+    this.view.sort = sort;
+    this.view.direction = sort === 'issues' ? 'desc' : 'asc';
     this.applySort();
   }
 
   toggleSortDirection(): void {
-    this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
+    this.view.direction = this.sortDirection === 'asc' ? 'desc' : 'asc';
     this.applySort();
   }
 
   private applySort(): void {
     sortAudioGroups(this.results.groups, this.sort, this.sortDirection);
-    this.page = 1;
+    this.view.page = 1;
+    this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
     this.saveLayout();
   }
 
   private saveLayout(): void {
-    if (this.id) this.writeStorage(this.layoutKey(), { display: this.display, sort: this.sort, direction: this.sortDirection });
+    if (this.id) this.writeStorage(this.layoutKey(), { display: this.display, sort: this.scanView.sort, direction: this.scanView.direction });
   }
 
   async exportResults(format: ExportFormat): Promise<void> {
@@ -412,7 +580,12 @@ export class AudioAnalysisComponent {
     for (const group of this.results.groups) {
       for (const item of group.rows) items.set(audioItemIdentity(item), item);
     }
-    const rows = [...items.values()].map(item => this.exportRow(item, scanned.settings.kind));
+    const rows = [...items.values()].map(item => {
+      const row = this.exportRow(item, scanned.settings.kind);
+      if (this.showExclusions) row[this.i18n.translate('tvCompleteness.exclusions')] =
+        this.rulesFor(item).map(rule => this.exclusionLabel(rule)).join(' | ');
+      return row;
+    });
     try {
       await this.exports.exportRows(rows, format, 'gaps-audio', this.i18n.translate('nav.audio'));
     } catch {
@@ -444,9 +617,17 @@ export class AudioAnalysisComponent {
   }
 
   goToPage(page: number, anchor: HTMLElement): void {
-    this.page = Math.min(Math.max(page, 1), this.pageCount);
+    this.view.page = Math.min(Math.max(page, 1), this.pageCount);
     this.completeCollections.clear();
     anchor.scrollIntoView({ block: 'start' });
+  }
+
+  posterFailed(image: HTMLImageElement, fallback?: string | null): void {
+    if (fallback && image.getAttribute('src') !== fallback) {
+      image.src = fallback;
+    } else {
+      image.hidden = true;
+    }
   }
 
   toggleGroup(key: string): void {
@@ -459,7 +640,7 @@ export class AudioAnalysisComponent {
   }
 
   resetFilters(): void {
-    this.filters = { ...DEFAULT_AUDIO_FILTERS };
+    this.view.filters = { ...DEFAULT_AUDIO_FILTERS, grouped: this.filters.grouped };
     this.changeFilters();
   }
 
@@ -498,6 +679,7 @@ export class AudioAnalysisComponent {
   }
 
   groupTitle(group: AudioGroup): string {
+    if (group.title && group.exclusion.startsWith('collection/')) return collectionName(group.title);
     return group.title || this.i18n.translate(group.exclusion.startsWith('collection/')
       ? 'audio.unnamedCollection' : 'audio.unknownShow');
   }
@@ -508,6 +690,7 @@ export class AudioAnalysisComponent {
   }
 
   exclusionLabel({ key, label, scope, rows }: AudioExclusion): string {
+    if (scope === 'collection' && label) return collectionName(label);
     if (scope === 'season') {
       const season = key.split('/').at(-1);
       const title = label.replace(/ · (Season \d+|Unknown season)$/, '');
@@ -557,12 +740,19 @@ export class AudioAnalysisComponent {
     this.lastRun = state.lastRun ?? state.profile.lastRun ?? null;
     this.error = state.errorKey || (state.error ? 'audio.error.read' : '');
     this.exclusions = state.profile.exclusions;
-    if (this.result?.completedAt !== state.result?.completedAt) this.completeCollections.clear();
+    if (this.result?.completedAt !== state.result?.completedAt) {
+      this.scanView.complete.clear();
+      this.excludedView.complete.clear();
+    }
     this.result = state.result;
     this.loading = false;
     this.profiles = this.profiles.map(profile => profile.id === state.profile.id ? state.profile : profile);
     for (const language of state.languageLabels ?? []) this.discoveredLanguages.set(language.code, language);
     const codes = new Set(state.result?.rows.flatMap(item => item.languages) ?? []);
+    if (state.result) {
+      for (const language of state.result.settings.required) codes.add(language);
+      if (state.result.settings.preferred) codes.add(state.result.settings.preferred);
+    }
     this.resultLanguages = this.localizedLanguages(codes);
     this.refreshExclusions();
     this.rebuild();
@@ -588,8 +778,16 @@ export class AudioAnalysisComponent {
   }
 
   private rebuild(): void {
-    this.results = this.result ? audioResults(this.result, this.filters, this.exclusions, this.sort, this.sortDirection) : this.emptyResults();
-    this.page = Math.min(this.page, this.pageCount);
+    const scan = this.scanView;
+    scan.results = this.result ? audioResults(this.result, scan.filters, this.exclusions, scan.sort, scan.direction) : this.emptyResults();
+    scan.page = Math.min(scan.page, Math.max(1, Math.ceil(scan.results.groups.length / this.pageSize)));
+    if (this.result) {
+      const view = this.excludedView;
+      const { results, rules } = excludedAudio(this.result, this.exclusionEntries, view.filters, view.sort, view.direction);
+      view.results = results;
+      view.page = Math.min(view.page, Math.max(1, Math.ceil(results.groups.length / this.pageSize)));
+      this.itemRules = rules;
+    }
   }
 
   private refreshExclusions(): void {
@@ -598,7 +796,7 @@ export class AudioAnalysisComponent {
   }
 
   private emptyResults(): ReturnType<typeof audioResults> {
-    return { groups: [], count: 0, issues: 0, undetermined: 0 };
+    return { groups: [], count: 0, issues: 0, undetermined: 0, collections: 0 };
   }
 
   private newSettings(profile?: AudioProfile): AudioSettings {

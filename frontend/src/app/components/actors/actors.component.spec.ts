@@ -44,8 +44,8 @@ describe('ActorsComponent', () => {
     imdb = jasmine.createSpyObj('ImdbService', ['getRatings']);
     imdb.getRatings.and.returnValue(of({ ratings: {} }));
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, HttpClientTestingModule, RouterTestingModule, FormsModule, TranslatePipe],
-      declarations: [ActorsComponent, ConfirmModalComponent, CompactNumberPipe],
+      imports: [ConfirmModalComponent, DiscoveryHeaderComponent, HttpClientTestingModule, RouterTestingModule, FormsModule, TranslatePipe],
+      declarations: [ActorsComponent, CompactNumberPipe],
       providers: [
         { provide: ActorService, useValue: actors },
         { provide: PreferencesService, useValue: preferences },

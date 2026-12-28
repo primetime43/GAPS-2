@@ -1,5 +1,5 @@
 import { AudioItem, AudioResult } from '../../services/audio-analysis.service';
-import { audioExclusions, audioResults, DEFAULT_AUDIO_FILTERS } from './audio-results';
+import { audioExclusions, audioResults, excludedAudio, DEFAULT_AUDIO_FILTERS } from './audio-results';
 
 function item(overrides: Partial<AudioItem>): AudioItem {
   return {
@@ -21,6 +21,78 @@ function result(rows: AudioItem[], kind: 'movie' | 'tv' = 'movie'): AudioResult 
 }
 
 describe('Audio analysis result filters', () => {
+  it('only includes standalone movies in the per-movie view, including exclusions', () => {
+    const scan = result([item({}), item({ id: '2', title: 'Spotlight', collections: [] })]);
+    const entries = audioExclusions(scan, { 'item/2': 'Spotlight' }, 'movie');
+    for (const grouped of [true, 'standalone', false] as const) {
+      const filters = { ...DEFAULT_AUDIO_FILTERS, grouped };
+      const results = audioResults(scan, filters, {});
+      expect(results.count).toBe(grouped ? 1 : 2);
+      expect(results.groups.length).toBe(grouped ? 1 : 2);
+      expect(audioResults(scan, { ...filters, query: 'Spotlight' }, {}).count).toBe(grouped === true ? 0 : 1);
+      expect(excludedAudio(scan, entries, filters, 'title', 'asc').results.count).toBe(grouped === true ? 0 : 1);
+    }
+  });
+
+  it('lists episodes independently, searches by show and retains inherited exclusions', () => {
+    const show = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
+    const scan = result([
+      item({ ...show, episode: 1, title: 'Pilot' }),
+      item({ ...show, episode: 2, id: '2', title: 'Choice', languages: ['en'] }),
+    ], 'tv');
+    const filters = { ...DEFAULT_AUDIO_FILTERS, grouped: false, query: 'breaking' };
+    const flat = audioResults(scan, filters, {});
+    expect(flat.groups.map(g => g.title)).toEqual(['Choice', 'Pilot']);
+    expect(flat.groups.every(g => g.rows.length === 1)).toBeTrue();
+    const rules = { 'show/bb/season/1': 'Season one' };
+    expect(audioResults(scan, filters, rules).count).toBe(0);
+    const excluded = excludedAudio(scan, audioExclusions(scan, rules, 'tv'), filters, 'title', 'asc');
+    expect(excluded.results.groups.length).toBe(2);
+    expect([...excluded.rules.values()].every(entries => entries[0].scope === 'season')).toBeTrue();
+    expect(audioResults(scan, { ...filters, inconsistent: true }, {}).groups[0].count).toBe(2);
+  });
+
+  it('paginates excluded episodes by show and library and preserves independent season rules', () => {
+    const base = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
+    const scan = result([
+      item({ ...base, id: 'one', episode: 1, title: 'Pilot' }),
+      item({ ...base, id: 'two', episode: 2, title: 'Choice', languages: ['en'], status: 'issues' }),
+      item({ ...base, id: 'three', season: 2, episode: 1, title: 'Second season' }),
+      item({ ...base, id: 'four', season: 2, episode: 2, library: 'Archive', title: 'Archived' }),
+    ], 'tv');
+    const individual = { 'item/one': 'Pilot', 'item/two': 'Choice' };
+    const mixed = { ...individual, 'show/bb/season/2': 'Breaking Bad' };
+    const view = (rules: Record<string, string>, query = '') => excludedAudio(scan,
+      audioExclusions(scan, rules, 'tv'), { ...DEFAULT_AUDIO_FILTERS, query }, 'title', 'asc');
+    const groups = view(mixed).results.groups;
+    expect(groups.length).toBe(2);
+    expect(groups.find(group => group.library === 'Movies')).toEqual(jasmine.objectContaining({
+      excludedEpisodes: 2, excludedSeasons: 1, inconsistent: true, issues: 1,
+    }));
+    expect(view(mixed, 'Archived').results.groups.map(group => group.library)).toEqual(['Archive']);
+    expect(view(individual).results.groups[0].seasons.map(season => season.number)).toEqual([1]);
+    expect(view(individual).results.groups[0].seasons[0].status).toBe('issues');
+    expect(view(individual).results.count).toBe(2);
+    expect(view({ ...mixed, 'show/bb': 'Breaking Bad' }).results.count).toBe(4);
+    expect(view(mixed, 'Breaking Bad').results.count).toBe(4);
+  });
+
+  it('keeps only inherited memberships and counts overlapping rules once per movie and library', () => {
+    const scan = result([item({ collections: [{ id: 'saga', name: 'Saga' }, { id: 'other', name: 'Other' }] }),
+      item({ library: 'Archive', languages: [], unknown: 'unspecified', status: 'undetermined' })]);
+    const rules = { 'collection/saga': 'Saga', 'item/legacy': 'Old' };
+    const filtered = (overrides = {}, extra = {}) => excludedAudio(scan,
+      audioExclusions(scan, { ...rules, ...extra }, 'movie'), { ...DEFAULT_AUDIO_FILTERS, ...overrides }, 'title', 'asc');
+    expect(filtered().results.groups.map(g => g.exclusion)).toEqual(['item/legacy', 'collection/saga']);
+    expect(filtered({ query: 'old' }).results.groups[0].unavailable?.label).toBe('Old');
+    expect(filtered({ unknown: true }).results.count).toBe(1);
+    expect(filtered({ missing: 'de' }).results.count).toBe(1);
+    expect(filtered({ view: 'undetermined' }).results.groups.length).toBe(1);
+    const flat = filtered({ grouped: false }, { 'item/1': 'First' });
+    expect(flat.results.count).toBe(2);
+    expect([...flat.rules.values()].map(rules => rules.length)).toEqual([2, 2]);
+  });
+
   it('shows collection exclusions across libraries and keeps individual and older rules separate', () => {
     const first = item({ posterUrl: '/movie', versions: [
       { ...item({ languages: ['en'] }), height: 1080 }, { ...item({ languages: ['fr'] }), height: 720 },
@@ -65,6 +137,8 @@ describe('Audio analysis result filters', () => {
       item({ ...series, id: '3', title: 'Unspecified', season: 2, episode: 1,
         languages: [], unknown: 'unspecified', status: 'undetermined' }),
     ], 'tv');
+    expect(audioResults(scan, DEFAULT_AUDIO_FILTERS, {}).groups[0].seasons.map(season => season.status))
+      .toEqual(['issues', 'undetermined']);
     const filters = { ...DEFAULT_AUDIO_FILTERS, missingPreferred: true };
     expect(audioResults(scan, filters, {}).groups[0].seasons.map(season => season.number)).toEqual([1]);
     expect(audioResults(scan, { ...filters, view: 'all' }, {}).count).toBe(3);

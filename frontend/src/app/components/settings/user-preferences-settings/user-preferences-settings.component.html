@@ -15,6 +15,19 @@
 
     <div class="pref-section-body" *ngIf="!isCollapsed('browsing')">
 
+      <fieldset class="mb-4">
+        <legend class="h5">{{ 'confirmations.title' | translate }}</legend>
+        <p class="small text-muted">{{ 'confirmations.help' | translate }}</p>
+        <div class="row g-2">
+          <label *ngFor="let entry of confirmations" class="col-12 col-md-6 col-xl-4">
+            {{ ('confirmations.' + entry.view) | translate }}
+            <select class="form-select dark-select" [(ngModel)]="entry.mode">
+              <option *ngFor="let mode of ['default', 'always', 'off']" [value]="mode">{{ ('confirmations.' + mode) | translate }}</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
       <!-- Default Library -->
       <div class="pref-row">
         <div class="pref-row-text">
@@ -221,6 +234,7 @@
 
     </div><!-- /Performance & Connections body -->
 
+    <p *ngIf="confirmationError" class="text-danger" role="alert">{{ 'confirmations.failed' | translate }}</p>
     <!-- Save Button -->
     <div class="mt-4 mb-4">
       <button class="btn btn-success" (click)="save()" [disabled]="saving">

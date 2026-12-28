@@ -1,3 +1,4 @@
+import { confirmationMode, confirmationViews, saveConfirmationMode } from '../../../services/exclusion-confirmations';
 import { Component, OnInit } from '@angular/core';
 import { PreferencesService, UserPreferences, DEFAULT_PREFERENCES } from '../../../services/preferences.service';
 import { ActiveServerService } from '../../../services/active-server.service';
@@ -11,6 +12,8 @@ import { I18nService } from '../../../services/i18n.service';
     standalone: false
 })
 export class UserPreferencesSettingsComponent implements OnInit {
+  readonly confirmations = confirmationViews.map(view => ({ view, mode: confirmationMode(view) }));
+  confirmationError = false;
   prefs: UserPreferences = { ...DEFAULT_PREFERENCES };
 
   libraries: MediaLibrary[] = [];
@@ -93,7 +96,13 @@ export class UserPreferencesSettingsComponent implements OnInit {
         this.prefs = { ...saved };
         this.i18n.use(saved.language);
         this.saving = false;
-        this.saved = true;
+        this.confirmationError = false;
+        try {
+          for (const { view, mode } of this.confirmations) saveConfirmationMode(view, mode);
+        } catch {
+          this.confirmationError = true;
+        }
+        this.saved = !this.confirmationError;
         setTimeout(() => this.saved = false, 3000);
       },
       error: () => {

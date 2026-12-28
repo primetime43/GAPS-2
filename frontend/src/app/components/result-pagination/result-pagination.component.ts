@@ -6,9 +6,9 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
   imports: [TranslatePipe],
   template: `
     @if (lastPage() > 1 || (showSinglePage() && total() > 0)) {
-      <nav class="d-flex flex-wrap align-items-center gap-2" [attr.aria-label]="'pagination.results' | translate">
+      <nav class="d-flex flex-wrap justify-content-end align-items-center gap-2" [attr.aria-label]="'pagination.results' | translate">
         <span class="text-muted small" aria-live="polite">
-          {{ 'pagination.range' | translate:{ first: firstEntry(), last: lastEntry(), total: total() } }}
+          {{ rangeLabel() | translate:{ first: firstEntry(), last: lastEntry(), total: total() } }}
         </span>
         <div class="btn-group btn-group-sm" data-bs-theme="dark" role="group" [attr.aria-label]="'pagination.controls' | translate">
           <button type="button" class="btn btn-outline-light" [title]="'pagination.first' | translate"
@@ -30,7 +30,20 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
     }
   `,
   styles: `
+    :host {
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      margin-inline-start: auto;
+    }
+
+    .btn {
+      --bs-btn-border-color: #777;
+      --bs-btn-disabled-border-color: #777;
+    }
+
     .page-picker {
+      background-color: var(--result-table-header);
       flex: 0 0 auto;
       width: auto;
       border-radius: 0;
@@ -41,6 +54,7 @@ export class ResultPaginationComponent {
   readonly total = input.required<number>();
   readonly pageSize = input.required<number>();
   readonly page = input.required<number>();
+  readonly rangeLabel = input('pagination.range');
   readonly showSinglePage = input(false);
   readonly pageChange = output<number>();
   readonly lastPage = computed(() => Math.max(1, Math.ceil(this.total() / this.pageSize())));

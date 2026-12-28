@@ -162,8 +162,8 @@ describe('Updates tab', () => {
     service.getReleases.and.returnValue(of({ versions: [] }));
     service.apply.and.returnValue(of({ requestId: 'develop-job', message: 'Queued' }));
     await TestBed.configureTestingModule({
-      imports: [FormsModule, TranslatePipe],
-      declarations: [UpdateSettingsComponent, ConfirmModalComponent],
+      imports: [ConfirmModalComponent, FormsModule, TranslatePipe],
+      declarations: [UpdateSettingsComponent],
       providers: [{ provide: UpdateService, useValue: service }],
     }).compileComponents();
     fixture = TestBed.createComponent(UpdateSettingsComponent);
@@ -205,7 +205,7 @@ describe('Updates tab', () => {
     fixture.nativeElement.querySelector('.btn-cancel').click();
     fixture.detectChanges();
     expect(service.apply).not.toHaveBeenCalled();
-    expect(fixture.nativeElement.querySelector('.modal-backdrop')).toBeNull();
+    expect(fixture.nativeElement.querySelector('dialog[open]')).toBeNull();
     fixture.destroy();
   }));
 

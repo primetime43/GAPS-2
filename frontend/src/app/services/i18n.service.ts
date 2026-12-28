@@ -1,6 +1,10 @@
+import { registerLocaleData } from '@angular/common';
+import localeFr from '@angular/common/locales/fr';
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
 import { InterfaceLanguage, TRANSLATIONS } from '../i18n/translations';
+
+registerLocaleData(localeFr);
 
 @Injectable({ providedIn: 'root' })
 export class I18nService {

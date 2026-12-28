@@ -22,3 +22,37 @@
   border-radius: var(--result-table-radius);
 }
 .history-table { margin-bottom: 0; font-size: 13px; td, th { padding: .45rem .35rem; } }
+
+.history-label { display: none; }
+
+@media (max-width: 767.98px) {
+  .history-table {
+    display: block;
+
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    tbody, tr, td { display: block; }
+    tr + tr { border-top: 2px solid var(--result-table-border); }
+    td {
+      padding: .35rem .75rem;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+    td:first-child { padding-top: .75rem; }
+    td:last-child { padding-bottom: .75rem; }
+    .badge { max-width: 100%; line-height: 1.4; }
+  }
+
+  .history-label {
+    display: block;
+    margin-bottom: .125rem;
+    color: #bdc4cb;
+    font-weight: 600;
+  }
+}
