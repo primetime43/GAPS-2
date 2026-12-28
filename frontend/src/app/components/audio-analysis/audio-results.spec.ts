@@ -52,6 +52,20 @@ describe('Audio analysis result filters', () => {
     expect(audioResults(scan, { ...filters, inconsistent: true }, {}).groups[0].count).toBe(2);
   });
 
+  it('keeps unclassified movies visible in grouped results and exclusions after a failed collection lookup', () => {
+    const unresolved = item({ id: '2', title: 'Unclassified movie', collections: [] });
+    const scan = { ...result([item({}), unresolved]), collectionWarning: true };
+    const rules = { 'item/2': unresolved.title };
+    const entries = audioExclusions(scan, rules, 'movie');
+
+    expect(audioResults(scan, DEFAULT_AUDIO_FILTERS, {}).groups.map(group => group.exclusion))
+      .toEqual(['collection/saga', 'item/2']);
+    expect(audioResults(scan, DEFAULT_AUDIO_FILTERS, rules).groups.map(group => group.exclusion))
+      .toEqual(['collection/saga']);
+    expect(excludedAudio(scan, entries, DEFAULT_AUDIO_FILTERS, 'title', 'asc').results.groups[0].rows)
+      .toEqual([unresolved]);
+  });
+
   it('paginates excluded episodes by show and library and preserves independent season rules', () => {
     const base = { seriesId: 'bb', seriesTitle: 'Breaking Bad', collections: [], season: 1 };
     const scan = result([
