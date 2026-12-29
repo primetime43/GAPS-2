@@ -1,4 +1,6 @@
+import gc
 import json
+import sqlite3
 import tempfile
 import threading
 import time
@@ -12,11 +14,23 @@ from flask import Flask
 from app.blueprints.scan_response import scan_response
 from app.services import config_store, movie_store, scan_history, tv_store
 from app.services.media_servers import collect_tv_inventory, scan_scope
+from app.services.movie_cache import MovieCache
 from app.services.tmdb_service import TmdbService
 from app.services.tvdb_service import TvdbService
 
 
 class SeriesStorageTests(TestCase):
+    def test_cache_owners_release_sqlite_handles_on_teardown(self):
+        movies = MovieCache(self.root / 'movies.sqlite3', 'fr', 60)
+        tv = TvdbService('http://lab.invalid')
+        handles = movies.db, tv._disk
+        tv._session.close()
+        del movies, tv
+        gc.collect()
+        for db in handles:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute('SELECT 1')
+
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(folder)

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
-from app.blueprints.audio_analysis import audio_analysis_bp
+from app.blueprints.audio_analysis import _snapshot_response, audio_analysis_bp
 from app.services import audio_store, config_store
 from app.services.audio_analysis import AudioAnalysisError, AudioAnalysisService, PROFILES_KEY, result_key
 from app.services.emby_service import EmbyService
@@ -21,6 +21,20 @@ from app.services.media_servers import server_scope
 
 
 class MovieSnapshotTests(TestCase):
+    def test_snapshot_closes_spool_on_completion_abort_and_unstarted_response(self):
+        with Flask(__name__).test_request_context('/'):
+            for mode in ('complete', 'abort', 'unstarted'):
+                with self.subTest(mode=mode), tempfile.SpooledTemporaryFile(max_size=1) as body:
+                    with patch('app.blueprints.audio_analysis.SpooledTemporaryFile', return_value=body):
+                        response = _snapshot_response({'result': {}}, iter([{'id': 'x' * 70000}]))
+                    if mode == 'complete':
+                        self.assertEqual(len(response.get_json()['result']['rows'][0]['id']), 70000)
+                        self.assertTrue(body.closed)
+                    elif mode == 'abort':
+                        self.assertTrue(next(response.response))
+                    response.close()
+                    self.assertTrue(body.closed)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

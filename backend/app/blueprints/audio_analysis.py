@@ -67,9 +67,9 @@ def _snapshot_response(status, rows):
     body = SpooledTemporaryFile(max_size=1024 * 1024)
     try:
         body.write(encode(status)[:-1])
-        body.write(b',"result":')
+        body.write(b',"result":' if status else b'"result":')
         body.write(encode(result)[:-1])
-        body.write(b',"rows":[')
+        body.write(b',"rows":[' if result else b'"rows":[')
         separator = b''
         while batch := list(islice(rows, BATCH_SIZE)):
             body.write(separator)
