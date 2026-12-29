@@ -397,6 +397,22 @@ def _scan_document(key):
                         r'|tv_completeness_results_[0-9a-f]{64}', key)
 
 
+def _legacy_documents(root):
+    """Classify only regular result files. Shared fallbacks need all their consumers."""
+    for path in root.glob('*.json'):
+        if path.is_symlink() or not path.is_file() or path.suffix != '.json':
+            continue
+        key = path.stem
+        if _scan_document(key):
+            yield path, 'history' if key.startswith('scan_history') else 'result'
+        elif re.fullmatch('audio_scan_result_[a-f0-9]{32}', key):
+            yield path, 'audio'
+        elif re.fullmatch('last_tv_scan(?:_[a-f0-9]{64})?', key):
+            yield path, 'shared_tv'
+        elif key == 'tv_completeness_results':
+            yield path, 'shared_episodes'
+
+
 def _publish_manifest(key, value):
     # The first rename commits the snapshot. Never propagate a mirror failure
     # to publish(), which would then discard the newly committed databases.
@@ -505,10 +521,10 @@ def recover_scans():
         # Import historical JSON one entry at a time through the streaming reader.
         # A completed import has a primary and a mirror. Neither may be shadowed
         # by a second import after an interrupted deployment.
-        for source in root.glob('scan_history*.json'):
-            key = source.stem
-            if not _scan_document(key):
+        for source, kind in _legacy_documents(root):
+            if kind != 'history':
                 continue
+            key = source.stem
             try:
                 if _manifest(key) is None:
                     movie_store.import_history(root, key, source, _publish_manifest)
