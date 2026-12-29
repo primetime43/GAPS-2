@@ -45,7 +45,7 @@ class MovieSnapshotTests(TestCase):
         self.pid = self.service.save('jellyfin', self.active, self.settings)['id']
         self.path = '/api/audio-analysis/' + self.pid
         self.url = self.path + '?source=jellyfin'
-        self.db = self.root / 'scans.sqlite3'
+        self.db = Path(audio_store._path(self.pid))
         self.movies = [dict(Id='a', Name='Été "A"', MediaSources=[
             dict(MediaStreams=[dict(Type='Audio', Language=x)]) for x in ('eng', 'fre')]),
             dict(Id='b', Name='B'), dict(Id='virtual', LocationType='Virtual'), {}]
@@ -86,7 +86,7 @@ class MovieSnapshotTests(TestCase):
         with audio_store.build(self.scope, self.pid) as current:
             current.append([({'id': '0', 'title': 'keep'}, '{}')])
         audio_store.purge(self.scope, self.pid, keep=current.run)
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             self.assertEqual(db.execute('SELECT run,title FROM audio_movies').fetchall(), [(current.run, 'keep')])
             self.assertEqual(db.execute('SELECT run FROM audio_runs').fetchall(), [(current.run,)])
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
@@ -178,7 +178,7 @@ class MovieSnapshotTests(TestCase):
         thread.start()
         try:
             self.assertTrue(arrived.wait(5))
-            with audio_store._connect() as db:
+            with audio_store._connect(self.pid) as db:
                 db.execute('BEGIN IMMEDIATE')
                 db.rollback()
             self.assertEqual(self.client.get(self.url).json['result'], previous)
@@ -239,12 +239,11 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertEqual(self.client.get(self.url).json['result'], legacy)
         self.assertEqual(self.scan()['lastRun']['status'], 'completed')
         self.assertEqual(config_store.get(result_key(self.pid)), legacy)
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM audio_runs').fetchone()[0], 1)
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
         self.service.delete(self.scope, self.pid)
-        with audio_store._connect() as db:
-            self.assertEqual(db.execute('SELECT count(*) FROM audio_runs').fetchone()[0], 0)
+        self.assertFalse(self.db.exists())
 
     def test_profile_switch_to_two_libraries_only_on_success(self):
         previous = self.scan()['result']
@@ -374,16 +373,15 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         with self.assertRaises(AudioAnalysisError):
             service.exclude(self.scope, pid, dict(key='show/s/season/1', excluded=True))
         service.delete(self.scope, pid)
-        with audio_store._connect() as db:
-            self.assertEqual(db.execute('SELECT count(*) FROM audio_labels').fetchone()[0], 0)
+        self.assertFalse(Path(audio_store._path(pid)).exists())
 
     def test_upgrade_v2_preserves_existing_movie_generation(self):
         expected = self.scan()['result']
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             db.execute('DROP TABLE audio_labels')
             db.execute('PRAGMA user_version=2')
         self.assertEqual(self.client.get(self.url).json['result'], expected)
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
@@ -406,12 +404,14 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
             INSERT INTO audio_members VALUES ('v1','a',0);
             CREATE TABLE old_movies(dummy INTEGER);
         """)
-        with self.assertRaises(sqlite3.OperationalError), audio_store._connect():
+        with self.assertRaises(sqlite3.OperationalError), audio_store._connect(self.pid):
             pass
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
         self.assertEqual(db.execute('SELECT media_id FROM audio_members').fetchone()[0], 'a')
         db.execute('DROP TABLE old_movies')
-        profile = dict(id='profile', scope='scope', snapshot='v1')
+        profile = dict(id=self.pid, scope='scope', snapshot='v1')
+        with db:
+            db.execute('UPDATE audio_runs SET profile=?', (self.pid,))
         for _ in range(2):
             with audio_store.read(profile) as (_, rows):
                 self.assertEqual(list(rows), [dict(id='a', collections=[dict(id='g')])])
@@ -424,16 +424,31 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
             snapshot.append([({'id': 'aborted', 'title': 'A'}, '{}')])
         audio_store.recover()
         self.assertEqual(self.client.get(self.url).json['result'], previous)
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM audio_runs').fetchone()[0], 1)
         self.db.write_bytes(b'broken database header')
         audio_store.recover()
         self.assertFalse(self.db.exists())
         self.assertEqual(self.scan()['result']['rows'], previous['rows'])
 
+    def test_profiles_with_shared_library_keep_independent_files(self):
+        self.scan()
+        second = self.service.save('jellyfin', self.active, dict(self.settings, name='../Été?'))['id']
+        self.service.start('jellyfin', self.active, second, scheduled=True)
+        other = Path(audio_store._path(second))
+        self.assertEqual(other.name, 'audio_movies_ete_' + second + '.sqlite3')
+        self.assertEqual(other.parent, self.db.parent)
+        self.service.save('jellyfin', self.active, dict(self.settings, name='New'), second)
+        self.assertEqual(Path(audio_store._path(second)), other)
+        self.db.write_bytes(b'damaged')
+        audio_store.recover()
+        self.assertTrue(other.is_file())
+        with audio_store._connect(second) as db:
+            self.assertEqual(db.execute('SELECT profile FROM audio_runs').fetchall(), [(second,)])
+
     def test_sqlite_lock_full_and_future_schema(self):
         previous = self.scan()['result']
-        with audio_store._connect() as lock, patch.object(audio_store, 'TIMEOUT', .01):
+        with audio_store._connect(self.pid) as lock, patch.object(audio_store, 'TIMEOUT', .01):
             lock.execute('BEGIN IMMEDIATE')
             self.assertEqual(self.scan()['result'], previous)
             lock.rollback()
@@ -447,7 +462,7 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
             state = self.scan()
             self.assertEqual(state['lastRun']['status'], 'failed')
             self.assertEqual(state['result'], previous)
-        with audio_store._connect() as db:
+        with audio_store._connect(self.pid) as db:
             db.execute('PRAGMA user_version=99')
         self.assertEqual(self.scan()['errorKey'], 'audio.error.read')
         db = sqlite3.connect(self.db)

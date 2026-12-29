@@ -274,7 +274,7 @@ class MoviePagesTest(unittest.TestCase):
             self.assertEqual(fetch([]), [])
             with self.assertRaises(ValueError):
                 fetch(list(range(501)))
-        with audio_store._connect() as db, db:
+        with audio_store._connect(self.profile['id']) as db, db:
             db.execute('DELETE FROM audio_movies WHERE position=2')
         self.assertEqual(self.page()['groups'][2]['rows'][0]['id'], '3')
 
@@ -321,7 +321,7 @@ class MoviePagesTest(unittest.TestCase):
 
     def test_projection_reads_complete_memberships_only_and_detaches(self):
         self.publish([movie(1, ()), movie(2, ('inline',))])
-        with audio_store._connect() as db:
+        with audio_store._connect(self.profile['id']) as db:
             snap = audio_store.Snapshot(db, self.profile['snapshot'])
             snap.add_groups(0, [dict(id='live', name='Saga', posterUrl='cover'), dict(id='partial', name='Other')])
             snap.add_members(0, [dict(Id='1')])

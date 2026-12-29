@@ -305,7 +305,7 @@ class AudioAnalysisService:
             self.app.schedule_service.set_audio_schedule({'id': profile_id, 'schedule': None})
             config_store.remove(result_key(profile_id))
             self._errors.pop(profile_id, None)
-        audio_store.purge(scope, profile_id)
+        audio_store.remove_profile(scope, profile_id)
 
     @staticmethod
     def _exclusion_label(profile, key):

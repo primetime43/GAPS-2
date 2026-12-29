@@ -2,6 +2,8 @@
 import json
 import logging
 import os
+import re
+import unicodedata
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -86,13 +88,43 @@ def _initialize(db, create):
         db.execute('PRAGMA user_version=3')
 
 
-def _path():
-    return os.path.join(config_store.data_dir(), 'scans.sqlite3')
+def _legacy_path():
+    return os.path.join(config_store._DATA_DIR, 'scans.sqlite3')
+
+
+def _path(profile_id):
+    """Use the immutable profile id for lookup even after a user renames it."""
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', profile_id):
+        raise ValueError('Invalid audio profile id')
+    root = Path(config_store.data_dir()) / 'audio'
+    root.mkdir(mode=0o700, exist_ok=True)
+    matches = list(root.glob(f'audio_*_{profile_id}.sqlite3'))
+    if len(matches) > 1:
+        raise OSError('Ambiguous audio database')
+    if matches:
+        return str(matches[0])
+    profile = config_store.get('audio_scan_profiles', {}).get(profile_id, {})
+    kind = 'tv' if profile.get('kind') == 'tv' else 'movies'
+    name = unicodedata.normalize('NFKD', profile.get('name', '')).encode('ascii', 'ignore').decode()
+    slug = re.sub('[^a-z0-9]+', '-', name.lower()).strip('-')[:40] or 'profile'
+    return str(root / f'audio_{kind}_{slug}_{profile_id}.sqlite3')
+
+
+def _saved_path(profile):
+    path = _path(profile['id'])
+    if os.path.isfile(_legacy_path()):
+        if os.path.isfile(path):
+            with _connect(path=path) as db:
+                if db.execute('SELECT 1 FROM audio_runs WHERE run=?', (profile['snapshot'],)).fetchone():
+                    return path
+        return _legacy_path()
+    return path
 
 
 @contextmanager
-def _connect(*, create=False):
-    path = _path()
+def _connect(profile_id=None, *, create=False, path=None):
+    if path is None:
+        path = _path(profile_id)
     if create:
         os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
     elif not os.path.isfile(path):
@@ -121,15 +153,20 @@ def _isolate(path):
 
 def recover():
     """Only before the worker starts. Committed runs are never selected by this cleanup."""
-    if not os.path.isfile(_path()):
-        return
+    root = Path(config_store.data_dir()) / 'audio'
+    for path in [Path(_legacy_path()), *root.glob('audio_*.sqlite3')]:
+        if path.is_file():
+            _recover_file(str(path))
+
+
+def _recover_file(path):
     try:
-        with _connect() as db:
+        with _connect(path=path) as db:
             for old in db.execute('SELECT run FROM audio_runs WHERE metadata IS NULL').fetchall():
                 _discard(db, old)
     except (OSError, sqlite3.Error) as error:
         if _corrupt(error):
-            _isolate(_path())
+            _isolate(path)
         else:
             logger.warning('Audio cleanup deferred: %s', error)
 
@@ -258,7 +295,7 @@ class Snapshot:
 @contextmanager
 def build(scope, profile):
     run = uuid4().hex
-    with _connect(create=True) as db:
+    with _connect(profile, create=True) as db:
         with db:
             db.execute('INSERT INTO audio_runs VALUES (?,?,?,NULL)', (run, scope, profile))
         yield Snapshot(db, run)
@@ -280,12 +317,25 @@ def _discard(db, old):
         db.execute('DELETE FROM audio_runs WHERE run=?', old)
 
 
+def remove_profile(scope, profile):
+    purge(scope, profile)
+    try:
+        path = _path(profile)
+        if os.path.isfile(path):
+            with _connect(profile) as db:
+                if db.execute('SELECT 1 FROM audio_runs LIMIT 1').fetchone():
+                    return
+            os.unlink(path)
+    except (OSError, sqlite3.Error):
+        logger.warning('Could not remove retired audio database.')
+
+
 def purge(scope, profile, keep=None):
     """Called only by the profile's sole worker or after profile deletion."""
     try:
-        if not os.path.isfile(_path()):
+        if not os.path.isfile(_path(profile)):
             return
-        with _connect() as db:
+        with _connect(profile) as db:
             while True:
                 old = db.execute('SELECT run FROM audio_runs WHERE scope=? AND profile=? AND run IS NOT ? LIMIT 1',
                                  (scope, profile, keep)).fetchone()
@@ -306,7 +356,7 @@ def _metadata(db, profile):
 
 @contextmanager
 def read(profile):
-    with _connect() as db:
+    with _connect(path=_saved_path(profile)) as db:
         db.execute('BEGIN')
         yield _metadata(db, profile), _rows(db, profile['snapshot'])
 
@@ -317,7 +367,8 @@ def populate_projection(db, profile):
     All reads are scoped to the requested run. Each batch ends its transaction so the
     scan writer can publish, and the caller revalidates the run before serving it.
     """
-    with _connect() as source:
+    path = _saved_path(profile)
+    with _connect(path=path) as source:
         metadata = _metadata(source, profile)
     tv = metadata['settings']['kind'] == 'tv'
     # A TV row belongs to at most one show and season. Keep those keys on the
@@ -340,7 +391,7 @@ def populate_projection(db, profile):
     fields = """, json_extract(payload,'$.season') season,
                 'show/' || nullif(json_extract(payload,'$.seriesId'),'') series""" if tv else ''
     run = profile['snapshot']
-    db.execute('ATTACH DATABASE ? AS saved', (Path(_path()).resolve().as_uri() + '?mode=ro',))
+    db.execute('ATTACH DATABASE ? AS saved', (Path(path).resolve().as_uri() + '?mode=ro',))
     try:
         end = db.execute('SELECT max(position) FROM saved.audio_movies WHERE run=?', (run,)).fetchone()[0]
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
@@ -401,7 +452,7 @@ def _rows(db, run):
 @contextmanager
 def row_reader(profile):
     """Reuse the connection, releasing each read transaction before returning a batch."""
-    with _connect() as db:
+    with _connect(path=_saved_path(profile)) as db:
         _metadata(db, profile)
 
         def fetch(positions):
@@ -449,7 +500,7 @@ def _positioned_rows(db, run, start=0, stop=2**63 - 1, *, positions=None):
 
 def label(profile, key):
     kind, _, identity = key.partition('/')
-    with _connect() as db:
+    with _connect(path=_saved_path(profile)) as db:
         _metadata(db, profile)
         params = (profile['snapshot'], identity)
         if kind == 'item':
