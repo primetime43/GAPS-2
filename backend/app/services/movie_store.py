@@ -5,9 +5,11 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import weakref
-from contextlib import closing
-from itertools import islice
+from contextlib import closing, contextmanager
+from functools import lru_cache
+from itertools import chain, islice
 from pathlib import Path
 from uuid import uuid4
 
@@ -127,11 +129,21 @@ def batches(items, size=BATCH):
         yield batch
 
 
+def insert_batches(db, statement, records, size):
+    """Bind several rows per SQLite call. Only fixed SQL prefixes come from callers."""
+    for batch in batches(records, size):
+        row = '(' + ','.join('?' for _ in batch[0]) + ')'
+        db.execute(statement + ' VALUES ' + ','.join([row] * len(batch)),
+                   tuple(chain.from_iterable(batch)))
+
+
 def workspace():
     # The request prepares inventory and hands it off to the worker. After
     # publication all users of the same workspace are readers.
     db = sqlite3.connect('', check_same_thread=False)
-    db.execute('PRAGMA cache_size=-1024')
+    # Each simultaneous scan owns several private connections. Keep their
+    # page caches small and let the filesystem share reclaimable pages.
+    db.execute('PRAGMA cache_size=-512')
     db.execute('PRAGMA temp_store=FILE')
     return db
 
@@ -167,11 +179,23 @@ class Rows(_Ordered):
         self.extend(iterable)
 
     def extend(self, items):
-        for batch in batches(items):
-            with self.db:
-                self.db.executemany('INSERT INTO records(payload) VALUES (?)',
-                                    ((_encode(item), ) for item in batch))
-            self.count += len(batch)
+        pending = []
+        size = 0
+        for item in items:
+            payload = _encode(item)
+            pending.append((payload,))
+            size += len(payload)
+            if len(pending) >= BATCH or size >= 512 * 1024:
+                self._append_encoded(pending)
+                pending.clear()
+                size = 0
+        if pending:
+            self._append_encoded(pending)
+
+    def _append_encoded(self, batch):
+        with self.db:
+            insert_batches(self.db, 'INSERT INTO records(payload)', batch, 100)
+        self.count += len(batch)
 
     @classmethod
     def from_encoded(cls, records):
@@ -182,20 +206,71 @@ class Rows(_Ordered):
         rows.count = rows.db.total_changes
         return rows
 
+    @contextmanager
+    def _reading(self, export=False):
+        # Published readers share a Rows instance per immutable generation.
+        # Lock only the reference count, never hydration or the HTTP stream.
+        if not self.path.name.startswith('scan_history'):
+            yield
+            return
+        with self._reader_lock:
+            self._active += 1
+            self._discard |= export
+        try:
+            yield
+        finally:
+            with self._reader_lock:
+                self._active -= 1
+                if not self._active and self._discard:
+                    self._discard = False
+                    _release_history_cache(self.path)
+
     def __iter__(self):
+        return self.iter_records()
+
+    def iter_records(self, *, export=False):
         if self.path is None:
             yield from self._read(self.db)
         else:
-            with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            with self._reading(export), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
                 if db.execute('PRAGMA user_version').fetchone()[0] != 1:
                     raise OSError('Unsupported movie result format')
                 yield from self._read(db)
+
+    def page_by_position(self, positions):
+        """Read one bounded window of an immutable published scan, keyed by 1-based position."""
+        if not positions:
+            return {}
+
+        def read(db):
+            marks = ','.join('?' for _ in positions)
+            records = db.execute(f'SELECT pos,payload FROM records WHERE pos IN ({marks})', positions)
+            result = {pos: json.loads(payload) for pos, payload in records}
+            if len(result) != len(set(positions)):
+                raise OSError('Incomplete movie result')
+            return result
+
+        if self.path is None:
+            return read(self.db)
+        with self._reading(), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+                raise OSError('Unsupported movie result format')
+            return read(db)
 
     def has_stored_posters(self):
         """Only immutable histories can safely use a separate preflight read."""
         if self.path is None:
             return False
-        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+        stat = self.path.stat()
+        with self._reading():
+            return self._poster_check(self.path, self.count, stat.st_mtime_ns, stat.st_size)
+
+    @staticmethod
+    @lru_cache(maxsize=64)
+    def _poster_check(path, count_expected, modified_ns, size):
+        # A published generation has a unique path. Keep only the preflight
+        # verdict, never a Rows object that would pin a retired history.
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             if db.execute('PRAGMA user_version').fetchone()[0] != 1:
                 raise OSError('Unsupported movie result format')
             try:
@@ -209,17 +284,18 @@ class Rows(_Ordered):
                 if 'no such function' in str(error):
                     return False
                 raise
-            if count != self.count or (count and (first != 1 or last != count)):
+            if count != count_expected or (count and (first != 1 or last != count)):
                 raise OSError('Incomplete movie result')
             return known == count
 
     def _read(self, db):
         seen = 0
+        decode = json.JSONDecoder().decode
         for pos, payload in db.execute('SELECT pos, payload FROM records ORDER BY pos'):
             seen += 1
             if pos != seen:
                 raise OSError('Invalid movie row order')
-            yield json.loads(payload)
+            yield decode(payload)
         if seen != self.count:
             raise OSError('Incomplete movie result')
 
@@ -247,7 +323,7 @@ class IdSet:
     def update(self, values):
         for page in batches(values):
             with self.db:
-                self.db.executemany('INSERT OR IGNORE INTO ids VALUES (?)', ((value,) for value in page))
+                insert_batches(self.db, 'INSERT OR IGNORE INTO ids', ((value,) for value in page), BATCH)
 
     def matching(self, values):
         result = set()
@@ -322,10 +398,10 @@ class Inventory(_Ordered):
     def add(self, page, identify, convert):
         records = [convert(item) for item in page]
         with self.db:
-            self.db.executemany('INSERT INTO seen VALUES (?)',
-                                ((key,) for key in map(identify, page) if key is not None))
-            self.db.executemany('INSERT INTO movies VALUES (?,?,?,?,?,?,?)',
-                                (tuple(row.get(k) for k in self.fields) for row in records))
+            insert_batches(self.db, 'INSERT INTO seen',
+                           ((key,) for key in map(identify, page) if key is not None), BATCH)
+            insert_batches(self.db, 'INSERT INTO movies',
+                           (tuple(row.get(k) for k in self.fields) for row in records), 100)
         self.ownership.update(row['tmdbId'] for row in records if row.get('tmdbId'))
         self.ownership.update(title_keys(records))
         self.count += len(records)
@@ -364,8 +440,8 @@ def merge(cache, names):
                           _encode({k: m[k] for k in ('tmdbId', 'imdbId', 'name', 'year') if k in m}))
                          for m in page]
                 with db:
-                    db.executemany('INSERT OR IGNORE INTO seeds VALUES (?,?)', pairs)
-                    db.executemany('INSERT OR IGNORE INTO sources VALUES (?,?)', ((k, name) for k, _ in pairs))
+                    insert_batches(db, 'INSERT OR IGNORE INTO seeds', pairs, 250)
+                    insert_batches(db, 'INSERT OR IGNORE INTO sources', ((k, name) for k, _ in pairs), 250)
 
         def merged():
             previous = None
@@ -399,6 +475,9 @@ def _open(path, count):
         return existing
     rows = Rows.__new__(Rows)
     rows.db, rows.path, rows.count = None, path, count
+    rows._reader_lock = threading.Lock()
+    rows._active = 0
+    rows._discard = False
     _readers[path] = rows
     return rows
 
@@ -438,6 +517,21 @@ def decode(folder, key, data):
     return _map_arrays(data, resolve)
 
 
+def _release_history_cache(path):
+    """Let Linux reclaim large, cold history snapshots after SQLite synced them."""
+    if not hasattr(os, 'posix_fadvise') or not hasattr(os, 'POSIX_FADV_DONTNEED'):
+        return
+    try:
+        # Only before publication or after the last reader closes. Closing an
+        # extra descriptor on a live database could release POSIX locks.
+        with path.open('rb') as snapshot:
+            if os.fstat(snapshot.fileno()).st_size >= 1024 * 1024:
+                os.posix_fadvise(snapshot.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    except OSError:
+        # Advisory only, e.g. filesystems that do not support this hint.
+        logger.debug('History cache hint unavailable', exc_info=True)
+
+
 def publish(folder, key, data, write):
     root = Path(folder).resolve()
     keep = set()
@@ -452,11 +546,14 @@ def publish(folder, key, data, write):
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             created.append(path)
             with closing(sqlite3.connect(path)) as db:
+                db.execute('PRAGMA cache_size=-512')
                 rows.db.backup(db)
                 count, first, last = db.execute('SELECT count(*), min(pos), max(pos) FROM records').fetchone()
                 if count != len(rows) or (count and (first != 1 or last != count)):
                     raise OSError('Incomplete movie result')
                 db.execute('PRAGMA user_version=1')
+            if key == 'scan_history' or key.startswith('scan_history_'):
+                _release_history_cache(path)
         else:
             path = rows.path
             token = path.name.split('.')[-2]

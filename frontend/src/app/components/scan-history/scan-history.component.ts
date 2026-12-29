@@ -4,8 +4,6 @@ import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import {
   ScanHistoryEntry,
-  ScanHistoryEntryDetail,
-  ScanHistoryGap,
   ScanHistoryService,
 } from '../../services/scan-history.service';
 import { I18nService } from '../../services/i18n.service';
@@ -24,6 +22,8 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
   error = '';
   entries: ScanHistoryEntry[] = [];
   page = 1;
+  total = 0;
+  private snapshotId?: string;
   readonly pageSize = 10;
   mediaTypeFilter: MediaTypeFilter = 'all';
 
@@ -57,19 +57,26 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  load(): void {
+  load(page?: number): void {
     this.loadChanged$.next();
-    this.loading = true;
+    if (page === undefined) this.snapshotId = undefined;
+    this.loading = !this.snapshotId;
     this.error = '';
     const filter =
       this.mediaTypeFilter === 'all' ? undefined : this.mediaTypeFilter;
-    this.scanHistoryService.get(filter, 50).pipe(takeUntil(this.loadChanged$), takeUntil(this.destroy$)).subscribe({
+    this.scanHistoryService.page(filter, page ?? 1, this.pageSize, this.snapshotId).pipe(
+      takeUntil(this.loadChanged$), takeUntil(this.destroy$),
+    ).subscribe({
       next: (resp) => {
         this.entries = resp.history || [];
-        this.page = 1;
+        this.page = resp.page;
+        this.total = resp.total;
+        this.snapshotId = resp.snapshotId;
         this.loading = false;
       },
       error: (err) => {
+        this.total = 0;
+        this.entries = [];
         this.error = err?.error?.error || 'Failed to load scan history.';
         this.loading = false;
       },
@@ -115,22 +122,24 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     this.exportingFor[id] = format;
     delete this.rowError[id];
 
-    this.scanHistoryService.getById(id).pipe(takeUntil(this.destroy$)).subscribe({
-      next: (detail) => {
-        if (!detail.gaps || detail.gaps.length === 0) {
-          this.exportingFor[id] = null;
-          this.rowError[id] = 'No gap details stored for this scan.';
-          return;
-        }
-        this.writeWorkbook(detail, format).catch(() => {
+    this.scanHistoryService.download(id, format, this.i18n.language).pipe(takeUntil(this.destroy$)).subscribe({
+      next: (file) => {
+        try {
+          this.saveFile(entry, format, file);
+        } catch {
           this.rowError[id] = 'Failed to build the export file.';
-        }).finally(() => {
+        } finally {
           this.exportingFor[id] = null;
-        });
+        }
       },
       error: (err) => {
         this.exportingFor[id] = null;
-        this.rowError[id] = err?.error?.error || 'Failed to load gaps.';
+        // Blob requests also receive error bodies as blobs.
+        const messages: Record<number, string> = {
+          404: 'Scan history entry not found',
+          409: 'No gap details stored for this scan.',
+        };
+        this.rowError[id] = err?.error?.error || messages[err?.status] || 'Failed to load gaps.';
       },
     });
   }
@@ -139,42 +148,16 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     return !!entry.id && this.exportingFor[entry.id] === format;
   }
 
-  private async writeWorkbook(detail: ScanHistoryEntryDetail, format: ExportFormat): Promise<void> {
-    // Load xlsx lazily so it stays out of the main bundle (see ExportService).
-    const XLSX = await import('xlsx');
-    const isTv = detail.mediaType === 'tv';
-    const rows = this.exportRows(detail);
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Gaps');
-
-    const dateStr = (detail.timestamp || '').replace(/[:.]/g, '-').slice(0, 19);
-    const prefix = isTv ? 'tv-scan' : 'movie-scan';
-    const filename = `${prefix}-${dateStr || 'export'}.${format}`;
-    XLSX.writeFile(wb, filename, { bookType: format });
-  }
-
-  private exportRows(detail: ScanHistoryEntryDetail) {
-    const isTv = detail.mediaType === 'tv';
-    const isTmdbTv = isTv && detail.provider === 'tmdb';
-    return detail.gaps.map((gap: ScanHistoryGap) => ({
-      Group: isTmdbTv ? this.tmdbRecommendationGroup(gap)
-        : (isTv ? gap.franchiseName : gap.collectionName) || '',
-      Title: gap.name,
-      Year: String(gap.year ?? ''),
-      ID: isTmdbTv || !isTv ? gap.tmdbId : gap.tvdbId,
-      Owned: gap.owned ? 'Yes' : 'No',
-    }));
-  }
-
-  private tmdbRecommendationGroup(gap: ScanHistoryGap): string {
-    let source = gap.recommendationSource;
-    if (!source && gap.franchiseName?.startsWith('Recommended from ')) {
-      source = gap.franchiseName.slice('Recommended from '.length);
+  private saveFile(entry: ScanHistoryEntry, format: ExportFormat, file: Blob): void {
+    const date = (entry.timestamp || '').replace(/[:.]/g, '-').slice(0, 19);
+    const prefix = entry.mediaType === 'tv' ? 'tv-scan' : 'movie-scan';
+    const link = document.createElement('a');
+    link.download = `${prefix}-${date || 'export'}.${format}`;
+    link.href = URL.createObjectURL(file);
+    try {
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
-    return source
-      ? this.i18n.translate('recommended.recommendedFrom', { title: source })
-      : this.i18n.translate('recommended.tmdbRecommendations');
   }
 }

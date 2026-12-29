@@ -888,7 +888,8 @@ class TmdbService:
         completed_at: str,
         *,
         warning: str = '',
-    ) -> None:
+        tracker: ScanProgressTracker | None = None,
+    ) -> movie_store.Rows | None:
         """Persist the `last_scan` blob (+ the owned-library fingerprint used for
         incremental Update diffs). Shared by the manual background scan
         (`_run_scan`) and the scheduled scan so both leave identical state."""
@@ -904,7 +905,7 @@ class TmdbService:
             'library_provenance_complete': True,
             'tmdb_lookup_complete': not warning,
         }
-        persist_gap_scan('last_scan', snapshot, warning)
+        return persist_gap_scan('last_scan', snapshot, warning, tracker=tracker)
 
     def _run_scan(
         self,
@@ -930,7 +931,12 @@ class TmdbService:
             if not self._scan.finish(generation, gaps=result.gaps,
                                      total_owned=len(owned_tmdb_ids), completed_at=completed_at):
                 return
-            self.persist_last_scan(result.gaps, owned_movies, owned_tmdb_ids, libraries, completed_at, warning=result.warning)
+            published = self.persist_last_scan(result.gaps, owned_movies, owned_tmdb_ids, libraries, completed_at,
+                                               warning=result.warning, tracker=self._scan)
+            # Only replace the workspace after the tracker accepted this exact
+            # generation. In-flight readers retain their original reference.
+            if isinstance(published, movie_store.Rows):
+                result.gaps = published
             scan_history.record(
                 media_type='movie',
                 libraries=libraries,
@@ -1149,6 +1155,7 @@ class TmdbService:
 
     def persist_last_tv_scan(
         self, result: TmdbGapScanResult, owned_tmdb_ids: set[int], libraries: list[str], completed_at: str,
+        *, tracker: ScanProgressTracker | None = None,
     ) -> None:
         persist_gap_scan('last_tv_scan_tmdb', {
             'provider': 'tmdb',
@@ -1156,7 +1163,7 @@ class TmdbService:
             'total_owned': len(owned_tmdb_ids),
             'libraries': list(libraries),
             'completed_at': completed_at,
-        }, result.warning)
+        }, result.warning, tracker=tracker)
 
     def _run_tv_scan(
         self,
@@ -1178,7 +1185,7 @@ class TmdbService:
                 generation, gaps=result.gaps, total_owned=len(owned_tmdb_ids), completed_at=completed_at,
             ):
                 return
-            self.persist_last_tv_scan(result, owned_tmdb_ids, libraries, completed_at)
+            self.persist_last_tv_scan(result, owned_tmdb_ids, libraries, completed_at, tracker=self._tv_scan)
             scan_history.record(
                 media_type='tv', provider='tmdb', libraries=libraries,
                 total_owned=len(owned_tmdb_ids), missing=0,

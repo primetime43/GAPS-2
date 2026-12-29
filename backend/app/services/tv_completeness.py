@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timezone
 
-from app.services import config_store, episode_store, movie_store
+from app.services import config_store, episode_pages, episode_store, movie_store
 from app.services.media_servers import server_scope
 from app.services.redaction import redact_sensitive_text
 from app.services.tmdb_service import TmdbEpisodeMetadataError
@@ -124,6 +124,7 @@ class TvCompletenessService:
     def __init__(self, tmdb):
         self._tmdb = tmdb
         self._lock = threading.Lock()
+        self.pages = episode_pages.Pages()
         self._running = set()
         self._errors = {}
         self._progress = {}
@@ -154,26 +155,33 @@ class TvCompletenessService:
         self._begin(scope)
         return self._run(source, scope, media, active, libraries)
 
-    def status(self, scope):
+    def snapshot(self, scope):
         with self._lock:
-            exclusions = config_store.get(EXCLUSIONS_KEY, {}).get(scope, {})
+            exclusions = config_store.episode_rules(scope)
             result = _saved(scope)
             status = {
                 'scanning': scope in self._running,
                 'error': self._errors.get(scope),
                 'progress': self._progress.get(scope),
             }
+        return status, result, exclusions
+
+    def status(self, scope):
+        status, result, exclusions = self.snapshot(scope)
         status['result'] = visible_results(result, exclusions)
         status['exclusions'] = _exclusion_details(result, exclusions.values())
         return status
 
-    def set_exclusion(self, scope, tmdb_id, season, episode, exclude):
+    def set_exclusion(self, scope, tmdb_id, season, episode, exclude, expected=None):
         key = exclusion_key(tmdb_id, season, episode)
         with self._lock:
-            all_exclusions = config_store.get(EXCLUSIONS_KEY, {})
-            exclusions = all_exclusions.setdefault(scope, {})
+            exclusions = config_store.episode_rules(scope)
+            rule = None
+            result = _saved(scope) if exclude or expected is not None else None
+            if expected is not None and expected != episode_pages.version(scope, result, exclusions):
+                raise episode_pages.Expired
             if exclude:
-                result = _saved(scope) or {}
+                result = result or {}
                 for show in result.get('shows', []):
                     if show['tmdbId'] != tmdb_id:
                         continue
@@ -183,15 +191,14 @@ class TvCompletenessService:
                             for ep in entry['episodes'])
                         for entry in show['seasons']
                     ):
-                        exclusions[key] = {'tmdbId': tmdb_id, 'name': show['name'],
-                                           'season': season, 'episode': episode}
+                        rule = {'tmdbId': tmdb_id, 'name': show['name'],
+                                'season': season, 'episode': episode}
                         break
                 else:
                     raise CompletenessError('That show, season, or episode is no longer in the scan results.')
-            else:
-                exclusions.pop(key, None)
-            config_store.put(EXCLUSIONS_KEY, all_exclusions)
-        return self.status(scope)
+            if not config_store.update_episode_rule(scope, exclusions, key, rule):
+                raise episode_pages.Expired
+        return self.status(scope) if expected is None else None
 
     def _run(self, source, scope, media, active, libraries):
         try:
@@ -200,7 +207,7 @@ class TvCompletenessService:
             if not current or server_scope(source, current, media) != scope:
                 raise CompletenessError('The active media server changed during the scan.')
             with self._lock:
-                exclusions = config_store.get(EXCLUSIONS_KEY, {}).get(scope, {})
+                exclusions = config_store.episode_rules(scope)
                 visible = visible_results(result, exclusions)
                 config_store.put(f'{RESULTS_KEY}_{scope}', result)
                 return visible, None

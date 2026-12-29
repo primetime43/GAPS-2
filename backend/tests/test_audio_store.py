@@ -74,6 +74,23 @@ class MovieSnapshotTests(TestCase):
     def profile(self):
         return config_store.get(PROFILES_KEY)[self.pid]
 
+    def test_large_cleanup_and_duplicate_membership_rollback(self):
+        with audio_store.build(self.scope, self.pid) as old:
+            old.append([({'id': str(i), 'title': 'a'}, '{}') for i in range(2101)])
+            old.add_groups(0, [{'id': 'group', 'name': 'Set'}])
+            with self.assertRaises(sqlite3.IntegrityError):
+                old.add_members(0, [{'Id': str(i)} for i in range(501)] + [{'Id': '0'}])
+            self.assertEqual(old.db.execute('SELECT count(*) FROM audio_members').fetchone()[0], 0)
+            old.add_members(0, [{'Id': str(i)} for i in range(2101)])
+            self.assertEqual(old.db.execute('SELECT count(*) FROM audio_members').fetchone()[0], 2101)
+        with audio_store.build(self.scope, self.pid) as current:
+            current.append([({'id': '0', 'title': 'keep'}, '{}')])
+        audio_store.purge(self.scope, self.pid, keep=current.run)
+        with audio_store._connect() as db:
+            self.assertEqual(db.execute('SELECT run,title FROM audio_movies').fetchall(), [(current.run, 'keep')])
+            self.assertEqual(db.execute('SELECT run FROM audio_runs').fetchall(), [(current.run,)])
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
     def test_roundtrip_order_labels_and_exclusion_without_full_read(self):
         state = self.scan()
         self.assertEqual(state['lastRun']['status'], 'completed')

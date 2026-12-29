@@ -21,7 +21,7 @@ it cannot change the manual scan's progress. A real (int) generation is guarded
 import logging
 import threading
 
-from app.services import config_store
+from app.services import config_store, movie_store
 from app.services.media_servers import scan_scope
 from app.services.redaction import redact_sensitive_text
 
@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 _SCAN_SNAPSHOT_WRITE_LOCK = threading.Lock()
 
 
-def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str | None = None) -> None:
+def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str | None = None,
+                     tracker=None) -> movie_store.Rows | None:
     """Keep the latest results and preserve a verified snapshot through partial runs."""
     try:
         with _SCAN_SNAPSHOT_WRITE_LOCK:
@@ -47,7 +48,12 @@ def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str 
                 verified = previous.get('last_verified') if previous.get('scan_warning') else previous
                 if verified:
                     snapshot['last_verified'] = verified
+            # Allow the publisher to remove an obsolete generation unless
+            # another reader or last_verified still owns it.
+            del previous
             config_store.put(key, snapshot)
+            if tracker is not None and isinstance(snapshot.get('gaps'), movie_store.Rows):
+                return tracker.use_published_rows(snapshot, config_store.get(key))
     except OSError as error:
         logger.warning('Failed to persist %s: %s', key, error)
 
@@ -192,6 +198,27 @@ class ScanProgressTracker:
             self._completed = dict(self._progress)
             self._completed_scope = self._scope
             return True
+
+    def use_published_rows(self, snapshot, published):
+        """Release manual scan workspaces without changing a reader already in flight."""
+        original = snapshot['gaps']
+        if not isinstance(published, dict) or published.get('completed_at') != snapshot['completed_at']:
+            return
+        rows = published.get('gaps')
+        if not isinstance(rows, movie_store.Rows) or rows.path is None or len(rows) != len(original):
+            return
+        with self._lock:
+            # Scheduled runs use the same persistence path. Only hand off
+            # references belonging to the exact manual result just published.
+            if self._completed_scope != scan_scope.get() or self._completed['gaps'] is not original:
+                return
+            # A page may already have been opened between finish() and the
+            # atomic manifest write. Its generation must stay valid.
+            rows.progress_origin = original.path
+            self._completed['gaps'] = rows
+            if self._progress['gaps'] is original:
+                self._progress['gaps'] = rows
+            return rows
 
     def fail(self, generation: int, error: str) -> bool:
         """Mark the scan errored, unless superseded."""

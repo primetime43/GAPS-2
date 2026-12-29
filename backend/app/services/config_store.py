@@ -8,6 +8,9 @@ import platform
 import re
 import threading
 import uuid
+from collections.abc import Mapping
+from functools import cached_property
+from types import MappingProxyType
 
 from cryptography.fernet import Fernet, InvalidToken
 from app.services import movie_store
@@ -203,8 +206,71 @@ def _load_cached_config() -> dict:
     global _cache
     if _cache is None:
         _cache = _read_and_decrypt()
+        _episode_views.clear()
         remember_configured_secrets(_cache)
     return _cache
+
+
+_EPISODE_KEY = 'tv_completeness_exclusions'
+_episode_views = {}
+
+
+class EpisodeRules(Mapping):
+    """Read-only view of flat episode rules for a single server."""
+
+    def __init__(self, data):
+        self._data = data
+
+    def __getitem__(self, key):
+        return MappingProxyType(self._data[key])
+
+    def __contains__(self, key):
+        return key in self._data
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self):
+        return len(self._data)
+
+    @cached_property
+    def fingerprint(self):
+        digest = hashlib.sha256()
+        for batch in movie_store.batches(self._data.items()):
+            digest.update(json.dumps(batch).encode())
+        return digest.hexdigest()
+
+
+def episode_rules(scope):
+    with _cache_lock:
+        data = _load_cached_config().get(_EPISODE_KEY, {}).get(scope)
+        if not data:
+            return EpisodeRules({})
+        view = _episode_views.get(scope)
+        if view is None or view._data is not data:
+            view = _episode_views[scope] = EpisodeRules(data)
+        return view
+
+
+def update_episode_rule(scope, previous, key, value):
+    """Copy only the changed dictionary path, then publish after a successful save."""
+    global _cache
+    with _WRITE_LOCK, _cache_lock:
+        config = _load_cached_config()
+        servers = config.get(_EPISODE_KEY, {})
+        rules = servers.get(scope, {})
+        if rules is not previous._data and rules != previous._data:
+            return False
+        updated = rules.copy()
+        if value is None:
+            updated.pop(key, None)
+        else:
+            updated[key] = copy.deepcopy(value)
+        data = {**config, _EPISODE_KEY: {**servers, scope: updated}}
+        _encrypt_and_write(data)
+        _cache = data
+        _episode_views.pop(scope, None)
+        return True
 
 
 def load() -> dict:
@@ -226,6 +292,7 @@ def save(data: dict) -> None:
         _load_cached_config()  # A direct save must also verify any existing file.
         _encrypt_and_write(data)
         _cache = copy.deepcopy(data)
+        _episode_views.clear()
         remember_configured_secrets(data)
 
 
@@ -336,7 +403,11 @@ def get(key: str, default=None):
             if (key == 'scan_history' or key.startswith('scan_history_')) and os.path.isfile(path):
                 return movie_store.import_history(_DATA_DIR, key, path, _sidecar_write)
             return _sidecar_get(key, default)
-    return load().get(key, default)
+    # The published cache is replaced, never edited in place. Copy only the
+    # requested setting, even when other settings contain many episode rules.
+    with _cache_lock:
+        data = _load_cached_config()
+    return copy.deepcopy(data[key]) if key in data else default
 
 
 def put(key: str, value) -> None:

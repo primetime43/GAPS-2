@@ -11,6 +11,8 @@ interface Episode {
 }
 
 export interface EpisodeSeason {
+  total?: number;
+  visible?: number;
   number: number;
   wholeSeason: boolean;
   missingCount: number;
@@ -18,6 +20,8 @@ export interface EpisodeSeason {
 }
 
 export interface IncompleteShow {
+  position?: number;
+  shared?: string[];
   tmdbId: number;
   name: string;
   year: number | null;
@@ -40,7 +44,23 @@ export interface EpisodeExclusion {
   airDate?: string | null;
 }
 
+export type EpisodeQuery = Record<string, string | number | boolean>;
+
+export interface EpisodeWindow {
+  snapshotId: string;
+  total: number;
+  page: number;
+  shows: (IncompleteShow & { exclusion?: { wholeShow: boolean; episodeCount: number } })[];
+  counts: Record<'all' | 'owned' | 'missing', number>;
+  years: number[];
+  excludedYears: number[];
+  exclusionLibraries: string[];
+  exclusionCount: number;
+  issueCount: number;
+}
+
 export interface CompletenessStatus {
+  window?: EpisodeWindow;
   scanning: boolean;
   error: string | null;
   progress?: { processed: number; total: number; currentShow: string } | null;
@@ -63,17 +83,31 @@ export class TvCompletenessService {
 
   constructor(private http: HttpClient) {}
 
-  status(source: MediaServerSource) {
-    return this.http.get<CompletenessStatus>(this.url, { params: new HttpParams().set('source', source) });
+  status(source: MediaServerSource, query: EpisodeQuery = {}) {
+    return this.http.get<CompletenessStatus>(this.url, { params: { source, paged: true, ...query } });
+  }
+
+  details(source: MediaServerSource, query: EpisodeQuery) {
+    return this.http.get<{ seasons: EpisodeSeason[]; episodes: Episode[]; details: string[] }>(
+      this.url, { params: { source, paged: true, ...query } });
+  }
+
+  seasonBatch(source: MediaServerSource, query: EpisodeQuery) {
+    return this.http.get<{ details: Record<string, EpisodeSeason[]> }>(
+      this.url, { params: { source, paged: true, ...query } });
+  }
+
+  export(source: MediaServerSource, query: EpisodeQuery) {
+    return this.http.get(this.url, { params: { source, paged: true, ...query }, responseType: 'blob' });
   }
 
   scan(source: MediaServerSource, libraries: string[]) {
     return this.http.post(`${this.url}/scan`, { libraries }, { params: new HttpParams().set('source', source) });
   }
 
-  setExclusion(source: MediaServerSource, exclusion: EpisodeExclusion, exclude: boolean) {
+  setExclusion(source: MediaServerSource, exclusion: EpisodeExclusion, exclude: boolean, query?: EpisodeQuery) {
     return this.http.put<CompletenessStatus>(`${this.url}/exclusions`, { ...exclusion, exclude }, {
-      params: new HttpParams().set('source', source),
+      params: query ? { source, paged: true, ...query } : { source },
     });
   }
 }

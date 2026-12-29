@@ -4,9 +4,10 @@ import logging
 import os
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 
-from app.services import config_store
+from app.services import config_store, movie_store
 
 logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
@@ -163,10 +164,10 @@ class Snapshot:
 
     def append(self, rows, library_index=0):
         with self.db:
-            self.db.executemany('INSERT INTO audio_movies VALUES (?,?,?,?,?,?)', (
+            movie_store.insert_batches(self.db, 'INSERT INTO audio_movies', (
                 (self.run, self.count + i, row['id'], row['title'], payload, library_index)
                 for i, (row, payload) in enumerate(rows)
-            ))
+            ), 100)
             # Plex collections are inline. Series and season labels follow the
             # same last-occurrence rule as the legacy JSON exclusion map.
             labels = dict(pair for row, _ in rows for pair in group_labels(row))
@@ -196,10 +197,16 @@ class Snapshot:
 
     def add_members(self, position, movies):
         with self.db:
-            self.db.executemany("""
-                INSERT INTO audio_members
-                SELECT run, position, ? FROM audio_movies WHERE run=? AND media_id=?
-            """, ((position, self.run, movie['Id']) for movie in movies))
+            for batch in movie_store.batches(movies, BATCH_SIZE):
+                values = ','.join(['(?)'] * len(batch))
+                # Drive the indexed lookup from this page, including every
+                # matching library and preserving duplicate detection.
+                self.db.execute(f"""
+                    INSERT INTO audio_members
+                    WITH items(id) AS (VALUES {values})
+                    SELECT m.run, m.position, ? FROM items CROSS JOIN audio_movies m
+                    WHERE m.run=? AND m.media_id=items.id
+                """, (*(movie['Id'] for movie in batch), position, self.run))
 
     def complete_group(self, position):
         with self.db:
@@ -241,13 +248,16 @@ def purge(scope, profile, keep=None):
                                  (scope, profile, keep)).fetchone()
                 if not old:
                     return
-                for table in ('audio_labels', 'audio_members', 'audio_groups', 'audio_movies'):
+                # Delete in primary-key order to avoid journaling the same
+                # pages repeatedly. Keep each write transaction bounded.
+                for table, order in (('audio_labels', 'key'), ('audio_members', 'movie_position,group_position'),
+                                     ('audio_groups', 'position'), ('audio_movies', 'position')):
                     while True:
                         with db:
                             deleted = db.execute(f'DELETE FROM {table} WHERE rowid IN '
-                                                 f'(SELECT rowid FROM {table} WHERE run=? LIMIT ?)',
-                                                 (*old, BATCH_SIZE)).rowcount
-                        if deleted < BATCH_SIZE:
+                                                 f'(SELECT rowid FROM {table} WHERE run=? ORDER BY {order} LIMIT ?)',
+                                                 (*old, 4 * BATCH_SIZE)).rowcount
+                        if deleted < 4 * BATCH_SIZE:
                             break
                 with db:
                     db.execute('DELETE FROM audio_runs WHERE run=?', old)
@@ -270,23 +280,140 @@ def read(profile):
         yield _metadata(db, profile), _rows(db, profile['snapshot'])
 
 
+def populate_projection(db, profile):
+    """Populate the private audio index without a Python/SQLite round trip per film.
+
+    All reads are scoped to the requested run. Each batch ends its transaction so the
+    scan writer can publish, and the caller revalidates the run before serving it.
+    """
+    with _connect() as source:
+        metadata = _metadata(source, profile)
+    tv = metadata['settings']['kind'] == 'tv'
+    # A TV row belongs to at most one show and season. Keep those keys on the
+    # row instead of copying every position twice into a membership table.
+    extra = ''
+    if tv:
+        db.execute("""CREATE TABLE movie(pos INTEGER PRIMARY KEY, item TEXT, library, title, year, status,
+                      langs, unknown, missing, n, signature, standalone, series_key, series_title,
+                      season_key, season, number, series_poster, series_url, season_url)""")
+        extra = """, series, coalesce(json_extract(payload,'$.seriesTitle'),''),
+                   series || '/season/' || coalesce(season,'unknown'), season,
+                   json_extract(payload,'$.episode'), json_extract(payload,'$.posterUrl'),
+                   json_extract(payload,'$.seriesWebUrl'), json_extract(payload,'$.seasonWebUrl')"""
+    else:
+        db.execute("""CREATE TABLE movie(pos INTEGER PRIMARY KEY, item TEXT, library, title, year, status,
+                      langs, unknown, missing, n, signature, standalone)""")
+        db.execute("CREATE TABLE member(pos INTEGER, key TEXT, name, poster)")
+    # Languages are normalized ISO codes. Extracting the compact JSON array
+    # once avoids parsing the full payload again inside json_each for each code.
+    fields = """, json_extract(payload,'$.season') season,
+                'show/' || nullif(json_extract(payload,'$.seriesId'),'') series""" if tv else ''
+    run = profile['snapshot']
+    db.execute('ATTACH DATABASE ? AS saved', (Path(_path()).resolve().as_uri() + '?mode=ro',))
+    try:
+        end = db.execute('SELECT max(position) FROM saved.audio_movies WHERE run=?', (run,)).fetchone()[0]
+        for start in range(0, (end or 0) + 1, BATCH_SIZE):
+            args = (run, start, start + BATCH_SIZE)
+            with db:
+                db.execute(f"""
+                    INSERT INTO movie
+                    SELECT position, 'item/' || media_id, json_extract(payload,'$.library'), title,
+                           json_extract(payload,'$.year'), json_extract(payload,'$.status'),
+                           ',' || codes || ',', json_extract(payload,'$.unknown') IS NOT NULL,
+                           json_extract(payload,'$.missingPreferred'),
+                           CASE WHEN versions IS NULL THEN json_array_length(json_extract(payload,'$.languages'))
+                                ELSE (SELECT max(json_array_length(value,'$.languages')) FROM json_each(versions)) END,
+                           CASE WHEN versions IS NULL THEN codes ELSE (
+                               SELECT group_concat(signature,'|') FROM (
+                                   SELECT DISTINCT replace(trim(json_extract(v.value,'$.languages'),'[]'),'"','') signature
+                                   FROM json_each(versions) v ORDER BY signature
+                               )
+                           ) END, 1 {extra}
+                    FROM (
+                        SELECT *, replace(trim(json_extract(payload,'$.languages'),'[]'),'"','') codes,
+                               nullif(json_extract(payload,'$.versions'),'[]') versions {fields}
+                        FROM saved.audio_movies WHERE run=? AND position>=? AND position<?
+                    )""", args)
+                if tv:
+                    continue
+                # Plex stores collections inline. Jellyfin and Emby store links separately.
+                db.execute("""
+                    INSERT INTO member
+                    SELECT m.position, 'collection/' || json_extract(c.value,'$.id'),
+                           json_extract(c.value,'$.name'), json_extract(c.value,'$.posterUrl')
+                    FROM saved.audio_movies m, json_each(m.payload,'$.collections') c
+                    WHERE m.run=? AND m.position>=? AND m.position<?""", args)
+                db.execute("""
+                    INSERT INTO member
+                    SELECT a.movie_position, 'collection/' || g.group_id, g.name, json_extract(g.payload,'$.posterUrl')
+                    FROM saved.audio_members a JOIN saved.audio_groups g
+                    ON g.run=a.run AND g.position=a.group_position AND g.complete=1
+                    WHERE a.run=? AND a.movie_position>=? AND a.movie_position<?""", args)
+    finally:
+        db.execute('DETACH DATABASE saved')
+    if tv:
+        db.executescript("""
+            CREATE INDEX by_show ON movie(series_key);
+            CREATE INDEX by_season ON movie(season_key);
+            CREATE VIEW member AS
+                SELECT pos,series_key AS key FROM movie WHERE series_key IS NOT NULL
+                UNION ALL SELECT pos,season_key FROM movie WHERE season_key IS NOT NULL;
+        """)
+    return metadata
+
+
 def _rows(db, run):
+    for _, row in _positioned_rows(db, run):
+        yield row
+
+
+@contextmanager
+def row_reader(profile):
+    """Reuse the connection, releasing each read transaction before returning a batch."""
+    with _connect() as db:
+        _metadata(db, profile)
+
+        def fetch(positions):
+            if not positions:
+                return []
+            if len(positions) > BATCH_SIZE:
+                raise ValueError('Oversized audio read')
+            if positions[-1] - positions[0] + 1 == len(positions) and all(
+                    pos == positions[0] + i for i, pos in enumerate(positions)):
+                source = _positioned_rows(db, profile['snapshot'], positions[0], positions[-1] + 1)
+            else:
+                source = _positioned_rows(db, profile['snapshot'], positions=positions)
+            rows = dict(source)
+            if len(rows) != len(set(positions)):
+                raise sqlite3.DatabaseError('Incomplete audio snapshot')
+            return [rows[pos] for pos in positions]
+
+        yield fetch
+
+
+def _positioned_rows(db, run, start=0, stop=2**63 - 1, *, positions=None):
+    if positions is None:
+        condition = 'm.position>=? AND m.position<?'
+        args = (start, stop)
+    else:
+        condition = 'm.position IN (' + ','.join('?' for _ in positions) + ')'
+        args = positions
     last = row = None
-    for position, payload, group in db.execute("""
+    for position, payload, group in db.execute(f"""
         SELECT m.position, m.payload, g.payload FROM audio_movies m
         LEFT JOIN audio_members a ON a.run=m.run AND a.movie_position=m.position
         LEFT JOIN audio_groups g ON g.run=a.run AND g.position=a.group_position AND g.complete=1
-        WHERE m.run=? ORDER BY m.position, a.group_position
-    """, (run,)):
+        WHERE m.run=? AND {condition} ORDER BY m.position, a.group_position
+    """, (run, *args)):
         if position != last:
             if row is not None:
-                yield row
+                yield last, row
             row = json.loads(payload)
             last = position
         if group:
             row['collections'].append(json.loads(group))
     if row is not None:
-        yield row
+        yield last, row
 
 
 def label(profile, key):

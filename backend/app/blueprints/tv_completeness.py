@@ -1,6 +1,6 @@
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
-from app.services import movie_store
+from app.services import episode_pages, movie_store
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import CompletenessError, server_scope
 
@@ -21,6 +21,24 @@ def _connection():
 @tv_completeness_bp.errorhandler(CompletenessError)
 def handle_scan_error(error):
     return jsonify(error=str(error)), 400
+
+
+@tv_completeness_bp.errorhandler(episode_pages.Expired)
+def expired_result(error):
+    return jsonify(error='Episode results changed. Refresh the results.'), 409
+
+
+def _paged(scope, args):
+    service = current_app.tv_completeness_service
+    try:
+        data = service.pages.read(service, scope, args)
+    except ValueError:
+        return jsonify(error='Invalid episode query.'), 400
+    if hasattr(data, 'read'):
+        response = send_file(data, download_name='episodes.' + args['format'], as_attachment=True)
+        response.cache_control.no_store = True
+        return response
+    return jsonify(data)
 
 
 def _status_response(status):
@@ -52,7 +70,19 @@ def _status_response(status):
 @tv_completeness_bp.route('', methods=['GET'])
 def get_status():
     source, media, active = _connection()
-    return _status_response(current_app.tv_completeness_service.status(server_scope(source, active, media)))
+    scope = server_scope(source, active, media)
+    if request.args.get('paged') == 'true':
+        try:
+            return _paged(scope, request.args)
+        except episode_pages.Expired:
+            # A scan may publish during an unpinned status poll. Only the
+            # initial page can safely switch to that new generation once.
+            if request.args.get('page', '1') != '1' or any(
+                k in request.args for k in ('snapshotId', 'format', 'detail', 'details', 'issues')
+            ):
+                raise
+            return _paged(scope, request.args)
+    return _status_response(current_app.tv_completeness_service.status(scope))
 
 
 @tv_completeness_bp.route('/scan', methods=['POST'])
@@ -77,6 +107,15 @@ def set_exclusion():
             or (season is not None and (type(season) is not int or season < 0))
             or (episode is not None and (season is None or type(episode) is not int or episode < 0))):
         return jsonify(error='Invalid show, season, or episode exclusion.'), 400
+    if request.args.get('paged') == 'true':
+        scope = server_scope(source, active, media)
+        args = request.args.to_dict()
+        expected = args.pop('snapshotId', '')
+        if not expected or any(k in args for k in ('format', 'detail', 'details', 'issues')):
+            return jsonify(error='Invalid episode query.'), 400
+        current_app.tv_completeness_service.set_exclusion(
+            scope, tmdb_id, season, episode, exclude, expected)
+        return _paged(scope, args)
     return _status_response(current_app.tv_completeness_service.set_exclusion(
         server_scope(source, active, media), tmdb_id, season, episode, exclude,
     ))

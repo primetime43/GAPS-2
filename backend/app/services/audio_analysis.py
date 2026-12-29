@@ -317,7 +317,15 @@ class AudioAnalysisService:
         result = config_store.get(result_key(profile['id']))
         return exclusion_labels(result).get(key)
 
-    def status(self, scope, profile_id, summary=False, *, render_snapshot=None):
+    def snapshot_profile(self, scope, profile_id, token):
+        from app.services.audio_pages import generation
+        with self._lock:
+            profile = self._profile(self._profiles(), scope, profile_id)
+            if not profile.get('snapshot') or generation(profile) != token:
+                raise AudioAnalysisError('The saved scan has changed.', 'exclusionMissing')
+            return profile
+
+    def status(self, scope, profile_id, summary=False, *, render_snapshot=None, paged=False):
         with self._lock:
             profile = self._profile(self._profiles(), scope, profile_id)
             progress = self._running.get(profile_id)
@@ -332,6 +340,11 @@ class AudioAnalysisService:
                         with audio_store.read(profile) as (result, rows):
                             status.update(profile=self._public(profile), result=result,
                                           languageLabels=language_options(result.pop('codes'), include_standard=False))
+                            if paged:
+                                from app.services.audio_pages import generation
+                                result['rows'] = []
+                                status['snapshotId'] = generation(profile)
+                                return status
                             if render_snapshot:
                                 return render_snapshot(status, rows)
                             result['rows'] = list(rows)
@@ -353,6 +366,8 @@ class AudioAnalysisService:
         with self._lock:
             profiles = self._profiles()
             profile = self._profile(profiles, scope, profile_id)
+            if 'snapshotId' in data:
+                self.snapshot_profile(scope, profile_id, data['snapshotId'])
             if data['excluded']:
                 label = self._exclusion_label(profile, key)
                 if label is None:
@@ -489,6 +504,8 @@ class AudioAnalysisService:
         inventory = None if source == 'plex' else ItemAudioInventory(source, media)
         libraries = settings['libraries']
         size = 0
+        # Preserve the legacy byte accounting when an explicit limit is set.
+        encode = json.dumps if MAX_RESULT_BYTES is not None else json.JSONEncoder(separators=(',', ':')).encode
         codes = set()
         for index, library in enumerate(libraries):
             check()
@@ -502,7 +519,7 @@ class AudioAnalysisService:
                 row.update(classify_versions(row.pop('versions'), settings))
                 codes.update(row['languages'])
                 codes.update(row['missing'])
-                payload = json.dumps(row)
+                payload = encode(row)
                 size += len(payload)
                 if MAX_RESULT_BYTES is not None and size > MAX_RESULT_BYTES:
                     raise AudioAnalysisError('The scan result is too large. Select fewer libraries.', 'resultLimit')

@@ -8,7 +8,8 @@
   @let result = status?.result;
   @let counts = episodeCounts;
   @let displayedShows = showExclusions ? visibleExclusions : visibleShows;
-  @let showCount = showExclusions ? visibleCount : displayedShows.length;
+  @let window = status?.window;
+  @let showCount = window?.total ?? displayedShows.length;
   <app-missing-tabs active="episodes"></app-missing-tabs>
 
   <app-discovery-header section="intro" idPrefix="episode-scan" mediaType="tv"
@@ -64,7 +65,7 @@
   <div *ngIf="error || status?.error" class="alert alert-danger mt-3" role="alert">{{ error || status?.error }}</div>
 
   @if (status; as scanStatus) {
-    @if (result || scanStatus.exclusions.length) {
+    @if (result || (window?.exclusionCount ?? scanStatus.exclusions.length)) {
       <section class="episode-results mt-4" aria-labelledby="episode-results-title" #resultsTop>
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
           <div>
@@ -87,8 +88,8 @@
                   {{ result.uncheckedCount | number }} {{ (result.uncheckedCount === 1 ? 'tvCompleteness.showCouldNotBeChecked' : 'tvCompleteness.showsCouldNotBeChecked') | translate }}
                 }
               </p>
-              @if (result.uncheckedDetails?.length) {
-                <details class="text-muted small">
+              @if (window?.issueCount || result.uncheckedDetails?.length) {
+                <details class="text-muted small" (toggle)="loadIssues($event)">
                   <summary>{{ 'tvCompleteness.tmdbLookupDetails' | translate }}</summary>
                   <ul class="mb-0">
                     @for (detail of result.uncheckedDetails; track detail) {
@@ -111,7 +112,7 @@
                 [attr.aria-pressed]="!showExclusions" (click)="displayExclusions(false)">{{ 'tvCompleteness.results' | translate }}</button>
             }
             <button type="button" class="btn" [class.btn-primary]="showExclusions" [class.btn-outline-secondary]="!showExclusions"
-              [attr.aria-pressed]="showExclusions" (click)="displayExclusions(true)">{{ 'tvCompleteness.exclusions' | translate }} ({{ scanStatus.exclusions.length }})</button>
+              [attr.aria-pressed]="showExclusions" (click)="displayExclusions(true)">{{ 'tvCompleteness.exclusions' | translate }} ({{ (window?.exclusionCount ?? scanStatus.exclusions.length) }})</button>
           </div>
           <div class="dropdown">
             <button class="btn btn-sm btn-outline-info dropdown-toggle" [disabled]="!displayedShows.length" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'actors.export' | translate }}</button>
@@ -190,10 +191,10 @@
         @if (displayedShows; as shows) {
           @if (shows.length) {
             <ng-template #pager>
-              <app-result-pagination [total]="shows.length" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"
+              <app-result-pagination [total]="showCount" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"
                 (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
             </ng-template>
-            @let currentShows = shows | slice:(display === 'cards' ? 0 : (page - 1) * pageSize):(display === 'cards' ? cardLimit : page * pageSize);
+            @let currentShows = window ? shows : (shows | slice:(display === 'cards' ? 0 : (page - 1) * pageSize):(display === 'cards' ? cardLimit : page * pageSize));
             <div class="d-flex gap-2 flex-wrap align-items-center justify-content-end mb-2">
               @if (display === 'table' && hasExpandableShows(currentShows)) {
                 <button type="button" class="btn btn-sm btn-outline-light me-auto" (click)="togglePageShows(currentShows)">
@@ -218,7 +219,7 @@
                   @for (show of currentShows; track show.tmdbId + '/' + show.library) {
                     @let showIndex = $index;
                     @let key = show.tmdbId + '/' + show.library;
-                    @let expandable = !showExclusions || show.seasons.length > 0;
+                    @let expandable = !showExclusions || show.affectedSeasonCount > 0;
                     @let open = expandable && expansion.has(key);
                     @let affected = show.exclusion?.wholeShow ? '—' : (show.affectedSeasonCount | number);
                     <tr class="show-row" [class.show-open]="open" [class.expandable]="expandable" (click)="expandable && toggleShow(key)">
@@ -288,24 +289,24 @@
                               @let seasonOpen = expansion.get(key)?.has(season.number) ?? false;
                               @let seasonLabel = season.number === 0 ? ('tvCompleteness.specials' | translate) : ('tvCompleteness.seasonNumber' | translate:{ number: season.number });
                               <tbody>
-                                <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.episodes.length && toggleSeason(key, season.number)">
+                                <tr class="season-row" [class.season-open]="seasonOpen" (click)="row.count && toggleSeason(key, season.number)">
                                   <th scope="row">
                                     <button type="button" class="season-toggle"
-                                      [disabled]="!row.episodes.length"
+                                      [disabled]="!row.count"
                                       [attr.aria-expanded]="seasonOpen"
                                       [attr.aria-controls]="seasonOpen ? 'season-episodes-' + showIndex + '-' + season.number : null">
-                                      <span *ngIf="row.episodes.length" class="show-chevron" aria-hidden="true"></span>
+                                      <span *ngIf="row.count" class="show-chevron" aria-hidden="true"></span>
                                       <span class="season-title">
                                         <span>{{ seasonLabel }}</span>
                                         <small class="season-counts text-muted fw-normal">
                                           @if (!showExclusions && result?.includesOwnedEpisodes) {
-                                            <span>{{ (season.episodes.length - season.missingCount) | number }}/{{ season.episodes.length | number }} {{ 'discoveryHeader.owned' | translate }}</span>
+                                            <span>{{ ((season.total ?? season.episodes.length) - season.missingCount) | number }}/{{ (season.total ?? season.episodes.length) | number }} {{ 'discoveryHeader.owned' | translate }}</span>
                                           }
                                           @if (showExclusions && season.wholeSeason) {
                                             <span class="badge text-bg-secondary">{{ 'tvCompleteness.seasonExcluded' | translate }}</span>
                                           } @else {
                                             <span [class.text-warning]="season.missingCount">
-                                              {{ (showExclusions ? row.episodes.length : season.missingCount) | number }}
+                                              {{ (showExclusions ? row.count : season.missingCount) | number }}
                                               {{ (showExclusions ? 'tvCompleteness.excluded' : 'tvCompleteness.missing') | translate }}
                                             </span>
                                           }
@@ -369,11 +370,11 @@
             </div>
             @if (display === 'table') {
               <div class="mt-3"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
-            } @else if (cardLimit < shows.length) {
+            } @else if (window ? shows.length < showCount : cardLimit < shows.length) {
               <app-card-loader (more)="loadMoreCards()"></app-card-loader>
             }
           } @else {
-            <p class="text-muted">{{ (showExclusions ? (excludedShows.length ? 'tvCompleteness.noMatchingExclusions' : 'tvCompleteness.noMonitoringExclusions') : result?.incompleteCount ? 'tvCompleteness.noIncompleteShowsMatchTheseFilters' : 'tvCompleteness.noIncompleteShowsFound') | translate }}</p>
+            <p class="text-muted">{{ (showExclusions ? ((window?.exclusionCount ?? excludedShows.length) ? 'tvCompleteness.noMatchingExclusions' : 'tvCompleteness.noMonitoringExclusions') : result?.incompleteCount ? 'tvCompleteness.noIncompleteShowsMatchTheseFilters' : 'tvCompleteness.noIncompleteShowsFound') | translate }}</p>
           }
         }
     </section>

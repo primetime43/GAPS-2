@@ -22,6 +22,7 @@ export const DEFAULT_AUDIO_FILTERS: AudioFilters = {
 };
 
 export interface AudioGroup {
+  shown?: number;
   unavailable?: AudioExclusion;
   excludedSeasons?: number;
   excludedEpisodes?: number;
@@ -41,7 +42,7 @@ export interface AudioGroup {
   inconsistent: boolean;
   rows: AudioItem[];
   collectionRows: AudioItem[];
-  seasons: { key: string; number: number | null; status: AudioCompliance; webUrl: string | null; rows: AudioItem[] }[];
+  seasons: { count?: number; key: string; number: number | null; status: AudioCompliance; webUrl: string | null; rows: AudioItem[] }[];
 }
 
 export type AudioSort = 'title' | 'library' | 'year' | 'issues';

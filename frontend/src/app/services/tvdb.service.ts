@@ -1,3 +1,4 @@
+import type { MovieSnapshot } from './recommendation.service';
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
@@ -39,13 +40,13 @@ export interface TvdbCustomList {
   url: string;
 }
 
-export interface TvdbShowGaps {
+export interface TvdbShowGaps extends MovieSnapshot {
   gaps: TvdbGap[];
   hasOfficialList: boolean;
   customLists: TvdbCustomList[];
 }
 
-export interface TvdbScanProgress {
+export interface TvdbScanProgress extends MovieSnapshot {
   status: 'idle' | 'scanning' | 'done' | 'error' | 'cancelled';
   phase: 'shows' | 'franchises' | 'titles';
   processed: number;
@@ -102,7 +103,7 @@ export class TvdbService {
     showExisting: boolean,
     source: string = 'plex',
   ): Observable<TvdbGap[]> {
-    return this.getShowGaps(tvdbId, libraryNames, showExisting, source).pipe(map(res => res.gaps));
+    return this.getShowGaps(tvdbId, libraryNames, showExisting, source, null, 'tvdb', false).pipe(map(res => res.gaps));
   }
 
   getShowGaps(
@@ -112,12 +113,14 @@ export class TvdbService {
     source: string = 'plex',
     listId: number | null = null,
     provider: 'tvdb' | 'tmdb' = 'tvdb',
+    paged = true,
   ): Observable<TvdbShowGaps> {
     let params = new HttpParams()
       .set(provider === 'tmdb' ? 'tmdbId' : 'tvdbId', providerId.toString())
       .set('provider', provider)
       .set('showExisting', showExisting.toString())
       .set('source', source);
+    if (paged) params = params.set('paged', 'true');
     if (listId !== null) params = params.set('listId', listId.toString());
     for (const lib of libraryNames) {
       params = params.append('libraryNames', lib);
@@ -126,7 +129,7 @@ export class TvdbService {
   }
 
   getScanProgress(provider?: 'tvdb' | 'tmdb', completed = false): Observable<TvdbScanProgress> {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { paged: 'true' };
     if (provider) params['provider'] = provider;
     if (completed) params['completed'] = 'true';
     return this.http.get<TvdbScanProgress>(`${environment.apiUrl}/tvdb/scan/progress`, { params });

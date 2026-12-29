@@ -595,7 +595,7 @@
           }
         </div>
         <ng-template #pager>
-          <app-result-pagination [total]="results.groups.length" [pageSize]="pageSize" [page]="page" [showSinglePage]="true"
+          <app-result-pagination [total]="totalGroups" [pageSize]="pageSize" [page]="page" [showSinglePage]="true"
                                  [rangeLabel]="rangeLabel"
                                  (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
         </ng-template>
@@ -785,10 +785,10 @@
           <div class="text-muted small">
             @if (collection && completeCollections.has(group.key)) {
               {{ 'audio.showingAllMovies' | translate:{ count: group.count } }}
-            } @else if (collection && group.rows.length === group.count) {
+            } @else if (collection && (group.shown ?? group.rows.length) === group.count) {
               {{ (group.count === 1 ? 'audio.movieScanned' : 'audio.moviesScanned') | translate:{ total: group.count } }}
             } @else {
-              {{ (collection ? 'audio.shownMovies' : 'audio.shownEpisodes') | translate:{ shown: group.rows.length, total: group.count } }}
+              {{ (collection ? 'audio.shownMovies' : 'audio.shownEpisodes') | translate:{ shown: group.shown ?? group.rows.length, total: group.count } }}
             }
             @if (group.issues) { · {{ 'audio.shownIssues' | translate:{ count: group.issues } }} }
             @if (group.undetermined) { · {{ 'audio.undeterminedCount' | translate:{ count: group.undetermined } }} }
@@ -828,14 +828,14 @@
               <tr class="audio-season-row" [class.audio-season-open]="seasonOpen">
                 <th scope="row" colspan="4">
                   <button type="button" class="audio-season-toggle" [attr.aria-expanded]="seasonOpen" [attr.aria-controls]="seasonId"
-                          (click)="toggle(openSeasons, group.key + season.key)">
+                          (click)="toggleSeason(group, season)">
                     <span class="audio-season-chevron" aria-hidden="true"></span>
                     {{ seasonName(season.number) }}
                     <span class="text-muted small fw-normal">
                       @if (wholeSeason) {
                         {{ 'audio.exclusionScope.season' | translate }}
                       } @else {
-                        {{ resultCountKey('tv', season.rows.length) | translate:{ count: season.rows.length } }}
+                        {{ resultCountKey('tv', season.count ?? season.rows.length) | translate:{ count: season.count ?? season.rows.length } }}
                       }
                     </span>
                     <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: season.status }"></ng-container>
@@ -857,8 +857,14 @@
                 @for (item of season.rows; track audioKey(item)) {
                   <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item, episode: true }"></ng-container>
                 }
+                @if (season.rows.length < season.count && !fetching.has(season)) {
+                  <tr><td colspan="5"><app-card-loader (more)="moreTv(group, season)"></app-card-loader></td></tr>
+                }
               }
             </tbody>
+          }
+          @if (moreSeasons(group)) {
+            <tbody><tr><td colspan="5"><app-card-loader (more)="moreTv(group)"></app-card-loader></td></tr></tbody>
           }
         </ng-template>
 
@@ -866,14 +872,17 @@
           <div class="audio-group-details" [id]="'audio-group-' + index" [hidden]="!openGroups.has(group.key)">
             @if (openGroups.has(group.key)) {
               @if (collection) {
-                @if (group.collectionRows.length > group.rows.length) {
+                @if (group.count > (group.shown ?? group.rows.length)) {
                   <button type="button" class="btn btn-sm btn-outline-light mb-2"
                           [attr.aria-pressed]="completeCollections.has(group.key)" (click)="toggle(completeCollections, group.key)">
                     {{ completeCollections.has(group.key) ? ('audio.showMatchingMovies' | translate)
-                      : ('audio.showAllCollectionMovies' | translate:{ count: group.collectionRows.length }) }}
+                      : ('audio.showAllCollectionMovies' | translate:{ count: group.count }) }}
                   </button>
                 }
                 <ng-container [ngTemplateOutlet]="collectionItemsView" [ngTemplateOutletContext]="{ $implicit: collectionItems(group) }"></ng-container>
+                @if (needsChildren(group)) {
+                  <app-card-loader class="audio-more" (more)="moreChildren(group)"></app-card-loader>
+                }
               } @else {
                 <table class="table table-dark mb-0 audio-table audio-child-table audio-shows">
                   <caption class="visually-hidden">{{ groupTitle(group) }} · {{ 'audio.episodeColumn' | translate }}</caption>
@@ -903,7 +912,7 @@
                         <ng-container [ngTemplateOutlet]="groupAudio" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
                         <ng-container [ngTemplateOutlet]="groupCounts" [ngTemplateOutletContext]="{ $implicit: group, collection: collection }"></ng-container>
                       } @else {
-                        <span class="text-muted">{{ resultCountKey(collection ? 'movie' : 'tv', group.rows.length) | translate:{ count: group.rows.length } }}</span>
+                        <span class="text-muted">{{ resultCountKey(collection ? 'movie' : 'tv', group.shown ?? group.rows.length) | translate:{ count: group.shown ?? group.rows.length } }}</span>
                       }
                     </div>
                     <div class="audio-card-action">
@@ -940,7 +949,7 @@
                                 @if (group.libraries.length > 1) { · {{ 'audio.libraryCount' | translate:{ count: group.libraries.length } }} }
                               </small>
                             </button>
-                            @if (expanded && group.rows.length < group.count) {
+                            @if (expanded && (group.shown ?? group.rows.length) < group.count) {
                               <button type="button" class="btn btn-sm btn-outline-secondary" [attr.aria-pressed]="completeCollections.has(group.key)"
                                       (click)="toggle(completeCollections, group.key)">
                                 {{ completeCollections.has(group.key) ? ('audio.showMatchingMovies' | translate)
@@ -955,6 +964,9 @@
                     @if (!isCollection || expanded) {
                       @for (item of collectionItems(group); track audioKey(item)) {
                         <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
+                      }
+                      @if (needsChildren(group)) {
+                        <tr><td class="border-0 p-0" colspan="5"><app-card-loader class="audio-more" (more)="moreChildren(group)"></app-card-loader></td></tr>
                       }
                     }
                   }

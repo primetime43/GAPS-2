@@ -1,9 +1,11 @@
+import sqlite3
 from itertools import islice
 from tempfile import SpooledTemporaryFile
 
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.wsgi import wrap_file
 
+from app.services import audio_pages
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
 from app.services.audio_store import BATCH_SIZE
 from app.services.media_servers import media_service_for, server_scope
@@ -94,7 +96,47 @@ def profile(profile_id):
         service.delete(scope, profile_id)
         return '', 204
     return service.status(scope, profile_id, request.args.get('summary') == 'true',
-                          render_snapshot=_snapshot_response)
+                          render_snapshot=_snapshot_response, paged=request.args.get('paged') == 'true')
+
+
+@audio_analysis_bp.post('/<profile_id>/movies', defaults={'tv': False})
+@audio_analysis_bp.post('/<profile_id>/episodes', defaults={'tv': True})
+def results_page(profile_id, tv):
+    _, _, scope = _connection()
+    service = current_app.audio_analysis_service
+    query = request.get_json(silent=True)
+    audio_pages.validate(query)
+    token = query.get('snapshotId')
+    profile = service.snapshot_profile(scope, profile_id, token)
+    index = audio_pages.projection(scope, profile_id, profile['snapshot'])
+    try:
+        with index.lock:
+            index.initialize(profile)
+            if index.tv != tv:
+                raise AudioAnalysisError('Invalid media type.', 'read')
+            service.snapshot_profile(scope, profile_id, token)
+            index.select(query, profile)
+            if query.get('format'):
+                file = audio_pages.export_file(index, query)
+                try:
+                    # Rehydration reads the immutable run in short transactions.
+                    # Never deliver a partial file if publication retired that run.
+                    service.snapshot_profile(scope, profile_id, token)
+                except BaseException:
+                    file.close()
+                    raise
+                mime = ('text/csv' if query['format'] == 'csv' else
+                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                response = current_app.response_class(wrap_file(request.environ, file), mimetype=mime)
+                response.cache_control.no_store = True
+                response.headers['Content-Disposition'] = 'attachment'
+                return response
+            result = index.page(query)
+            service.snapshot_profile(scope, profile_id, token)
+            return jsonify(result)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        service.snapshot_profile(scope, profile_id, token)
+        raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from exc
 
 
 @audio_analysis_bp.route('/<profile_id>/scan', methods=['POST', 'DELETE'])

@@ -972,6 +972,7 @@ class TvdbService:
 
     def persist_last_scan(
         self, result: TvdbFranchiseScanResult, owned_series_ids: set[int], libraries: list[str], completed_at: str,
+        *, tracker: ScanProgressTracker | None = None,
     ) -> None:
         persist_gap_scan('last_tv_scan_tvdb', {
             'provider': 'tvdb',
@@ -979,7 +980,7 @@ class TvdbService:
             'total_owned': len(owned_series_ids),
             'libraries': libraries,
             'completed_at': completed_at,
-        }, result.warning, legacy_key='last_tv_scan')
+        }, result.warning, legacy_key='last_tv_scan', tracker=tracker)
 
     def _run_scan(
         self,
@@ -997,7 +998,7 @@ class TvdbService:
             if not self._scan.finish(generation, gaps=result.gaps,
                                      total_owned=len(owned_series_ids), completed_at=completed_at):
                 return
-            self.persist_last_scan(result, owned_series_ids, libraries, completed_at)
+            self.persist_last_scan(result, owned_series_ids, libraries, completed_at, tracker=self._scan)
             scan_history.record(
                 media_type='tv',
                 libraries=libraries,

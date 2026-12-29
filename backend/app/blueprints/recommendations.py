@@ -1,7 +1,7 @@
 from app.blueprints.scan_response import scan_response
 
-from app.services import movie_store
-from flask import Blueprint, jsonify, request, current_app
+from app.services import movie_pages, movie_store
+from flask import Blueprint, jsonify, request, current_app, send_file
 from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
 
@@ -55,7 +55,25 @@ def get_gaps_for_movie():
     if error:
         return jsonify(error=error), 500
 
+    if request.args.get('paged') == 'true':
+        return jsonify(movie_pages.open_results(dict(gaps=gaps), single=True))
     return jsonify(gaps=gaps)
+
+
+@recommendations_bp.route('/results', methods=['POST'])
+def movie_results():
+    data = request.get_json(silent=True)
+    try:
+        result = movie_pages.query(current_app, data)
+    except ValueError:
+        return jsonify(error='Invalid movie query'), 400
+    except movie_pages.Expired:
+        return jsonify(error='Movie results changed. Reopen the results.'), 409
+    if data.get('format'):
+        response = send_file(result, download_name='gaps.' + data['format'], as_attachment=True)
+        response.cache_control.no_store = True
+        return response
+    return jsonify(result)
 
 
 @recommendations_bp.route('/similar', methods=['GET'])
@@ -196,6 +214,8 @@ def scan_progress():
     progress = service.last_completed_scan if request.args.get('completed') == 'true' else service.scan_progress
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
+    elif request.args.get('paged') == 'true' and progress.get('status') == 'done':
+        return jsonify(movie_pages.open_results(progress))
     return scan_response(progress)
 
 

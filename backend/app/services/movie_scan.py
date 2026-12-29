@@ -15,6 +15,49 @@ def incremental_keys(prior, movies, key):
     return keys if all(value in current for value in keys) else None
 
 
+class _Output:
+    """Keep the payload once, with a stable position map like episode results."""
+
+    def __init__(self):
+        self.rows = movie_store.Rows()
+        self.rows.db.executescript("""
+            ALTER TABLE records RENAME TO payloads;
+            ATTACH DATABASE '' AS ordering;
+            PRAGMA ordering.cache_size=-256;
+            CREATE TABLE ordering.sort_keys(source INTEGER PRIMARY KEY, name TEXT, year TEXT, mid INTEGER);
+        """)
+        self.pending = []
+        self.size = 0
+
+    def add(self, gap):
+        payload = movie_store._encode(gap)
+        self.rows.count += 1
+        self.pending.append((self.rows.count, gap['collectionName'], gap['year'], gap['tmdbId'], payload))
+        self.size += len(payload)
+        if len(self.pending) >= 128 or self.size >= 512 * 1024:
+            self.flush()
+
+    def flush(self):
+        with self.rows.db as db:
+            movie_store.insert_batches(db, 'INSERT INTO payloads', ((r[0], r[4]) for r in self.pending), 128)
+            movie_store.insert_batches(db, 'INSERT INTO sort_keys', (r[:4] for r in self.pending), 128)
+        self.pending.clear()
+        self.size = 0
+
+    def ordered(self):
+        self.flush()
+        # Detach the entire scratch file: dropping a TEMP table can leave its
+        # free pages resident until the result is published and readers finish.
+        self.rows.db.executescript("""
+            CREATE TABLE positions(pos INTEGER PRIMARY KEY, source INTEGER NOT NULL);
+            INSERT INTO positions(source) SELECT source FROM sort_keys ORDER BY name,year,mid,source;
+            DETACH DATABASE ordering;
+            CREATE VIEW records AS
+                SELECT p.pos, r.payload FROM positions p JOIN payloads r ON r.pos=p.source;
+        """)
+        return self.rows
+
+
 def find(service, api_key, movies, owned, show_existing, generation, prior, workers):
     from app.services.tmdb_service import TmdbGapScanResult, TmdbMovieLookupError
 
@@ -73,8 +116,8 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
             CREATE TABLE groups_found (id INTEGER PRIMARY KEY, name TEXT, error TEXT);
             CREATE TABLE parts (group_id INTEGER, pos INTEGER, data TEXT, PRIMARY KEY(group_id,pos));
             CREATE TABLE previous (name TEXT, library TEXT, PRIMARY KEY(name,library));
-            CREATE TABLE output (name TEXT, year TEXT, mid INTEGER, payload TEXT);
         """)
+        output = _Output()
         fallback = movie_store.IdSet()
         keys = prior['_keys'] if prior else None
         encode = json.JSONEncoder(separators=(',', ':')).encode
@@ -112,17 +155,16 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
                 owned.update(ids)
                 fallback.update(titles)
                 with db:
-                    db.executemany('INSERT INTO resolved VALUES (?,?,?,?,?,?)', rows)
+                    movie_store.insert_batches(db, 'INSERT INTO resolved', rows, 128)
                 processed += len(rows)
                 service._scan.update(generation, processed=processed, current_movie=batch[-1][1].get('name', ''))
             total = db.execute('SELECT count(DISTINCT group_id) FROM resolved').fetchone()[0]
             service._scan.update(generation, collections_found=total)
 
         def save(rows):
-            db.executemany('INSERT INTO output VALUES (?,?,?,?)', (
-                (g['collectionName'], g['year'], g['tmdbId'], encode(g))
-                for g in rows if not unknown or g['owned']
-            ))
+            for gap in rows:
+                if not unknown or gap['owned']:
+                    output.add(gap)
 
         def render(group, name, parts, failures):
             libraries = {lib for libs, in db.execute(
@@ -246,18 +288,15 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
                 save(g for g in prior['gaps'] if not db.execute(
                     'SELECT 1 FROM groups_found WHERE name=?', (g['collectionName'],)).fetchone())
 
-        # Sort keys and row ids only. SQLite would otherwise spool all the
-        # descriptions and poster URLs a second time in its temporary sorter.
-        db.execute('CREATE INDEX output_order ON output(name, year, mid)')
-        gaps = movie_store.Rows.from_encoded(db.execute(
-            'SELECT payload FROM output ORDER BY name,year,mid,rowid'))
-        checked = len(movies) - unchecked
         failure_count = sum(db.execute(f'SELECT count(*) FROM {table} WHERE error IS NOT NULL').fetchone()[0]
                             for table in ('resolved', 'groups_found'))
-        warning = gap_scan_warning('movies', checked, unchecked, gaps, problems, problem_count=failure_count)
-        if unknown:
-            warning += ' Missing results are unavailable until TMDB can identify the affected owned movies.'
-        return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
+    # Close lookup and replay tables before sorting the result keys.
+    gaps = output.ordered()
+    checked = len(movies) - unchecked
+    warning = gap_scan_warning('movies', checked, unchecked, gaps, problems, problem_count=failure_count)
+    if unknown:
+        warning += ' Missing results are unavailable until TMDB can identify the affected owned movies.'
+    return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
 
 
 def _title_key(movie):

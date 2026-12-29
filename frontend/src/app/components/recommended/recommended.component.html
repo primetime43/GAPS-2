@@ -141,7 +141,7 @@
       <p *ngIf="selectedLibraries.length && !errorMessage">{{ (mediaType === 'tv' ? 'recommended.emptyLibraryShows' : 'recommended.emptyLibraryMovies') | translate }}</p>
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
-    <button *ngIf="!loadingGaps && !showExclusions && !allGaps.length && ignoredIds.size" type="button"
+    <button *ngIf="!loadingGaps && !showExclusions && !resultSize && ignoredIds.size" type="button"
       class="btn btn-sm btn-outline-light mb-3" (click)="displayExclusions()">
       {{ 'tvCompleteness.exclusions' | translate }} ({{ ignoredIds.size }})
     </button>
@@ -253,7 +253,7 @@
     </p>
 
     <!-- Gaps results -->
-    <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && allGaps.length > 0))">
+    <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && resultSize > 0))">
       <app-discovery-header class="gap-results-header" idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
          [view]="view" (viewChange)="setView($event)" [allCount]="tvResultCount" [ownedCount]="ownedCount" [missingCount]="missingCount"
@@ -272,7 +272,7 @@
         [(minVoteCount)]="minVoteCount" (minVoteCountChange)="onRatingFilterChange()"
         [ratingHelp]="mediaType === 'movie' ? 'recommended.movieRatingHelp' : ''"
         [showLinkProvider]="mediaType === 'movie'" [(linkProvider)]="externalLinkProvider" (linkProviderChange)="onLinkProviderChange()">
-          <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && allGaps.length && !imdbRatingsLoaded"
+          <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && resultSize && !imdbRatingsLoaded"
                   class="btn btn-sm btn-outline-warning"
                   [title]="'recommended.imdbLoadHelp' | translate"
                   (click)="loadImdbRatings()" [disabled]="loadingImdbRatings">
@@ -456,7 +456,7 @@
         @let fullGroup = fullGroupOf(group);
         @let countLabel = showMissingCount
           ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
-          : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
+          : (((fullGroup.total ?? fullGroup.gaps.length) === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: ((fullGroup.total ?? fullGroup.gaps.length) | number) });
         @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
         <div class="collection-heading" [class.mb-2]="resultView === 'cards'">
           <h6 class="collection-name mb-0" [class.collection-table-heading]="resultView === 'table'">
@@ -563,7 +563,7 @@
           @let fullGroup = fullGroupOf(group);
           @let countLabel = showMissingCount
             ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
-            : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
+            : (((fullGroup.total ?? fullGroup.gaps.length) === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: ((fullGroup.total ?? fullGroup.gaps.length) | number) });
           @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
           @if (groupOpen) {
             <ng-container *ngTemplateOutlet="groupHeading; context: { $implicit: group, index: groupIndex }"></ng-container>
@@ -655,7 +655,7 @@
     </div>
 
     <!-- No gaps found -->
-    <div *ngIf="!loadingGaps && !showExclusions && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
+    <div *ngIf="!loadingGaps && !showExclusions && (scanMode || selectedItem) && resultSize === 0 && !errorMessage" class="mt-3">
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>

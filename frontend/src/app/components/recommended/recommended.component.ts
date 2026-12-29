@@ -4,11 +4,11 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
-import { catchError, filter, finalize, map, switchMap, takeUntil } from 'rxjs/operators';
+import { catchError, filter, finalize, map, exhaustMap, takeUntil } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
-import { RecommendationService, ScanProgress } from '../../services/recommendation.service';
+import { MovieSnapshot, RecommendationService, ScanProgress } from '../../services/recommendation.service';
 import { TvdbService, TvdbScanProgress, TvdbCustomList } from '../../services/tvdb.service';
 import { Gap } from '../../models/recommendation.model';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -43,6 +43,8 @@ interface BrowseItem {
 interface GapGroup {
   name: string;
   gaps: Gap[];
+  total?: number;
+  eligible?: boolean;
   firstPosition?: number;
 }
 
@@ -59,6 +61,8 @@ const TV_SORT_HINTS: Record<TableSort, Record<SortDirection, string>> = {
 };
 
 interface GroupExclusion {
+  request?: object;
+  count?: number;
   name: string;
   ids: number[];
   excluded: boolean;
@@ -69,6 +73,7 @@ interface GroupExclusion {
 }
 
 interface CompletedScan {
+  movie?: MovieSnapshot;
   libraries: string[];
   gaps: Gap[];
   totalOwned: number;
@@ -233,6 +238,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get resultLibraries(): string[] {
+    if (this.movie) return this.movieLibraries;
     const names = new Set(this.allGaps.flatMap(gap => gap.libraries || []));
     // Keep zero-result libraries selectable when the scan has library attribution.
     if (this.mediaType === 'tv' && this.scanMode && names.size) {
@@ -251,6 +257,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   setResultView(view: ResultView): void {
     this.resultView = view;
+    if (this.movie) {
+      // Attach the intersection observer only after the first card page arrives.
+      this.moviePage = 0;
+      this.readMovies();
+    }
     try { localStorage.setItem(RESULT_VIEW_KEYS[this.mediaType], view); } catch { /* storage can be disabled */ }
   }
 
@@ -286,6 +297,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get visibleGroups(): GapGroup[] {
+    if (this.movie) return this.filteredGroups;
     const table = this.resultView === 'table';
     const groups = this.orderedGroups;
     const offset = table ? (this.tablePage - 1) * this.tablePageSize : 0;
@@ -324,12 +336,17 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   get hasMoreToRender(): boolean {
     if (this.resultView === 'table') return false;
+    if (this.movie) return this.moviePage > 0 && this.moviePage * CARD_BATCH_SIZE < this.resultEntryCount;
     this.visibleGroups;  // ensure the window (and _hasMore) is current
     return this._hasMore;
   }
 
   /** Reveal the next chunk of gap cards. */
   loadMore(): void {
+    if (this.movie) {
+      if (!this.fetchingMovies && this.hasMoreToRender) this.readMovies(true);
+      return;
+    }
     this.renderLimit += CARD_BATCH_SIZE;
   }
 
@@ -349,6 +366,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     return this.showExclusions ? this.exclusionTablePage : this.resultTablePage;
   }
   set tablePage(page: number) {
+    this.storeTablePage(page);
+    if (this.movie) this.readMovies();
+  }
+  private storeTablePage(page: number) {
     if (this.showExclusions) this.exclusionTablePage = page;
     else this.resultTablePage = page;
   }
@@ -494,6 +515,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private mediaChanged$ = new Subject<void>();
 
   private cancelResultRequests(resetTvLists = true): void {
+    this.useMovie();
+    this.groupExclusionSaving = false;
+    this.pendingIgnoreGap = null;
     this.pendingGroupExclusion = null;
     this._visibleRef = null;
     this.imdbRatings.reset();
@@ -534,7 +558,9 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.tmdbService.getGenres().pipe(catchError(() => of([] as TmdbGenre[]))).subscribe(g => {
       this.genres = g;
-      this.availableGenres = this.gapView.availableGenres(this.allGaps, this.genres);
+      this.availableGenres = this.movie
+        ? this.genres.filter(g => this.movieGenres.includes(g.id)).sort((a, b) => a.name.localeCompare(b.name))
+        : this.gapView.availableGenres(this.allGaps, this.genres);
     });
     this.captureSavedScanParam();
     this.loadContext(true);
@@ -836,7 +862,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       takeUntil(this.destroy$),
     ).subscribe(progress => {
       if (progress?.status === 'done') {
-        if (!this.hasCompletedScan || progress.completed_at !== this.lastCheckedAt) {
+        if (!this.hasCompletedScan || progress.completed_at !== this.lastCheckedAt
+            || (progress as ScanProgress).snapshotId !== this.completedScan?.movie?.snapshotId) {
           // Restored scans lack server identity. Keep downloader auto-routing off.
           this.downloaderLibraries = [];
           this.rememberScanProgress(progress, progress.libraries || []);
@@ -869,7 +896,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private rememberScanProgress(progress: ScanProgress | TvdbScanProgress, libraries: string[]): void {
     this.cacheCompletedScan(libraries, this.normalizeGaps(progress.gaps || []), progress.total_owned,
       progress.completed_at, this.mediaType === 'tv' || !!(progress as ScanProgress).rating_filter_complete,
-      progress.scan_warning);
+      progress.scan_warning, progress as MovieSnapshot);
   }
 
   /**
@@ -916,6 +943,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
         this.ratingFilterComplete = this.mediaType === 'tv' || !!resp.rating_filter_complete;
         this.downloaderLibraries = [];
         if (this.mediaType === 'tv') this.genreFilter = null;
+        this.useMovie(resp, id);
         this.allGaps = this.normalizeGaps(resp.gaps || []);
         this.totalOwned = resp.totalOwned || 0;
         this.applyFilter();
@@ -987,6 +1015,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private restoreCompletedScan(): void {
     const cached = this.completedScan;
     if (!cached) return;
+    this.useMovie(cached.movie);
     this.allGaps = cached.gaps;
     this.savedScanInfo = null;
     this.ratingFilterComplete = cached.ratingFilterComplete;
@@ -998,11 +1027,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private cacheCompletedScan(
     libraries: string[], gaps: Gap[], totalOwned: number, completedAt: string | null = null,
-    ratingFilterComplete = true, warning = '',
+    ratingFilterComplete = true, warning = '', movie?: MovieSnapshot,
   ): void {
     this.completedScans.set(this.scanContextKey(), {
       libraries: [...libraries], gaps, totalOwned, routingLibraries: [...this.downloaderLibraries],
-      completedAt, ratingFilterComplete, warning,
+      completedAt, ratingFilterComplete, warning, movie,
     });
   }
 
@@ -1116,7 +1145,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.stopPolling();
     this.pollSub = timer(0, this.mediaType === 'tv' ? 1500 : 1000).pipe(
       takeUntil(this.destroy$),
-      switchMap(() => this.mediaType === 'tv'
+      exhaustMap(() => this.mediaType === 'tv'
         ? this.tvdb.getScanProgress(this.tvProvider)
         : this.recommendationService.getScanProgress()),
     ).subscribe({
@@ -1262,10 +1291,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       request
         .pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
         next: (result) => {
+          this.useMovie(result);
           this.customTvLists = result.customLists;
           this.hasOfficialTvList = result.hasOfficialList;
           this.allGaps = this.normalizeGaps(result.gaps);
-          if (this.allGaps.length > 0 && this.allGaps.every(g => g.owned)) this.view = 'all';
+          if (result.allOwned || (this.allGaps.length > 0 && this.allGaps.every(g => g.owned))) this.view = 'all';
           this.applyFilter();
           this.loadingGaps = false;
         },
@@ -1287,9 +1317,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.activeSource,
       owned.slice(1)
     ).pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
-      next: (gaps) => {
-        this.allGaps = this.normalizeGaps(gaps);
-        if (this.allGaps.length > 0 && this.allGaps.every(g => g.owned)) this.view = 'all';
+      next: result => {
+        this.useMovie(result);
+        this.allGaps = this.normalizeGaps(result.gaps);
+        if (result.allOwned || (this.allGaps.length > 0 && this.allGaps.every(g => g.owned))) this.view = 'all';
         this.applyFilter();
         this.loadingGaps = false;
       },
@@ -1320,7 +1351,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           ? `https://www.themoviedb.org/tv/${g.tmdbId}`
           : g.slug ? `https://thetvdb.com/series/${g.slug}` : `https://thetvdb.com/dereferrer/series/${g.tvdbId}`,
         radarrEligible: false,
-        sonarrEligible: !!g.tvdbId || (this.tvProvider === 'tmdb' && !!g.tmdbId),
+        sonarrEligible: !g.orphan && (!!g.tvdbId || (this.tvProvider === 'tmdb' && !!g.tmdbId)),
         tmdbId: g.tmdbId,
         tvdbId: g.tvdbId,
         imdbId: g.imdbId,
@@ -1337,7 +1368,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       groupName: g.collectionName || this.i18n.translate('recommended.unknownCollection'),
       owned: !!g.owned,
       externalUrl: this.movieExternalUrl(g.tmdbId),
-      radarrEligible: !!g.tmdbId,
+      radarrEligible: !g.orphan && !!g.tmdbId,
+      imdbId: g.imdbId, imdbRating: g.imdbRating, imdbVotes: g.imdbVotes,
       sonarrEligible: false,
       tmdbRating: g.voteAverage ?? undefined,
       tmdbVotes: g.voteCount ?? undefined,
@@ -1373,7 +1405,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
    */
   onLinkProviderChange(): void {
     if (this.mediaType === 'movie') {
-      for (const gap of this.allGaps) gap.externalUrl = this.movieExternalUrl(gap.id);
+      const gaps = this.movie ? this.filteredGroups.flatMap(group => group.gaps) : this.allGaps;
+      for (const gap of gaps) gap.externalUrl = this.movieExternalUrl(gap.id);
     }
     this.preferencesService.save({ externalLinkProvider: this.externalLinkProvider })
       .subscribe({ next: () => {}, error: () => {} });
@@ -1382,6 +1415,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   /** Load the chosen sorting/filter source even when its card badges are hidden. */
   loadImdbRatings(retry = false): void {
     if (this.mediaType !== 'movie' || (!this.showImdbRatings && this.ratingSource !== 'imdb')) return;
+    if (this.movie) {
+      if (!this.imdbRatings.loading && (!this.imdbRatings.loaded || retry)) this.readMovies(false, true);
+      return;
+    }
     this.syncImdbResults();
     this.imdbRatings.load(this.allGaps, () => this.applyFilter(false), retry);
   }
@@ -1575,7 +1612,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   isIgnored(gap: Gap): boolean {
-    return this.ignoredIds.has(gap.id);
+    return this.movie ? this.showExclusions : this.ignoredIds.has(gap.id);
   }
 
   get ignoreConfirmationMessage(): string {
@@ -1591,6 +1628,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   toggleIgnore(gap: Gap, event: Event): void {
     event.stopPropagation();
     if (this.groupExclusionSaving || this.pendingGroupExclusion) return;
+    if (this.movie) return this.previewMovie(gap);
     if (this.ignoredIds.has(gap.id)) {
       const sharedLibraries = this.sharedRestoreLibraries([gap.id]);
       if (sharedLibraries.length || this.confirmationMode === 'always') {
@@ -1619,6 +1657,11 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   onIgnoreConfirm(): void {
     const gap = this.pendingIgnoreGap;
     this.pendingIgnoreGap = null;
+    if (gap && this.movie && this.pendingMovie) {
+      const request = this.pendingMovie;
+      this.pendingMovie = undefined;
+      return this.applyMovie(request);
+    }
     if (!gap || this.ignoredIds.has(gap.id)) return;
 
     this.ignoredIds.add(gap.id);
@@ -1680,6 +1723,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private requestGroupExclusion(group: GapGroup, event: Event, excluded: boolean): void {
     event.stopPropagation();
     if (this.groupExclusionSaving || this.pendingGroupExclusion || this.pendingIgnoreGap) return;
+    if (this.movie) return this.previewMovie(group);
     const candidates = this.fullGroupOf(group).gaps.filter(gap => excluded
       ? !gap.owned && !this.ignoredIds.has(gap.id)
       : this.ignoredIds.has(gap.id));
@@ -1712,7 +1756,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   get groupExclusionMessage(): string {
     const action = this.pendingGroupExclusion;
     if (!action) return '';
-    const count = action.ids.length;
+    const count = action.count ?? action.ids.length;
     let key = action.excluded
       ? (count === 1 ? 'recommended.confirmExcludeOneInGroup' : 'recommended.confirmExcludeInGroup')
       : (count === 1 ? 'recommended.confirmRestoreOneInGroup' : 'recommended.confirmRestoreInGroup');
@@ -1729,6 +1773,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     if (!action || this.groupExclusionSaving || action.context !== this.scanContextKey()
         || action.library !== this.resultLibrary) return;
 
+    if (action.request) return this.applyMovie(action.request);
     const ids = action.ids.filter(id => this.ignoredIds.has(id) !== action.excluded);
     if (!ids.length) return;
     if (ids.length !== action.ids.length) {
@@ -1763,6 +1808,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   collectionHasUnignoredGaps(group: GapGroup): boolean {
+    if (this.movie) return !!group.eligible;
     return this.fullGroupOf(group).gaps.some(g => !g.owned && !this.ignoredIds.has(g.id));
   }
 
@@ -1792,6 +1838,21 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   exportResults(format: ExportFormat): void {
+    if (this.movie) {
+      this.recommendationService.exportMovies({ ...this.movieQuery(), format }).pipe(
+        takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
+      ).subscribe({
+        next: blob => {
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(blob);
+          link.download = `gaps-export-${new Date().toISOString().slice(0, 10)}.${format}`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        },
+        error: () => { this.errorMessage = this.i18n.translate('recommended.collectionError'); },
+      });
+      return;
+    }
     const gaps = this.orderedGroups.flatMap(g => g.gaps);
     this.exportService.exportGaps(gaps, format).catch(() => {});
   }
@@ -1864,7 +1925,196 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     this.prefetchImages.clear();
   }
 
+  private movie?: MovieSnapshot;
+  private savedMovieId = '';
+  private movieLibraries: string[] = [];
+  private movieGenres: number[] = [];
+  private movieRequest?: Subscription;
+  private moviePage = 0;
+  private fetchingMovies = false;
+  private refreshingMovie = false;
+  private pendingMovie?: object;
+
+  get resultSize(): number {
+    return this.movie?.resultSize ?? this.allGaps.length;
+  }
+
+  private seriesOptionsLoaded = false;
+
+  private useMovie(snapshot?: MovieSnapshot, savedId = ''): void {
+    this.movieRequest?.unsubscribe();
+    this.seriesOptionsLoaded = false;
+    this.movie = snapshot?.snapshotId ? snapshot : undefined;
+    this.savedMovieId = savedId;
+    this.movieLibraries = [];
+    this.movieGenres = [];
+    this.pendingMovie = undefined;
+    this.moviePage = 0;
+    this.filteredGroups = [];
+    this.groupByName.clear();
+    this.resultEntryCount = 0;
+    this.imdbRatings.reset();
+  }
+
+  private movieQuery() {
+    const now = new Date();
+    return {
+      snapshotId: this.movie?.snapshotId, page: this.resultView === 'table' ? this.tablePage : 1,
+      display: this.resultView, view: this.view, excluded: this.showExclusions,
+      search: this.searchFilter, library: this.resultLibrary, future: this.showFuture,
+      today: now.toISOString().slice(0, 10), year: now.getFullYear(),
+      unknown: this.i18n.translate('recommended.unknownCollection'),
+      ...(this.mediaType === 'tv' ? {
+        seriesProvider: this.tvProvider, seriesYear: this.seriesYear, seriesGroup: this.seriesGroup,
+        options: !this.seriesOptionsLoaded,
+        seriesPrefix: this.tvProvider === 'tmdb'
+          ? this.i18n.translate('recommended.recommendedFrom', { title: '' }) : '',
+        unknown: this.i18n.translate(this.tvProvider === 'tmdb'
+          ? 'recommended.tmdbRecommendations' : 'recommended.unknownFranchise'),
+      } : {}),
+      outside: this.i18n.translate('discovery.exclusionsOutsideResults'),
+      ratingSource: this.ratingSource, genre: this.genreFilter, minRating: this.minRating,
+      minVotes: this.minVoteCount, sort: this.sortBy, direction: this.sortDirection,
+      imdb: this.imdbRatings.loaded,
+    };
+  }
+
+  private readMovies(append = false, ratings = false): void {
+    this.movieRequest?.unsubscribe();
+    this.fetchingMovies = true;
+    const query = this.movieQuery();
+    if (append) query.page = this.moviePage + 1;
+    if (ratings) {
+      query.imdb = true;
+      this.imdbRatings.loading = true;
+      this.imdbRatings.error = '';
+    }
+    this.movieRequest = this.recommendationService.moviePage(query).pipe(
+      takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
+      finalize(() => {
+        this.fetchingMovies = false;
+        this.imdbRatings.loading = false;
+      }),
+    ).subscribe({
+      next: result => {
+        this.refreshingMovie = false;
+        this.movieLibraries = result.libraries;
+        this.movieGenres = result.genres;
+        if (result.seriesGroups && result.seriesYears) {
+          this.seriesOptionsLoaded = true;
+          this.seriesGroups = result.seriesGroups.sort((a, b) => a.localeCompare(b));
+          this.seriesYears = result.seriesYears;
+          if (!this.seriesYears.includes(this.seriesYear)) this.seriesYear = '';
+          if (!this.seriesGroups.includes(this.seriesGroup)) this.seriesGroup = '';
+          if (query.seriesYear !== this.seriesYear || query.seriesGroup !== this.seriesGroup) {
+            this.readMovies();
+            return;
+          }
+        }
+        if (this.resultLibrary && !result.libraries.includes(this.resultLibrary)) {
+          this.resultLibrary = '';
+          this.readMovies();
+          return;
+        }
+        if (ratings) this.imdbRatings.loaded = true;
+        this.availableGenres = this.genres.filter(g => result.genres.includes(g.id))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        this.missingCount = result.missingCount;
+        this.ownedCount = result.ownedCount;
+        this.tvResultCount = result.ownedCount + result.missingCount;
+        this.exclusionCount = result.exclusionCount;
+        this.ratingHiddenCount = result.ratingHiddenCount;
+        this.resultEntryCount = result.resultEntryCount;
+        this.moviePage = result.page;
+        if (query.display === 'table') this.storeTablePage(result.page);
+        const groups = append && result.page === query.page ? [...this.filteredGroups] : [];
+        if (!groups.length) this.missingCountsByGroup.clear();
+        for (const raw of result.groups) {
+          this.missingCountsByGroup.set(raw.name, raw.missing);
+          const gaps = this.normalizeGaps(raw.gaps);
+          if (this.mediaType === 'tv') for (const gap of gaps) gap.groupName = raw.name;
+          const last = groups[groups.length - 1];
+          if (query.display === 'cards' && last?.name === raw.name) last.gaps.push(...gaps);
+          else groups.push({ ...raw, gaps, firstPosition: groups.length });
+        }
+        this.filteredGroups = groups;
+        this.groupByName = new Map(groups.map(g => [g.name, g]));
+        this.loadDownloaderStatusForResults();
+        if (!query.imdb && !this.imdbRatings.error) this.loadImdbRatings();
+      },
+      error: err => {
+        if (err.status === 409 && !this.refreshingMovie) {
+          this.refreshingMovie = true;
+          const saved = this.savedMovieId;
+          this.useMovie();
+          if (saved) this.loadSavedScan(saved);
+          else if (this.selectedItem) this.fetchGapsForSelectedItem();
+          else {
+            this.completedScans.delete(this.scanContextKey());
+            this.loadCompletedResults();
+          }
+        } else if (ratings) {
+          this.imdbRatings.error = 'Could not load IMDb ratings. You can still open titles on IMDb.';
+        } else this.errorMessage = this.i18n.translate('recommended.collectionError');
+      },
+    });
+  }
+
+  private previewMovie(target: Gap | GapGroup): void {
+    if (this.fetchingMovies || this.pendingIgnoreGap) return;
+    const single = 'id' in target;
+    const query = { ...this.movieQuery(), ...(single ? { id: target.id } : { group: target.name }) };
+    this.groupExclusionSaving = true;
+    this.recommendationService.movieAction({ ...query, action: 'preview' }).pipe(
+      takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
+    ).subscribe({
+      next: preview => {
+        this.groupExclusionSaving = false;
+        const request = { ...query, signature: preview.signature, action: 'apply' };
+        const automatic = !preview.shared.length && (this.confirmationMode === 'off'
+          || (single && query.excluded && this.confirmationMode !== 'always'));
+        if (automatic) this.applyMovie(request);
+        else if (single && !query.excluded) {
+          this.pendingMovie = request;
+          this.pendingIgnoreGap = target;
+        } else {
+          this.pendingGroupExclusion = {
+            ids: [], name: single ? target.name : this.groupDisplayName(target.name),
+            count: preview.count, request, context: this.scanContextKey(), library: query.library,
+            excluded: !query.excluded, individualRestore: single,
+            sharedLibraries: query.excluded ? preview.shared : [],
+          };
+        }
+      },
+      error: () => this.movieActionFailed(),
+    });
+  }
+
+  private movieActionFailed(): void {
+    this.groupExclusionSaving = false;
+    this.errorMessage = this.i18n.translate('recommended.groupExclusionFailed');
+    this.applyFilter(false);
+  }
+
+  private applyMovie(request: object): void {
+    this.groupExclusionSaving = true;
+    this.recommendationService.movieAction(request).pipe(
+      takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
+    ).subscribe({
+      next: () => {
+        this.groupExclusionSaving = false;
+        this.applyFilter(false);
+      },
+      error: () => this.movieActionFailed(),
+    });
+  }
+
   applyFilter(resetPage = true): void {
+    if (this.movie) {
+      if (resetPage) this.storeTablePage(1);
+      this.readMovies();
+      return;
+    }
     this.syncImdbResults();
     if (this.resultLibrary && !this.resultLibraries.includes(this.resultLibrary)) this.resultLibrary = '';
     const isTv = this.mediaType === 'tv';

@@ -1,7 +1,7 @@
 import { ExportService } from '../../services/export.service';
 import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
 import { CompletenessStatus, TvCompletenessService } from '../../services/tv-completeness.service';
 import { TvCompletenessComponent } from './tv-completeness.component';
@@ -39,7 +39,7 @@ describe('TV completeness', () => {
 
   beforeEach(() => {
     localStorage.removeItem(includeSpecialsKey);
-    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion']);
+    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion', 'details', 'seasonBatch']);
     service.status.and.returnValue(of(status));
     TestBed.configureTestingModule({
       imports: [TvCompletenessComponent],
@@ -52,6 +52,84 @@ describe('TV completeness', () => {
       ],
     });
   });
+
+  it('batches expansion and cancels outstanding batches when collapsed', () => {
+    const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
+    component.server = { source: 'jellyfin', server: 'Test' } as any;
+    const rows = Array.from({ length: 50 }, (_, i) => ({
+      ...status.result!.shows[0], position: i + 1, tmdbId: i + 1, seasons: [],
+    }));
+    const first = new Subject<any>();
+    service.seasonBatch.and.returnValue(first);
+    component.togglePageShows(rows);
+    expect(service.seasonBatch.calls.count()).toBe(1);
+    expect(service.seasonBatch.calls.first().args[1]['details']).toBe('1,2,3,4,5,6,7,8,9,10');
+    component.togglePageShows(rows);
+    first.next({ details: { '1': status.result!.shows[0].seasons } });
+    first.complete();
+    expect(rows[0].seasons.length).toBe(0);
+    expect(service.seasonBatch.calls.count()).toBe(1);
+    const details = Object.fromEntries(rows.map(row => [row.position, status.result!.shows[0].seasons]));
+    service.seasonBatch.and.returnValue(of({ details }));
+    component.togglePageShows(rows);
+    expect(service.seasonBatch.calls.count()).toBe(6);
+    expect(rows[49].seasons.length).toBe(3);
+    expect(service.details).not.toHaveBeenCalled();
+  });
+
+  it('reads a page and loads only expanded episode details', fakeAsync(() => {
+    const row = { ...status.result!.shows[0], position: 1, seasons: [] as any[] };
+    const window = {
+      snapshotId: 'generation', shows: [row], years: [2020], excludedYears: [],
+      exclusionCount: 0, exclusionLibraries: [], issueCount: 0,
+      counts: { missing: 90, owned: 100, all: 190 }, total: 70, page: 1,
+    };
+    service.status.and.returnValue(of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    expect(component.visibleCount).toBe(70);
+    expect(component.episodeCounts.missing).toBe(90);
+    expect(service.details).not.toHaveBeenCalled();
+    const season = status.result!.shows[0].seasons[2];
+    service.details.and.returnValues(
+      of({ seasons: [{ ...season, episodes: [], visible: 1, total: 2 }], episodes: [], details: [] }),
+      of({ seasons: [], episodes: [season.episodes[1]], details: [] }));
+    const key = row.tmdbId + '/' + row.library;
+    component.toggleShow(key);
+    expect(component.seasonRows(row)[0].count).toBe(1);
+    component.toggleSeason(key, season.number);
+    expect(row.seasons[0].episodes[0].name).toBe('Aired Episode');
+    component.toggleShow(key);
+    expect(row.seasons.length).toBe(0);
+    component.page = 2;
+    expect(service.status.calls.mostRecent().args[1]?.['page']).toBe(2);
+    fixture.destroy();
+  }));
+
+  it('clamps the server page, retries an expired snapshot and discards a late filter', fakeAsync(() => {
+    const window = {
+      snapshotId: 'old', shows: [], years: [], excludedYears: [], exclusionCount: 0,
+      exclusionLibraries: [], issueCount: 0, counts: { missing: 0, owned: 0, all: 0 }, total: 0, page: 1,
+    };
+    const late = new Subject<CompletenessStatus>();
+    service.status.and.returnValues(of({ ...status, window }), late, throwError(() => ({ status: 409 })),
+      of({ ...status, window: { ...window, snapshotId: 'new' } }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.query = 'first';
+    component.page = 1;
+    component.query = 'second';
+    component.page = 3;
+    late.next({ ...status, window });
+    expect(component.page).toBe(1);
+    expect(component.status?.window?.snapshotId).toBe('new');
+    expect(service.status.calls.mostRecent().args[1]?.['snapshotId']).toBeUndefined();
+    fixture.destroy();
+  }));
 
   it('sorts series globally and exports the filtered episodes even when collapsed', async () => {
     const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;

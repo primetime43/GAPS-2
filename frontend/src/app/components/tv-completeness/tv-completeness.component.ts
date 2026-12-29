@@ -4,7 +4,7 @@ import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { exhaustMap, takeWhile, timer } from 'rxjs';
+import { Subscription, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, timer } from 'rxjs';
 import { I18nService } from '../../services/i18n.service';
 import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -17,7 +17,7 @@ import { ResultPaginationComponent } from '../result-pagination/result-paginatio
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
-  CompletenessStatus, EpisodeExclusion, IncompleteShow, TvCompletenessService,
+  CompletenessStatus, EpisodeExclusion, EpisodeQuery, EpisodeSeason, IncompleteShow, TvCompletenessService,
 } from '../../services/tv-completeness.service';
 
 const EPISODE_VIEWS = ['all', 'owned', 'missing'] as const;
@@ -53,11 +53,137 @@ export class TvCompletenessComponent implements OnInit {
   readonly resultOptions = { year: '', sort: 'default', descending: false };
   readonly exclusionOptions = { ...this.resultOptions };
 
+  private reading?: Subscription;
+  private details = new Subscription();
+  private loadingPage = false;
+
+  private parameters(pinned = true): EpisodeQuery {
+    const current = this.status?.window;
+    return {
+      ...(pinned && current ? { snapshotId: current.snapshotId } : {}),
+      page: this.display === 'cards' ? 1 : this.page,
+      display: this.display, excluded: this.showExclusions, view: this.episodeView,
+      sort: this.options.sort, descending: this.options.descending,
+      year: this.resultOptions.year, library: this.library, specials: this.includeSpecials,
+      search: this.query, exyear: this.exclusionOptions.year, exlibrary: this.exclusionLibrary,
+      exspecials: this.includeExcludedSpecials, exsearch: this.exclusionQuery,
+    };
+  }
+
+  private readPage(append = false, retry = false): void {
+    const previous = this.status?.window;
+    if (!this.server || !previous || this.saving || (append && this.loadingPage)) return;
+    this.reading?.unsubscribe();
+    const params = this.parameters(!retry);
+    if (append) params['page'] = previous.page + 1;
+    this.loadingPage = true;
+    this.reading = this.completeness.status(this.server.source, params).pipe(
+      takeUntilDestroyed(this.destroyRef), finalize(() => this.loadingPage = false),
+    ).subscribe({
+      next: status => {
+        if (append && status.window?.snapshotId === previous.snapshotId && status.window.page === previous.page + 1) {
+          status.window.shows = [...previous.shows, ...status.window.shows];
+        }
+        this.applyStatus(status);
+      },
+      error: error => {
+        if (error.status === 409 && !retry) this.readPage(false, true);
+        else this.reportError(error);
+      },
+    });
+  }
+
+  private detailError(error: { status?: number; error?: { error?: string } }): void {
+    if (error.status === 409) this.readPage(false, true);
+    else this.error = error.error?.error || this.i18n.translate('tvCompleteness.exportFailed');
+  }
+
+  loadIssues(event: Event): void {
+    const result = this.status?.result;
+    if (!this.server || !this.status?.window || !result || result.uncheckedDetails?.length ||
+        !(event.target as HTMLDetailsElement).open) return;
+    this.details.add(this.completeness.details(this.server.source, { ...this.parameters(), issues: true })
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: data => result.uncheckedDetails = data.details,
+        error: err => this.detailError(err),
+      }));
+  }
+
+  private batchReading?: Subscription;
+
+  private loadExpanded(shows: EpisodeTableShow[]): void {
+    this.batchReading?.unsubscribe();
+    const expanded = this.expansion;
+    const pending = shows.filter(show => show.position && expanded.has(show.tmdbId + '/' + show.library));
+    if (!this.server || !pending.length) return;
+    if (pending.length === 1) return this.loadSeasons(pending[0]);
+    const source = this.server.source;
+    const params = this.parameters();
+    const batches: EpisodeTableShow[][] = [];
+    for (let i = 0; i < pending.length; i += 10) batches.push(pending.slice(i, i + 10));
+    // Keep at most one batch in flight. Changing pages or collapsing cancels the queue.
+    this.batchReading = from(batches).pipe(
+      concatMap(batch => this.completeness.seasonBatch(source, {
+        ...params, details: batch.map(show => show.position).join(','),
+      }).pipe(map(data => ({ batch, data })))),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: ({ batch, data }) => {
+        for (const show of batch) {
+          const key = show.tmdbId + '/' + show.library;
+          if (!expanded.has(key)) continue;
+          const seasons = data.details?.[String(show.position)];
+          if (seasons) this.applySeasons(show, seasons, expanded.get(key)!);
+          else this.loadSeasons(show); // Older paged server.
+        }
+      },
+      error: err => this.detailError(err),
+    });
+    this.details.add(this.batchReading);
+  }
+
+  private applySeasons(show: EpisodeTableShow, seasons: EpisodeSeason[], expanded: Set<number>): void {
+    show.seasons = seasons;
+    for (const season of seasons) {
+      if (expanded.has(season.number) && season.visible) this.loadEpisodes(show, season);
+    }
+  }
+
+  private loadSeasons(show: EpisodeTableShow): void {
+    if (!this.server || !show.position) return;
+    const key = show.tmdbId + '/' + show.library;
+    const expanded = this.expansion;
+    this.details.add(this.completeness.details(this.server.source, { ...this.parameters(), detail: show.position })
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: data => {
+          const open = expanded.get(key);
+          if (open) this.applySeasons(show, data.seasons, open);
+        },
+        error: err => this.detailError(err),
+      }));
+  }
+
+  private loadEpisodes(show: EpisodeTableShow, season: EpisodeSeason): void {
+    if (!this.server || !show.position) return;
+    const key = show.tmdbId + '/' + show.library;
+    const expanded = this.expansion;
+    this.details.add(this.completeness.details(this.server.source, {
+      ...this.parameters(), detail: show.position, season: season.number,
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: data => {
+        if (expanded.get(key)?.has(season.number)) season.episodes = data.episodes;
+      },
+      error: err => this.detailError(err),
+    }));
+  }
+
   get options() {
     return this.showExclusions ? this.exclusionOptions : this.resultOptions;
   }
 
   get years(): number[] {
+    const window = this.status?.window;
+    if (window) return this.showExclusions ? window.excludedYears : window.years;
     const shows = this.showExclusions ? this.excludedShows : this.status?.result?.shows ?? [];
     return [...new Set(shows.map(show => show.year).filter((year): year is number => year != null))].sort((a, b) => b - a);
   }
@@ -95,6 +221,21 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   async exportResults(format: ExportFormat): Promise<void> {
+    if (this.status?.window && this.server) {
+      const prefix = this.showExclusions ? 'episode-exclusions' : 'episodes';
+      this.completeness.export(this.server.source, { ...this.parameters(), format })
+        .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+          next: blob => {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.${format}`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          },
+          error: err => this.detailError(err),
+        });
+      return;
+    }
     const rows: ExportRow[] = [];
     for (const show of this.showExclusions ? this.visibleExclusions : this.visibleShows) {
       const base = { Show: show.name, Year: show.year ?? '', Library: show.library, TMDB: show.tmdbId };
@@ -130,6 +271,7 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   loadMoreCards(): void {
+    if (this.status?.window) return this.readPage(true);
     if (this.showExclusions) this.exclusionsCardLimit += CARD_BATCH_SIZE;
     else this.resultsCardLimit += CARD_BATCH_SIZE;
   }
@@ -146,6 +288,7 @@ export class TvCompletenessComponent implements OnInit {
     }
     if (this.showExclusions) this.exclusionsPage = page;
     else this.resultsPage = page;
+    this.readPage();
   }
   readonly pageSize = 50;
   includeSpecials = this.loadIncludeSpecials();
@@ -194,10 +337,11 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   get visibleCount(): number {
-    return this.visibleShows.length;
+    return this.status?.window?.total ?? this.visibleShows.length;
   }
 
   get visibleShows(): EpisodeTableShow[] {
+    if (this.status?.window) return this.status.window.shows;
     const shows = this.sorted(this.filteredShows, this.resultOptions);
     if (this.episodeView !== 'owned' || !this.status?.result?.includesOwnedEpisodes) return shows;
     return shows.filter(show => show.seasons.some(season => season.episodes.length > season.missingCount));
@@ -217,10 +361,12 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   get exclusionLibraries(): string[] {
+    if (this.status?.window) return this.status.window.exclusionLibraries;
     return [...new Set(this.excludedShows.flatMap(show => this.exclusionSources(show.library)))].sort();
   }
 
   get visibleExclusions(): EpisodeTableShow[] {
+    if (this.status?.window) return this.status.window.shows;
     const query = this.exclusionQuery.trim().toLowerCase();
     return this.sorted(this.excludedShows.flatMap(show => {
       if (this.exclusionOptions.year && String(show.year) !== this.exclusionOptions.year) return [];
@@ -240,6 +386,7 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   get episodeCounts(): Record<EpisodeView, number> {
+    if (this.status?.window) return this.status.window.counts;
     let owned = 0;
     let missing = 0;
     for (const show of this.filteredShows) {
@@ -261,12 +408,13 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   setIncludeSpecials(include: boolean): void {
-    this.page = 1;
     if (this.showExclusions) {
       this.includeExcludedSpecials = include;
+      this.page = 1;
       return;
     }
     this.includeSpecials = include;
+    this.page = 1;
     try { localStorage.setItem(INCLUDE_SPECIALS_KEY, String(include)); } catch { /* storage can be disabled */ }
   }
 
@@ -281,6 +429,7 @@ export class TvCompletenessComponent implements OnInit {
     }
     this.episodeView = view;
     this.showExclusions = false;
+    this.readPage();
   }
 
   goToPage(page: number, anchor: HTMLElement): void {
@@ -291,6 +440,7 @@ export class TvCompletenessComponent implements OnInit {
 
   displayExclusions(show: boolean): void {
     this.showExclusions = show;
+    this.readPage();
   }
 
   display = this.readDisplay();
@@ -302,45 +452,63 @@ export class TvCompletenessComponent implements OnInit {
 
   setDisplay(mode: string): void {
     this.display = mode;
+    this.readPage();
     try { localStorage.setItem('gaps-episodes-display', mode); } catch { /* Optional preference. */ }
   }
 
   hasExpandableShows(shows: EpisodeTableShow[]): boolean {
-    return shows.some(show => !this.showExclusions || show.seasons.length > 0);
+    return shows.some(show => !this.showExclusions || show.affectedSeasonCount > 0);
   }
 
   anyShowOpen(shows: EpisodeTableShow[]): boolean {
-    return shows.some(show => (!this.showExclusions || show.seasons.length > 0)
+    return shows.some(show => (!this.showExclusions || show.affectedSeasonCount > 0)
       && this.expansion.has(show.tmdbId + '/' + show.library));
   }
 
   togglePageShows(shows: EpisodeTableShow[]): void {
     const collapse = this.anyShowOpen(shows);
     for (const show of shows) {
-      if (this.showExclusions && !show.seasons.length) continue;
+      if (this.showExclusions && !show.affectedSeasonCount) continue;
       const key = show.tmdbId + '/' + show.library;
-      if (collapse) this.expansion.delete(key);
-      else this.expansion.set(key, new Set());
+      if (collapse) {
+        this.expansion.delete(key);
+        if (show.position) show.seasons = [];
+      } else {
+        this.expansion.set(key, new Set());
+      }
     }
+    this.loadExpanded(shows);
   }
 
   toggleShow(key: string): void {
-    if (!this.expansion.delete(key)) this.expansion.set(key, new Set());
+    const show = this.status?.window?.shows.find(s => s.tmdbId + '/' + s.library === key);
+    if (!this.expansion.delete(key)) {
+      this.expansion.set(key, new Set());
+      if (show) this.loadSeasons(show);
+    } else if (show) show.seasons = [];
   }
 
   toggleSeason(key: string, number: number): void {
     const seasons = this.expansion.get(key);
-    if (seasons && !seasons.delete(number)) seasons.add(number);
+    if (!seasons) return;
+    const show = this.status?.window?.shows.find(s => s.tmdbId + '/' + s.library === key);
+    const season = show?.seasons.find(s => s.number === number);
+    if (!seasons.delete(number)) {
+      seasons.add(number);
+      if (show && season) this.loadEpisodes(show, season);
+    } else if (season) season.episodes = [];
   }
 
   seasonRows(show: IncompleteShow) {
-    if (this.showExclusions) return show.seasons.map(season => ({ season, episodes: season.episodes }));
+    if (show.position || this.showExclusions) return show.seasons.map(season => ({
+      season, episodes: season.episodes, count: season.visible ?? season.episodes.length,
+    }));
     const all = this.episodeView === 'all' || !this.status?.result?.includesOwnedEpisodes;
     const owned = this.episodeView === 'owned';
     return show.seasons.map(season => ({
       season,
       episodes: all ? season.episodes : season.episodes.filter(episode => !!episode.owned === owned),
-    })).filter(row => row.episodes.length > 0);
+    })).filter(row => row.episodes.length > 0).map(row => ({ ...row, count: row.episodes.length }));
   }
 
   scan(): void {
@@ -365,15 +533,17 @@ export class TvCompletenessComponent implements OnInit {
     this.saveExclusion({ tmdbId: show.tmdbId, name: show.name, season, episode }, true);
   }
 
+  private pendingSnapshot?: string;
   pendingAction: { exclusion: EpisodeExclusion; exclude: boolean; message: string } | null = null;
 
   saveExclusion(exclusion: EpisodeExclusion, exclude: boolean): void {
-    if (!this.server || this.saving || this.scanning || this.pendingAction) return;
+    if (!this.server || this.saving || this.loadingPage || this.scanning || this.pendingAction) return;
     const { tmdbId, season, episode } = exclusion;
-    const libraryNames = exclude
+    const grouped = this.status?.window?.shows.find(s => s.tmdbId === tmdbId);
+    const libraryNames = grouped?.shared ?? (exclude
       ? (this.status?.result?.shows ?? []).filter(show => show.tmdbId === tmdbId).map(show => show.library)
       : this.exclusionSources(this.status?.exclusions.find(rule =>
-        rule.tmdbId === tmdbId && rule.season === season && rule.episode === episode)?.library);
+        rule.tmdbId === tmdbId && rule.season === season && rule.episode === episode)?.library));
     const libraries = [...new Set(libraryNames.filter(Boolean))].sort();
     if (libraries.length > 1 || confirmationMode('episodes') !== 'off') {
       const scope = season == null ? '' : episode == null
@@ -383,6 +553,7 @@ export class TvCompletenessComponent implements OnInit {
       if (libraries.length > 1) {
         message += ' ' + this.i18n.translate('confirmations.sharedLibraries', { libraries: libraries.join(', ') });
       }
+      this.pendingSnapshot = this.status?.window?.snapshotId;
       this.pendingAction = { exclusion, exclude, message };
       return;
     }
@@ -393,6 +564,10 @@ export class TvCompletenessComponent implements OnInit {
   confirmAction(): void {
     const action = this.pendingAction;
     this.pendingAction = null;
+    if (action && this.pendingSnapshot !== this.status?.window?.snapshotId) {
+      this.readPage(false, true);
+      return;
+    }
     if (action) this.applyExclusion(action.exclusion, action.exclude);
   }
 
@@ -400,32 +575,58 @@ export class TvCompletenessComponent implements OnInit {
     if (!this.server || this.saving || this.scanning) return;
     this.saving = true;
     this.error = '';
-    this.completeness.setExclusion(this.server.source, exclusion, exclude)
-      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.reading?.unsubscribe();
+    const request = this.parameters();
+    const update = this.status?.window
+      ? this.completeness.setExclusion(this.server.source, exclusion, exclude, request)
+      : this.completeness.setExclusion(this.server.source, exclusion, exclude);
+    update.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: status => {
+          const changed = JSON.stringify(request) !== JSON.stringify(this.parameters());
           this.applyStatus(status);
+          if (changed) this.readPage();
           if (status.scanning && this.server) this.watchStatus(this.server);
         },
-        error: error => this.reportError(error),
+        error: error => {
+          this.reportError(error);
+          if (error.status === 409) this.readPage(false, true);
+        },
       });
   }
 
   private watchStatus(server: ActiveServer): void {
     timer(0, 2000).pipe(
-      exhaustMap(() => this.completeness.status(server.source)),
-      takeWhile(status => status.scanning, true),
+      exhaustMap(() => {
+        const params = this.parameters(false);
+        return this.completeness.status(server.source, params).pipe(
+          retry({ count: 1, delay: error => {
+            if (error.status === 409) return timer(0);
+            throw error;
+          } }),
+          map(status => ({ status, params })),
+        );
+      }),
+      takeWhile(({ status }) => status.scanning, true),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: status => {
+      next: ({ status, params }) => {
+        if (status.window && status.scanning && this.status?.window?.snapshotId === status.window.snapshotId) {
+          this.scanning = true;
+          this.status = { ...this.status, progress: status.progress, scanning: true };
+          this.loading = false;
+          return;
+        }
         if (!this.selectionInitialized) {
           const available = [...new Set(this.libraries.map(library => library.title))];
           const draft = this.scanLibraries.read('episodes', server.source, server.server);
           this.selected = (draft ?? status.result?.libraries ?? available).filter(name => available.includes(name));
           this.selectionInitialized = true;
         }
-        this.applyStatus(status);
-        if (status.scanning) return;
         if (this.library && !status.result?.libraries.includes(this.library)) this.library = '';
+        const changed = JSON.stringify(params) !== JSON.stringify(this.parameters(false));
+        this.reading?.unsubscribe();
+        this.applyStatus(status);
+        if (changed) this.readPage();
       },
       error: error => this.reportError(error),
     });
@@ -436,6 +637,20 @@ export class TvCompletenessComponent implements OnInit {
     this.scanning = status.scanning;
     this.loading = false;
     this.saving = false;
+    this.details.unsubscribe();
+    this.details = new Subscription();
+    const window = status.window;
+    if (window) {
+      if (!window.years.map(String).includes(this.resultOptions.year)) this.resultOptions.year = '';
+      if (!window.excludedYears.map(String).includes(this.exclusionOptions.year)) this.exclusionOptions.year = '';
+      if (!window.exclusionLibraries.includes(this.exclusionLibrary)) this.exclusionLibrary = '';
+      if (this.display === 'table') {
+        if (this.showExclusions) this.exclusionsPage = window.page;
+        else this.resultsPage = window.page;
+      }
+      this.loadExpanded(window.shows);
+      return;
+    }
     this.buildExclusions(status.exclusions);
     if (!status.result?.shows.some(show => String(show.year) === this.resultOptions.year)) this.resultOptions.year = '';
     if (!this.excludedShows.some(show => String(show.year) === this.exclusionOptions.year)) this.exclusionOptions.year = '';

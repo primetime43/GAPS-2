@@ -196,6 +196,10 @@ class TvCompletenessTests(unittest.TestCase):
         self.service = TvCompletenessService(self.tmdb)
         self.scope = server_scope('jellyfin', self.active)
         self.saved = {}
+        # The scoped episode rule view shares the configuration cache directly.
+        # Isolate it as well as the mocked history and result sidecars below.
+        self.enterContext(patch.multiple(config_store, _cache={}, _episode_views={},
+                                         _encrypt_and_write=Mock()))
         for method, effect in [('get', self.saved.get), ('put', self.saved.__setitem__)]:
             patcher = patch(f'app.services.tv_completeness.config_store.{method}', side_effect=effect)
             patcher.start()

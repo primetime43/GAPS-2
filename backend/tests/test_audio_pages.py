@@ -1,0 +1,359 @@
+import csv
+import io
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from flask import Flask
+
+from app.blueprints.audio_analysis import audio_analysis_bp
+from app.services import audio_analysis, audio_pages, audio_store
+
+
+def movie(i, groups=('saga',), **changes):
+    item = dict(id=str(i), library='A', title=f'Film {i:04}', year=2000 + i % 20, posterUrl=None,
+                collections=[dict(id=k, name=k) for k in groups], languages=['en'], status='issues',
+                unknown=None, missingPreferred=True, missing=['fr'], belowMinimum=True)
+    return dict(item, **changes)
+
+
+class MoviePagesTest(unittest.TestCase):
+    def setUp(self):
+        app = Flask(__name__)
+        app.register_blueprint(audio_analysis_bp, url_prefix='/')
+        self.client = app.test_client()
+        self.enterContext(patch('app.blueprints.audio_analysis._connection', return_value=('plex', {}, 'scope')))
+        self.service = app.audio_analysis_service = audio_analysis.AudioAnalysisService(app)
+        self.profile = dict(scope='scope', id='p', schedule=None, exclusions={})
+        self.service._profiles = lambda: {'p': self.profile}
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(audio_store, '_path', return_value=tmp + '/audio.db'))
+        self.addCleanup(audio_pages.projection.cache_clear)
+        self.filters = dict(library='', query='', available='', missing='', missingPreferred=False,
+                            monolingual=False, multilingualWithoutPreferred=False, languageCount=None,
+                            unknown=False, inconsistent=False, grouped=False, view='matching')
+        self.query = dict(filters=self.filters, sort='title', direction='asc', display='table',
+                          excluded=False, page=1)
+
+    def publish(self, items, warning=False, kind='movie'):
+        with audio_store.build('scope', 'p') as snap:
+            snap.append([(row, json.dumps(row)) for row in items])
+            snap.finish(dict(settings=dict(kind=kind, minimum=1, multilingual=True), codes=['en', 'fr'],
+                             collectionWarning=warning))
+            self.profile['snapshot'] = snap.run
+        self.query['snapshotId'] = audio_pages.generation(self.profile)
+
+    def page(self, **args):
+        response = self.client.post('/p/movies', json=dict(self.query, **args))
+        self.assertEqual(response.status_code, 200, response.data[:200])
+        return response.json
+
+    def test_french_and_english_title_order_across_page_boundaries(self):
+        punctuation = ['A Film', 'A_Film', 'A-Film', 'A.Film', "A'Film"]
+        accented = ['Ecole', 'École', 'Ècole', 'Êcole', 'Ëcole', 'Oeuvre', 'Œuvre', 'Ours', 'Zorro']
+        mixed = punctuation[:3] + ['A…Film'] + punctuation[3:] + accented
+        for titles in (punctuation, mixed):
+            expected = ['0'] * 48 + titles
+            self.publish([movie(i, (), title=t) for i, t in enumerate(reversed(expected))])
+            for direction in ('asc', 'desc'):
+                actual = [g['title'] for p in (1, 2)
+                          for g in self.page(direction=direction, page=p)['groups']]
+                self.assertEqual(actual, expected if direction == 'asc' else expected[::-1])
+        self.assertEqual(audio_pages.sort_key('École'), audio_pages.sort_key('E\u0301cole'))
+        self.assertEqual(audio_pages.sort_key('\ufeff=42'), audio_pages.sort_key('=42'))
+
+    def episodes(self, **args):
+        response = self.client.post('/p/episodes', json=dict(self.query, **args))
+        self.assertEqual(response.status_code, 200, response.data[:200])
+        return response.json
+
+    def test_series_diagnostics_and_bounded_seasons(self):
+        rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
+                      seriesWebUrl='show', seasonWebUrl='specials') for i in range(125)]
+        rows[0].update(status='compliant', languages=['fr'])
+        self.publish(rows, kind='tv')
+        self.assertEqual(self.client.get('/p?paged=true').json['result']['rows'], [])
+        with self.client.get('/p') as response:
+            self.assertEqual(len(response.json['result']['rows']), 125)
+        self.filters.update(grouped=True, query='0000')
+        group = self.episodes()['groups'][0]
+        self.assertEqual((group['shown'], group['count'], group['status']), (1, 125, 'issues'))
+        self.assertTrue(group['inconsistent'])
+        self.assertEqual(group['webUrl'], 'show')
+        self.assertEqual(group['seasons'][0], dict(key='show/s/season/0', number=0, status='issues',
+                                                   webUrl='specials', count=1, rows=[]))
+        self.filters.update(view='all')
+        page = self.episodes(group=group['key'], season=0)
+        self.assertEqual([r['episode'] for r in page['rows']], list(range(1, 61)))
+        self.assertEqual(len(self.episodes(group=group['key'], season=0, offset=120)['rows']), 5)
+        self.assertEqual(self.client.post('/p/movies', json=self.query).status_code, 400)
+
+    def test_tv_rules_and_missing_episode_numbers(self):
+        self.profile['exclusions'] = {'show/s/season/unknown': 'Saga', 'item/1': 'First', 'show/z': 'Lost'}
+        self.publish([movie(i, (), seriesId='s', seriesTitle='Saga', season=None, episode=None)
+                      for i in range(2)], kind='tv')
+        self.filters['grouped'] = True
+        self.assertEqual(self.episodes()['total'], 0)
+        page = self.episodes(excluded=True)
+        lost, group = page['groups']
+        self.assertEqual(lost['unavailable']['scope'], 'show')
+        self.assertEqual((group['excludedEpisodes'], group['excludedSeasons']), (1, 1))
+        rows = self.episodes(excluded=True, group=group['key'], season=None)['rows']
+        self.assertEqual([r['scope'] for r in rows[1]['rules']], ['episode', 'season'])
+        self.assertEqual(page['scopes']['show/s/season/unknown']['count'], 2)
+
+    def test_tv_deep_pages_and_series_search_in_flat_mode(self):
+        self.publish([movie(i, (), seriesId=str(i), seriesTitle='Saga', season=1, episode=1)
+                      for i in range(125)], kind='tv')
+        self.filters['query'] = 'SAGA'
+        self.assertEqual(len(self.episodes(display='cards', page=3)['groups']), 5)
+        self.filters['grouped'] = True
+        self.assertEqual(len(self.episodes(page=3)['groups']), 25)
+
+    def test_many_seasons_shared_series_and_first_title(self):
+        rows = [movie(i, (), seriesId='s', seriesTitle='Other' if i else 'Original',
+                      season=i, episode=1) for i in range(65)]
+        rows.append(movie(0, (), seriesId='s', seriesTitle='Original', library='B', season=0, episode=1))
+        with audio_store.build('scope', 'p') as snap:
+            snap.append([(row, json.dumps(row)) for row in rows[:-1]])
+            snap.append([(rows[-1], json.dumps(rows[-1]))], library_index=1)
+            snap.finish(dict(settings=dict(kind='tv'), codes=['en'], collectionWarning=False))
+            self.profile['snapshot'] = snap.run
+        self.query['snapshotId'] = audio_pages.generation(self.profile)
+        self.filters.update(grouped=True, query='original')
+        page = self.episodes()
+        self.assertEqual((page['total'], page['count']), (2, 66))
+        self.assertEqual(page['scopes']['show/s/season/0']['libraries'], ['A', 'B'])
+        group = page['groups'][0]
+        self.assertEqual(len(group['seasons']), 60)
+        tail = self.episodes(group=group['key'], offset=60)
+        self.assertEqual([s['number'] for s in tail['seasons']], [60, 61, 62, 63, 64])
+
+    def test_tv_search_uses_first_eligible_name_and_preserves_diagnostics(self):
+        self.profile['exclusions'] = {'item/1': 'Pilot'}
+        self.publish([movie(1, (), seriesId='s', seriesTitle='Hidden', season=0, episode=1),
+                      movie(2, (), seriesId='s', seriesTitle='Été', season=1, episode=2),
+                      movie(3, (), seriesId='s', seriesTitle='Alias', season=1, episode=3,
+                            title='100%_complete', languages=['fr'], status='compliant')], kind='tv')
+        self.filters.update(grouped=True, query='  ÉTÉ  ')
+        self.assertEqual(self.episodes()['count'], 2)
+        self.filters.update(query='alias')
+        group = self.episodes()['groups'][0]
+        self.assertEqual((group['title'], group['count'], group['shown']), ('Été', 2, 1))
+        self.assertTrue(group['inconsistent'])
+        self.filters.update(query='%_')
+        self.assertEqual(self.episodes()['count'], 1)
+        self.filters.update(view='all')
+        self.assertEqual(self.episodes()['count'], 2)
+        self.filters.update(query='hidden')
+        self.assertEqual(self.episodes()['count'], 0)
+        self.assertEqual(self.episodes(excluded=True)['count'], 1)
+
+    def test_tv_native_search_and_rule_priority(self):
+        self.publish([movie(i, (), seriesId='s', seriesTitle=title, season=0, episode=i)
+                      for i, title in enumerate(('First', 'Second', 'Third'))], kind='tv')
+        self.filters.update(grouped=True, query='FIRST')
+        self.assertEqual(self.episodes()['count'], 3)
+        index = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        index.db.create_function('fold', 1, lambda _: self.fail('unexpected Python fold'))
+        self.filters.update(query='Film 0001')
+        self.assertEqual(self.episodes()['count'], 1)
+        self.filters.update(grouped=False, query='sECOND')
+        self.assertEqual(self.episodes()['count'], 1)
+        index.db.create_function('fold', 1, str.lower)
+        self.profile['exclusions'] = {'item/0': 'Z', 'item/1': 'A', 'item/2': 'B'}
+        self.query['snapshotId'] = audio_pages.generation(self.profile)
+        self.filters.update(grouped=True)
+        page = self.episodes(excluded=True)
+        self.assertEqual((page['groups'][0]['title'], page['count']), ('Second', 3))
+
+    def test_summary_pages_cards_and_legacy_api(self):
+        self.publish([movie(i) for i in range(125)])
+        with self.client.get('/p') as response:
+            self.assertEqual(len(response.json['result']['rows']), 125)
+        self.assertEqual(self.client.get('/p?paged=true').json['result']['rows'], [])
+        self.assertNotIn('result', self.client.get('/p?summary=true').json)
+        self.assertEqual(len(self.page()['groups']), 50)
+        self.assertEqual(self.page(page=99)['page'], 3)
+        self.assertEqual(len(self.page(page=3, display='cards')['groups']), 5)
+        self.assertEqual(self.page(page=2, display='cards')['groups'][0]['title'], 'Film 0060')
+        self.assertEqual(self.page(direction='desc')['groups'][0]['title'], 'Film 0124')
+
+    def test_shared_collections_all_and_global_diagnostics(self):
+        self.publish([movie(1, ('saga', 'other')), movie(2, library='B', languages=['fr'], status='compliant'),
+                      movie(3, ()), movie(4, unknown='unavailable', status='undetermined')])
+        self.filters.update(grouped=True)
+        page = self.page()
+        self.assertEqual((page['count'], page['collections'], page['issues'], page['undetermined']), (3, 2, 1, 1))
+        self.filters.update(inconsistent=True, library='A', query='0001')
+        group = self.page()['groups'][0]
+        self.assertEqual((group['count'], group['shown'], group['libraries']), (3, 1, ['A', 'B']))
+        self.assertEqual(len(self.page(group=group['key'], complete=True)['rows']), 3)
+        self.filters['view'] = 'all'
+        self.assertEqual(self.page()['count'], 2)
+        self.assertEqual(self.page()['scopes']['collection/saga'], dict(count=3, libraries=['A', 'B']))
+
+    def test_giant_children_and_duplicate_membership_export(self):
+        self.publish([movie(i, ('one', 'two')) for i in range(1001)])
+        self.filters['grouped'] = True
+        page = self.page()
+        self.assertEqual(page['count'], 1001)
+        group = page['groups'][0]
+        self.assertEqual(len(group['rows']), 60)
+        self.assertEqual(self.page(group=group['key'], offset=1000)['rows'][0]['id'], '1000')
+        keys = ('version compliant issues undetermined missingNames noKnownLanguage notMultilingual '
+                'needsLanguages metadataUnavailable unspecifiedLanguage untitled unnamedCollection').split()
+        query = dict(self.query, columns=list('ABCDEFG'), labels={k: k for k in keys},
+                     language='fr', languages={'fr': 'français'})
+        with self.client.post('/p/movies', json=dict(query, format='csv')) as response:
+            rows = list(csv.reader(io.StringIO(response.data.decode('utf-8-sig'))))
+            self.assertEqual([r[0] for r in rows[1:]], [f'Film {i:04}' for i in range(1001)])
+        with self.client.post('/p/movies', json=dict(query, format='xlsx')) as response:
+            with ZipFile(io.BytesIO(response.data)) as archive:
+                self.assertEqual(archive.read('xl/worksheets/sheet1.xml').count(b'<row '), 1002)
+
+    def test_exclusions_inheritance_missing_and_stale_generation(self):
+        self.profile['exclusions'] = {'collection/saga': 'Saga', 'item/old': 'Absent'}
+        self.publish([movie(1, ('saga', 'other')), movie(2, ('other',))])
+        self.filters.update(grouped=True)
+        self.assertEqual(self.page()['count'], 1)
+        page = self.page(excluded=True)
+        self.assertEqual(page['total'], 2)
+        self.assertEqual(page['groups'][0]['unavailable']['label'], 'Absent')
+        row = page['groups'][1]['rows'][0]
+        self.assertEqual([c['id'] for c in row['collections']], ['saga'])
+        self.assertEqual(row['rules'][0]['label'], 'Saga')
+        self.profile['exclusions'].clear()
+        self.assertEqual(self.client.post('/p/movies', json=self.query).status_code, 400)
+        data = dict(key='item/1', excluded=True, snapshotId=self.query['snapshotId'])
+        self.assertEqual(self.client.put('/p/exclusions', json=data).status_code, 400)
+        self.assertFalse(self.profile['exclusions'])
+
+    def test_excluded_children_follow_rule_then_title_order(self):
+        self.profile['exclusions'] = {'collection/saga': 'Saga', 'item/4': 'First'}
+        self.publish([movie(3), movie(2), movie(4)])
+        self.filters['grouped'] = True
+        rows = self.page(excluded=True)['groups'][0]['rows']
+        self.assertEqual([row['id'] for row in rows], ['4', '2', '3'])
+
+    def test_search_filters_versions_and_null_year(self):
+        self.publish([movie(1, (), title="Été d'Anna", year=None),
+                      movie(2, versions=[dict(languages=['fr', 'en']), dict(languages=['en'])]),
+                      movie(3, unknown='unavailable', status='undetermined')], warning=True)
+        for direction in ('asc', 'desc'):
+            self.assertIsNone(self.page(sort='year', direction=direction)['groups'][-1]['year'])
+        self.filters.update(grouped='standalone', query="ÉTÉ D'")
+        self.assertEqual(self.page()['count'], 1)
+        self.filters.update(grouped=False, query='saga', available='en', missing='fr', languageCount=2,
+                            missingPreferred=True, multilingualWithoutPreferred=True)
+        self.assertEqual(self.page()['groups'][0]['rows'][0]['id'], '2')
+        self.filters.update(monolingual=True)
+        self.assertEqual(self.page()['total'], 0)
+
+    def test_flat_pages_and_sort_reuse_positions_without_copying_details(self):
+        self.publish([movie(i) for i in range(125)])
+        self.page()
+        index = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        self.assertNotIn('payload', [row[1] for row in index.db.execute('PRAGMA table_info(movie)')])
+        calls = []
+        index.db.set_trace_callback(calls.append)
+        data = self.page(direction='desc', page=2)
+        self.assertEqual(data['groups'][0]['title'], 'Film 0074')
+        self.assertFalse(any('DROP TABLE IF EXISTS matches' in q for q in calls))
+        self.assertEqual(self.page(sort='issues')['count'], 125)
+        self.assertEqual(self.page(sort='library')['count'], 125)
+        self.assertEqual(self.page()['groups'][0]['title'], 'Film 0000')
+
+    def test_source_positions_and_batch_order(self):
+        self.publish([movie(i) for i in range(510)])
+        with audio_store.row_reader(self.profile) as fetch:
+            self.assertEqual([r['id'] for r in fetch([509, 0, 501])], ['509', '0', '501'])
+            self.assertEqual([r['id'] for r in fetch([499, 500, 501])], ['499', '500', '501'])
+            self.assertEqual(fetch([]), [])
+            with self.assertRaises(ValueError):
+                fetch(list(range(501)))
+        with audio_store._connect() as db, db:
+            db.execute('DELETE FROM audio_movies WHERE position=2')
+        self.assertEqual(self.page()['groups'][2]['rows'][0]['id'], '3')
+
+    def test_publication_during_page_or_export_never_returns_mixed_data(self):
+        self.publish([movie(i) for i in range(501)])
+        keys = ('version compliant issues undetermined missingNames noKnownLanguage notMultilingual '
+                'needsLanguages metadataUnavailable unspecifiedLanguage untitled unnamedCollection').split()
+        original = audio_store._positioned_rows
+        for fmt in (None, 'csv', 'xlsx'):
+            self.page()
+            token = self.profile['snapshot']
+
+            def retire(*args, **kwargs):
+                yield from original(*args, **kwargs)
+                self.profile['snapshot'] = 'new'
+
+            with patch.object(audio_store, '_positioned_rows', retire):
+                query = dict(self.query, format=fmt, columns=list('ABCDEFG'), language='en',
+                             languages={}, labels={k: k for k in keys})
+                with self.client.post('/p/movies', json=query) as response:
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json['errorKey'], 'audio.error.exclusionMissing')
+            self.profile['snapshot'] = token
+
+    def test_native_order_matches_reference_including_case_accents_and_empty_years(self):
+        names = ['Beta', 'Alpha', 'alpha', 'alPha', 'ALPHA', 'aa', 'A', 'Film 10', 'film 2', '']
+        for titles in (names, names + ['Été', "L'été", 'Œuvre', 'e\u0301te\u0301']):
+            items = [movie(i, (), title=t, year=2020 if i % 2 else None,
+                           library='b' if i % 3 else 'B', status='issues' if i % 2 else 'compliant')
+                     for i, t in enumerate(titles * 2)]
+            self.publish(items)
+            title = lambda r: (audio_pages.sort_key(r['title']), audio_pages.sort_key(r['library']))
+            for direction in ('asc', 'desc'):
+                for sort in ('title', 'library', 'issues', 'year'):
+                    expected = sorted(items, key=title, reverse=sort == 'title' and direction == 'desc')
+                    if sort != 'title':
+                        key = {'library': lambda r: audio_pages.sort_key(r['library']),
+                               'issues': lambda r: r['status'] == 'issues', 'year': lambda r: r['year'] or 0}[sort]
+                        expected.sort(key=key, reverse=direction == 'desc')
+                        if sort == 'year':
+                            expected.sort(key=lambda r: r['year'] is None)
+                    page = self.page(direction=direction, sort=sort)
+                    self.assertEqual([g['rows'][0]['id'] for g in page['groups']], [r['id'] for r in expected])
+
+    def test_projection_reads_complete_memberships_only_and_detaches(self):
+        self.publish([movie(1, ()), movie(2, ('inline',))])
+        with audio_store._connect() as db:
+            snap = audio_store.Snapshot(db, self.profile['snapshot'])
+            snap.add_groups(0, [dict(id='live', name='Saga', posterUrl='cover'), dict(id='partial', name='Other')])
+            snap.add_members(0, [dict(Id='1')])
+            snap.add_members(1, [dict(Id='2')])
+            snap.complete_group(0)
+        self.filters['grouped'] = True
+        page = self.page()
+        self.assertEqual([g['exclusion'] for g in page['groups']], ['collection/inline', 'collection/live'])
+        self.assertEqual(page['groups'][1]['posterUrl'], 'cover')
+        index = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        self.assertNotIn('saved', [r[1] for r in index.db.execute('PRAGMA database_list')])
+        self.filters['grouped'] = 'standalone'
+        self.assertEqual(self.page()['total'], 0)
+
+    def test_empty_query_skips_folding_and_version_signatures_are_order_independent(self):
+        first = [dict(languages=['fr', 'en']), dict(languages=['de'])]
+        self.publish([movie(1, versions=first), movie(2, versions=first[::-1] + first),
+                      movie(3, unknown='unavailable', languages=[])])
+        self.page()
+        index = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        calls = []
+        index.db.create_function('fold', 1, lambda title: calls.append(title) or title.lower())
+        self.filters.update(grouped=True, languageCount=2)
+        group = self.page()['groups'][0]
+        self.assertFalse(group['inconsistent'])
+        self.assertEqual(group['shown'], 2)
+        self.assertEqual(calls, [])
+
+    def test_reject_invalid_queries_and_cross_scope(self):
+        self.publish([movie(1)])
+        for kw in (dict(page=True), dict(page=-1), dict(sort='DROP'), dict(offset=-1), dict(excluded='true'),
+                   dict(filters={}), dict(snapshotId='wrong'), dict(format='xlsx')):
+            self.assertEqual(self.client.post('/p/movies', json=dict(self.query, **kw)).status_code, 400)
+        self.profile['scope'] = 'different'
+        self.assertEqual(self.client.post('/p/movies', json=self.query).status_code, 400)

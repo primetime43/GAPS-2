@@ -1,6 +1,6 @@
 import { fakeAsync, flushMicrotasks, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
 import { AudioAnalysisService, AudioItem, AudioProfile } from '../../services/audio-analysis.service';
 import { ExportService } from '../../services/export.service';
@@ -520,3 +520,81 @@ describe('Audio Languages TV results', () => {
     }
   }));
 });
+
+for (const kind of ['movie', 'tv']) {
+  describe('Audio ' + kind + ' server pages', () => {
+    it('discards late filters, keeps independent pages and prevents duplicate card requests', () => {
+      const profile = { id: 'paged', name: 'Movies', kind, libraries: ['Movies'], schedule: null,
+        minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };
+      const queries: { page: number; excluded: boolean; snapshotId: string }[] = [];
+      const replies: Subject<unknown>[] = [];
+      const api = {
+        profiles: () => of({ profiles: [profile], languages: [] }),
+        status: () => of({ profile, snapshotId: 'generation', result: { settings: profile, rows: [] } }),
+        resultsPage: (_source: string, _id: string, query: typeof queries[number]) => {
+          queries.push(query);
+          const result = new Subject<unknown>();
+          replies.push(result);
+          return result;
+        },
+      };
+      TestBed.configureTestingModule({
+        imports: [AudioAnalysisComponent],
+        providers: [
+          provideRouter([]),
+          { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Paged', libraries: [] }) } },
+          { provide: AudioAnalysisService, useValue: api },
+          { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        ],
+      });
+      const fixture = TestBed.createComponent(AudioAnalysisComponent);
+      const c = fixture.componentInstance;
+      const respond = (page: number) => replies.at(-1)!.next({ groups: [], codes: [], page, total: 130, count: 132 });
+      try {
+        if (kind === 'tv') {
+          const season = { key: 'show/1/season/0', number: 0, rows: [], count: 100 };
+          replies[0].next({ groups: [{ key: 'series', seasons: [season], rows: [], shown: 100 }], codes: [], page: 1, total: 1 });
+          const group = c.results.groups[0];
+          c.toggleSeason(group, group.seasons[0]);
+          c.moreTv(group, group.seasons[0]);
+          expect(queries.length).toBe(2);
+          expect(queries[1]).toEqual(jasmine.objectContaining({ season: 0, offset: 0, kind: 'tv' }));
+          const slow = replies[1];
+          c.setGrouped(false);
+          expect(c.pageGroups).toEqual([]);
+          expect(c.needsChildren(group)).toBeFalse();
+          c.moreTv(group);
+          expect(queries.length).toBe(3);
+          slow.next({ rows: [{}], scopes: {} });
+          expect(season.rows).toEqual([]);
+        }
+        c.filters.query = 'Summer';
+        c.changeFilters();
+        respond(1);
+        replies[0].next({ total: 0 });
+        expect(c.totalGroups).toBe(130);
+        c.goToPage(3, document.createElement('div'));
+        respond(3);
+        c.showExclusions = true;
+        expect(queries.at(-1)!.excluded).toBeTrue();
+        respond(1);
+        c.showExclusions = false;
+        expect(queries.at(-1)!.page).toBe(3);
+        respond(3);
+        c.setDisplay('cards');
+        respond(1);
+        const before = queries.length;
+        c.loadMoreCards();
+        c.loadMoreCards();
+        expect(queries.length).toBe(before + 1);
+        expect(queries.at(-1)!.snapshotId).toBe('generation');
+        expect(queries.at(-1)!.page).toBe(2);
+      } finally {
+        fixture.destroy();
+        localStorage.removeItem('gaps2.audio-profile.["plex","Paged"]');
+        localStorage.removeItem('gaps2.audio-filters.paged');
+        localStorage.removeItem('gaps2.audio-layout.paged');
+      }
+    });
+  });
+}

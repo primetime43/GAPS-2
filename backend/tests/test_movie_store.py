@@ -8,7 +8,7 @@ from flask import Flask
 
 from app.blueprints.scan_history import scan_history_bp
 
-from app.services import config_store, movie_store, scan_history
+from app.services import config_store, movie_scan, movie_store, scan_history
 from app.services.media_servers import scan_scope
 from app.services.tmdb_service import TmdbService
 
@@ -22,6 +22,71 @@ class MovieStoreTests(TestCase):
                                          _KEY_FILE=str(self.root / '.config.key'), _fernet=None))
         token = scan_scope.set('a' * 64)
         self.addCleanup(scan_scope.reset, token)
+
+    def test_movie_output_keeps_stable_positions_through_backup_and_reopen(self):
+        output = movie_scan._Output()
+        items = [dict(collectionName=str(i % 3), year='2000', tmdbId=i % 2, order=i,
+                      overview='é' * (300000 if i == 42 else 1)) for i in range(501)]
+        for item in items:
+            output.add(item)
+        expected = sorted(items, key=lambda g: (g['collectionName'], g['year'], g['tmdbId']))
+        rows = output.ordered()
+        self.assertEqual(list(rows), expected)
+        config_store.put('last_scan', {'gaps': rows})
+        saved = config_store.get('last_scan')['gaps']
+        self.assertEqual(list(saved), expected)
+        self.assertEqual(saved.page_by_position([501, 1, 128]), {i: expected[i-1] for i in (501, 1, 128)})
+
+    def test_history_poster_check_does_not_reopen_or_pin_retired_files(self):
+        def publish(gap):
+            config_store.put('scan_history', [{'gaps': movie_store.Rows([gap])}])
+            return config_store.get('scan_history')[0]['gaps']
+
+        rows = publish({'tmdbId': 7, 'posterUrl': None})
+        path = rows.path
+        self.assertTrue(rows.has_stored_posters())
+        del rows
+        with patch.object(movie_store.sqlite3, 'connect', side_effect=AssertionError):
+            self.assertTrue(config_store.get('scan_history')[0]['gaps'].has_stored_posters())
+        self.assertFalse(publish({'tmdbId': 7}).has_stored_posters())
+        self.assertFalse(path.exists())
+
+    def test_export_releases_cache_only_after_last_reader_even_on_cancel(self):
+        config_store.put('scan_history', [{'gaps': movie_store.Rows([{'tmdbId': 7}, {'tmdbId': 8}])}])
+        rows = config_store.get('scan_history')[0]['gaps']
+        with patch.object(movie_store, '_release_history_cache') as release:
+            reader = iter(rows)
+            self.assertEqual(next(reader)['tmdbId'], 7)
+            export = config_store.get('scan_history')[0]['gaps'].iter_records(export=True)
+            self.assertEqual(next(export)['tmdbId'], 7)
+            export.close()
+            release.assert_not_called()
+            self.assertEqual(list(reader), [{'tmdbId': 8}])
+            release.assert_called_once_with(rows.path)
+            self.assertEqual(len(list(rows)), 2)
+            release.assert_called_once()
+
+    def test_cache_hint_only_for_new_large_history_files(self):
+        gap = {'name': 'x' * (1024 * 1024)}
+        with patch.object(movie_store.os, 'POSIX_FADV_DONTNEED', 4, create=True), \
+                patch.object(movie_store.os, 'posix_fadvise', create=True) as advise:
+            config_store.put('last_scan', {'gaps': movie_store.Rows([gap])})
+            config_store.put('scan_history', [{'gaps': movie_store.Rows([{}])}])
+            advise.assert_not_called()
+            config_store.put('scan_history', [{'gaps': movie_store.Rows([gap])}])
+            history = config_store.get('scan_history')
+            config_store.put('scan_history', history)
+            advise.assert_called_once()
+            self.assertEqual(advise.call_args.args[1:], (0, 0, 4))
+            self.assertEqual(list(history[0]['gaps']), [gap])
+
+    def test_unsupported_cache_hint_does_not_prevent_history_publication(self):
+        gap = {'name': 'x' * (1024 * 1024)}
+        with patch.object(movie_store.os, 'POSIX_FADV_DONTNEED', 4, create=True), \
+                patch.object(movie_store.os, 'posix_fadvise', create=True, side_effect=OSError) as advise:
+            config_store.put('scan_history', [{'gaps': movie_store.Rows([gap])}])
+            advise.assert_called_once()
+        self.assertEqual(list(config_store.get('scan_history')[0]['gaps']), [gap])
 
     def test_reopen_streams_batches_from_pinned_history_after_replacement(self):
         app = Flask(__name__)

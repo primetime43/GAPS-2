@@ -74,7 +74,7 @@ describe('RecommendedComponent', () => {
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
-      'getGapsForMovie', 'startScan', 'getScanProgress', 'cancelScan', 'getIgnored',
+      'getGapsForMovie', 'moviePage', 'movieAction', 'startScan', 'getScanProgress', 'cancelScan', 'getIgnored',
       'addIgnored', 'removeIgnored', 'addIgnoredBulk', 'removeIgnoredBulk',
     ]);
     tvdbService = jasmine.createSpyObj('TvdbService', [
@@ -1991,11 +1991,56 @@ describe('RecommendedComponent', () => {
     expect(component.ratingHiddenCount).toBe(0);
   });
 
+  it('keeps series options across pages and uses the selected provider for IDs', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    tvdbService.getShowGaps.and.returnValue(of({
+      snapshotId: 'series', resultSize: 61, gaps: [], customLists: [], hasOfficialList: true,
+    }));
+    recommendationService.moviePage.and.returnValue(of({
+      page: 1, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0, seriesGroups: ['Family'], seriesYears: ['2000'],
+      groups: [{ name: 'Family', eligible: true, total: 61, missing: 61, gaps: [
+        { name: 'Show', tvdbId: 7, tmdbId: 9, year: '2000', franchiseName: 'Family' },
+      ] }],
+    } as any));
+    component.selectItem({ name: 'Show', tvdbId: 3 } as any);
+    expect(component.seriesGroups).toEqual(['Family']);
+    expect(component.visibleGroups[0].gaps[0].id).toBe(7);
+    component.seriesYear = '2000';
+    component.applyFilter();
+    expect(recommendationService.moviePage.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({ seriesYear: '2000', seriesProvider: 'tvdb', options: false }));
+  });
+
+  it('discards late pages and keeps a split card stack together', () => {
+    const late = new Subject<any>();
+    const page = (n: number) => ({
+      page: n, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0,
+      groups: [{ name: 'Saga', eligible: true, total: 61, missing: 61, gaps: [
+        { name: 'Film', tmdbId: n, year: '2000', collectionName: 'Saga' },
+      ] }],
+    } as any);
+    recommendationService.moviePage.and.returnValues(late, of(page(1)), of(page(2)));
+    component.resultView = 'cards';
+    component.showImdbRatings = false;
+    recommendationService.getGapsForMovie.and.returnValue(of({ snapshotId: 's', resultSize: 61, gaps: [] }));
+    component.selectItem({ name: 'Movie', tmdbId: 3 } as any);
+    component.searchFilter = 'Film';
+    component.applyFilter();
+    late.next(page(99));
+    component.loadMore();
+    expect(component.visibleGroups.length).toBe(1);
+    expect(component.visibleGroups[0].gaps.map(g => g.id)).toEqual([1, 2]);
+    expect(component.hasMoreToRender).toBeFalse();
+  });
+
   it('distinguishes actual zero ratings from missing metadata in API results', () => {
-    recommendationService.getGapsForMovie.and.returnValue(of([
+    recommendationService.getGapsForMovie.and.returnValue(of({ gaps: [
       { tmdbId: 1, name: 'Unrated', year: '2000', voteAverage: 0, voteCount: 0 },
       { tmdbId: 2, name: 'Unknown', year: '2000' },
-    ] as any));
+    ] } as any));
     component.minRating = 6;
     component.minVoteCount = 110;
     component.selectItem({ name: 'Movie', year: 2000, posterUrl: null, tmdbId: 3 });

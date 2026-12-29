@@ -276,6 +276,15 @@
   }
 }
 
+// Keep a real intersection target at the end of long collections. Keyboard
+// focus reveals the existing fallback button without clipping the observer.
+app-card-loader.audio-more:not(:focus-within) {
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  margin: 0 !important;
+}
+
 .audio-group-card:not(.audio-group-expanded) .audio-group-toggle {
   position: relative;
   flex-direction: column;
