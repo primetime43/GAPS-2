@@ -1930,7 +1930,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private movieLibraries: string[] = [];
   private movieGenres: number[] = [];
   private movieRequest?: Subscription;
-  private moviePage = 0;
+  protected moviePage = 0;
   private fetchingMovies = false;
   private refreshingMovie = false;
   private pendingMovie?: object;

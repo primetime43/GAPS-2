@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, inject, NgZone, OnDestroy, output } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, inject, input, NgZone, OnDestroy, output } from '@angular/core';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 
 export const CARD_BATCH_SIZE = 60;
@@ -14,12 +14,32 @@ export const CARD_BATCH_SIZE = 60;
   `,
 })
 export class CardLoaderComponent implements AfterViewInit, OnDestroy {
+  readonly page = input(0);
   readonly more = output<void>();
   private readonly host = inject(ElementRef<HTMLElement>);
   private readonly zone = inject(NgZone);
   private observer?: IntersectionObserver;
 
+  private frame?: number;
+  private readonly onScroll = () => {
+    if (!this.page() || this.frame !== undefined) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = undefined;
+      // WebKit can coalesce the exit and re-entry of a sentinel moved by
+      // the previous response. Check only a real scroll to the document end.
+      const doc = document.documentElement;
+      if (window.scrollY + window.innerHeight < doc.scrollHeight - 2) return;
+      const rect = this.host.nativeElement.getBoundingClientRect();
+      if (rect.height && rect.top < window.innerHeight && rect.bottom > 0) {
+        this.zone.run(() => this.more.emit());
+      }
+    });
+  };
+
   ngAfterViewInit(): void {
+    if (this.page()) {
+      this.zone.runOutsideAngular(() => window.addEventListener('scroll', this.onScroll, { passive: true }));
+    }
     if (typeof IntersectionObserver === 'undefined') return;
     this.observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -30,6 +50,8 @@ export class CardLoaderComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    window.removeEventListener('scroll', this.onScroll);
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
   }
 }
