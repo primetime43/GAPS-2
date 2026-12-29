@@ -272,6 +272,21 @@ class MovieStoreTests(TestCase):
         with self.assertRaises(OSError):
             saved.page_by_position([516])
 
+    def test_startup_quarantines_only_malformed_legacy_json(self):
+        path = self.root / ('scan_history_' + 'a' * 64 + '.json')
+        path.write_text('[{"gaps":[{}]}')
+        config_store.recover_scans()
+        self.assertEqual(next(self.root.glob('*.damaged')).read_text(), '[{"gaps":[{}]}')
+        scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=8)]))
+        self.assertEqual(len(scan_history.load()), 1)
+
+    def test_damaged_cache_is_rebuildable_and_not_silently_deleted(self):
+        path = self.root / 'tmdb_collections.sqlite3'
+        path.write_bytes(b'Not a SQLite database')
+        target = Path(config_store.cache_path(path.name))
+        self.assertFalse(target.exists())
+        self.assertEqual(next(target.parent.glob('*.damaged')).read_bytes(), b'Not a SQLite database')
+
     def test_account_boundary_and_missing_file_never_becomes_empty(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))
         doc = config_store.get('last_scan')

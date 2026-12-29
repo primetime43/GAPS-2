@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import sqlite3
+from contextlib import closing
 import threading
 import uuid
 from collections.abc import Mapping
@@ -437,7 +439,7 @@ def _manifest(key):
 
 def cache_path(name):
     """Move an idle cache atomically. Keep a database with live journals in place."""
-    root = Path(data_dir())
+    root = Path(data_dir()).resolve()
     source = root / name
     target = root / 'cache' / name
     try:
@@ -446,6 +448,18 @@ def cache_path(name):
             if any(Path(str(source) + ext).exists() for ext in ('-journal', '-wal', '-shm')):
                 return str(source)
             source.rename(target)
+        if target.is_file():
+            try:
+                with closing(sqlite3.connect(target.as_uri() + '?mode=ro', uri=True)) as db:
+                    db.execute('SELECT name FROM sqlite_master LIMIT 1').fetchone()
+            except sqlite3.DatabaseError as error:
+                if getattr(error, 'sqlite_errorcode', 0) & 255 in (11, 26):  # CORRUPT, NOTADB
+                    suffix = '.' + uuid.uuid4().hex + '.damaged'
+                    for ext in ('-journal', '-wal', '-shm', ''):
+                        part = Path(str(target) + ext)
+                        if part.exists():
+                            part.rename(Path(str(target) + suffix + ext))
+                    logger.warning('Isolated damaged cache %s', name)
     except OSError:
         logger.warning('Cache relocation deferred for %s', name)
         return str(source)
@@ -499,6 +513,9 @@ def recover_scans():
                     movie_store.import_history(root, key, source, _publish_manifest)
                 if Path(_sidecar_path(key + '.v1.mirror')).exists():
                     source.unlink()
+            except movie_store.InvalidHistory:
+                source.rename(source.with_name(source.name + '.' + uuid.uuid4().hex + '.damaged'))
+                logger.warning('Isolated malformed historical JSON for %s', key)
             except (OSError, ValueError):
                 logger.warning('History import deferred for %s', key, exc_info=True)
         for path in root.glob('*.v1.json'):
@@ -523,6 +540,12 @@ def recover_scans():
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
     audio_store.recover()
     audio_store.migrate_shared()
+    profiles = get('audio_scan_profiles', {}) if (root / 'audio_scan_profiles.json').is_file() else {}
+    if isinstance(profiles, dict):
+        for pid, profile in profiles.items():
+            if (isinstance(profile, dict) and profile.get('id') == pid and profile.get('scope')
+                    and re.fullmatch('[a-f0-9]{32}', pid)):
+                audio_store.purge(profile['scope'], pid, profile.get('snapshot'))
 
 
 def get(key: str, default=None):

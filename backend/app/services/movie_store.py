@@ -20,6 +20,10 @@ _encode = json.JSONEncoder(separators=(',', ':')).encode
 logger = logging.getLogger(__name__)
 
 
+class InvalidHistory(OSError):
+    """Confirmed malformed JSON, distinct from disk and permission failures."""
+
+
 class _HistoryReader:
     """Read the legacy array of entries one gap at a time using the JSON decoder."""
 
@@ -46,7 +50,7 @@ class _HistoryReader:
 
     def _expect(self, token):
         if self._peek() != token:
-            raise OSError('Invalid scan history delimiter')
+            raise InvalidHistory('Invalid scan history delimiter')
         self.pos += 1
 
     def _value(self):
@@ -56,7 +60,7 @@ class _HistoryReader:
                 value, end = self.decoder.raw_decode(self.buffer, self.pos)
             except json.JSONDecodeError as error:
                 if not self._fill():
-                    raise OSError('Incomplete scan history value') from error
+                    raise InvalidHistory('Incomplete scan history value') from error
                 continue
             # A number can end at the buffer boundary or just before an
             # incomplete fractional part. Require a delimiter before accepting.
@@ -64,9 +68,9 @@ class _HistoryReader:
                 self.pos = end
                 return value
             if end < len(self.buffer) and self.buffer[end] not in '.eE':
-                raise OSError('Invalid scan history value')
+                raise InvalidHistory('Invalid scan history value')
             if not self._fill():
-                raise OSError('Incomplete scan history')
+                raise InvalidHistory('Incomplete scan history')
 
     def _array(self, read):
         self._expect('[')
@@ -81,7 +85,7 @@ class _HistoryReader:
     def _gap(self):
         value = self._value()
         if not isinstance(value, dict):
-            raise OSError('Invalid legacy gap')
+            raise InvalidHistory('Invalid legacy gap')
         return value
 
     def _entry(self):
@@ -91,14 +95,14 @@ class _HistoryReader:
             while True:
                 name = self._value()
                 if not isinstance(name, str) or name in entry:
-                    raise OSError('Invalid history field')
+                    raise InvalidHistory('Invalid history field')
                 self._expect(':')
                 if name == 'gaps' and self._peek() == '[':
                     entry[name] = Rows(self._array(self._gap))
                 else:
                     entry[name] = self._value()
                     if name == 'gaps' and entry[name] is not None:
-                        raise OSError('Invalid history gaps')
+                        raise InvalidHistory('Invalid history gaps')
                 if self._peek() != ',':
                     break
                 self.pos += 1
@@ -118,6 +122,8 @@ def import_history(folder, key, path, write):
     try:
         with open(path, encoding='utf-8') as source:
             entries = _HistoryReader(source).read()
+    except UnicodeError as error:
+        raise InvalidHistory('Invalid history encoding') from error
     except (ValueError, sqlite3.Error) as error:
         raise OSError('Cannot import scan history') from error
     if has_rows(entries):
@@ -500,12 +506,13 @@ class InvalidSnapshot(OSError):
 
 def _open(path, count):
     try:
-        size = path.stat().st_size
+        stat = path.stat()
+        size = stat.st_size
     except FileNotFoundError as error:
         raise InvalidSnapshot('Missing movie result') from error
     if type(count) is not int or count < 0:
         raise InvalidSnapshot('Invalid movie result reference')
-    if size < 512 or size % 512 or not _valid_header(path, size, path.stat().st_mtime_ns):
+    if size < 512 or size % 512 or not _valid_header(path, size, stat.st_mtime_ns):
         raise InvalidSnapshot('Truncated movie result')
     existing = _readers.get(path)
     if existing is not None:
