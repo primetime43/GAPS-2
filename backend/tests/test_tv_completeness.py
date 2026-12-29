@@ -144,6 +144,9 @@ class EpisodeStorageTests(unittest.TestCase):
         def scan(name):
             return self.service.run_scheduled('jellyfin', media, active, [name])
 
+        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+            self.assertIsNotNone(scan('fail')[1])
+        self.assertEqual(path.read_bytes(), previous)
         self.assertIsNone(scan('first')[1])
         reopened = TvCompletenessService(self.tmdb)
         reader = reopened.status(scope)['result']['shows']
@@ -153,7 +156,7 @@ class EpisodeStorageTests(unittest.TestCase):
         self.assertIsNone(scan('second')[1])
         self.assertEqual(reader[0]['library'], 'first')
         self.assertEqual(reopened.status(scope)['result']['libraries'], ['second'])
-        self.assertEqual(path.read_bytes(), previous)
+        self.assertFalse(path.exists())
 
     def test_streamed_exclusions_are_reversible_after_restart(self):
         media, active, scope = self.media('A')

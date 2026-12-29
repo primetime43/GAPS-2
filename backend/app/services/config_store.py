@@ -413,6 +413,80 @@ def _legacy_documents(root):
             yield path, 'shared_episodes'
 
 
+def _verified_result(key):
+    """Only retire the previous format after both manifests and their rows are readable."""
+    primary = Path(_sidecar_path(key + '.v1'))
+    mirror = Path(_sidecar_path(key + '.v1.mirror'))
+    if any(p.is_symlink() or not p.is_file() for p in (primary, mirror)):
+        return False
+    with primary.open('rb') as f, mirror.open('rb') as other:
+        while chunk := f.read(65536):
+            if chunk != other.read(len(chunk)):
+                return False
+        if other.read(1):
+            return False
+        f.seek(0)
+        raw = json.load(f)
+    if not raw:
+        return False
+    data = movie_store.decode(_DATA_DIR, key, raw)
+    if key.startswith('scan_history'):
+        if not isinstance(raw, list) or len(raw) != len(data) or not movie_store.has_rows(data):
+            return False
+    else:
+        field = 'shows' if key.startswith('tv_completeness_results') else 'gaps'
+        if not isinstance(data, dict) or not isinstance(data.get(field), movie_store.Rows):
+            return False
+        if key.startswith('last_tv_scan_') and data.get('provider') != key.split('_')[3]:
+            return False
+
+    def verify(rows):
+        if isinstance(rows, movie_store.Rows):
+            if rows.path.is_symlink():
+                raise OSError('Unexpected scan link')
+            for _ in rows:
+                pass
+
+    movie_store._map_arrays(data, verify)
+    return True
+
+
+def _retire_json(key, kind):
+    path = Path(_sidecar_path(key))
+    try:
+        if path.is_symlink() or not path.is_file():
+            return
+        if kind == 'shared_tv':
+            # Without reading the old, potentially huge gaps array we cannot
+            # tell which provider it belongs to. Protect both fallback paths.
+            suffix = key[len('last_tv_scan'):]
+            keys = ['last_tv_scan_' + provider + suffix for provider in ('tvdb', 'tmdb')]
+            ready = (all(Path(_sidecar_path(k + '.v1')).is_file() for k in keys)
+                     and all(_verified_result(k) for k in keys))
+        elif kind == 'shared_episodes':
+            scopes = movie_store.episode_scopes(path)
+            with closing(scopes):
+                ready = False
+                for scope in scopes:
+                    if not re.fullmatch('[a-f0-9]{64}', scope) or not _verified_result(key + '_' + scope):
+                        return
+                    ready = True
+        else:
+            ready = _verified_result(key)
+        if ready:
+            path.unlink()
+    except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
+        logger.warning('Legacy result cleanup deferred for %s', key, exc_info=True)
+
+
+def _retire_result(key):
+    _retire_json(key, 'result')
+    if key.startswith('tv_completeness_results_'):
+        _retire_json('tv_completeness_results', 'shared_episodes')
+    elif key.startswith(('last_tv_scan_tvdb', 'last_tv_scan_tmdb')):
+        _retire_json('last_tv_scan' + key[len('last_tv_scan_tmdb'):], 'shared_tv')
+
+
 def _publish_manifest(key, value):
     # The first rename commits the snapshot. Never propagate a mirror failure
     # to publish(), which would then discard the newly committed databases.
@@ -528,8 +602,6 @@ def recover_scans():
             try:
                 if _manifest(key) is None:
                     movie_store.import_history(root, key, source, _publish_manifest)
-                if Path(_sidecar_path(key + '.v1.mirror')).exists():
-                    source.unlink()
             except movie_store.InvalidHistory:
                 source.rename(source.with_name(source.name + '.' + uuid.uuid4().hex + '.damaged'))
                 logger.warning('Isolated malformed historical JSON for %s', key)
@@ -555,6 +627,9 @@ def recover_scans():
                 _publish_manifest(key + '.v1', {})
             except (OSError, ValueError):
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
+        for source, kind in _legacy_documents(root):
+            if kind != 'audio':
+                _retire_json(source.stem, kind)
     audio_store.recover()
     audio_store.migrate_shared()
     profiles = get('audio_scan_profiles', {}) if (root / 'audio_scan_profiles.json').is_file() else {}
@@ -593,6 +668,8 @@ def put(key: str, value) -> None:
             ):
                 _ensure_dir()
                 movie_store.publish(_DATA_DIR, key, value, _publish_manifest)
+                if not key.startswith('scan_history'):
+                    _retire_result(key)
             else:
                 _sidecar_write(key, value)
         return

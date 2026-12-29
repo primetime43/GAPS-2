@@ -371,6 +371,26 @@ def remove_profile(scope, profile):
         logger.warning('Could not remove retired audio database.')
 
 
+def _retire_legacy_result(db, scope, profile, keep):
+    if not keep or not re.fullmatch('[a-f0-9]{32}', profile):
+        return
+    path = Path(config_store.data_dir()) / f'audio_scan_result_{profile}.json'
+    if path.is_symlink() or not path.is_file():
+        return
+    profiles = config_store.get('audio_scan_profiles', {})
+    saved = profiles.get(profile) if isinstance(profiles, dict) else None
+    if not isinstance(saved, dict) or (saved.get('id'), saved.get('scope'), saved.get('snapshot')) != (
+            profile, scope, keep):
+        return
+    if db.execute('PRAGMA quick_check').fetchone() != ('ok',):
+        return
+    if not isinstance(_metadata(db, saved), dict):
+        return
+    for _ in _rows(db, keep):
+        pass
+    path.unlink()
+
+
 def purge(scope, profile, keep=None):
     """Called only by the profile's sole worker or after profile deletion."""
     try:
@@ -381,9 +401,10 @@ def purge(scope, profile, keep=None):
                 old = db.execute('SELECT run FROM audio_runs WHERE scope=? AND profile=? AND run IS NOT ? LIMIT 1',
                                  (scope, profile, keep)).fetchone()
                 if not old:
+                    _retire_legacy_result(db, scope, profile, keep)
                     return
                 _discard(db, old)
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
         logger.warning('Could not reclaim unused audio snapshots.')
 
 

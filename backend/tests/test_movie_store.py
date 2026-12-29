@@ -157,7 +157,7 @@ class MovieStoreTests(TestCase):
         self.assertFalse(list(self.root.glob('*.tmp')))
         self.assertFalse(list(self.root.rglob('*.sqlite3')))
         config_store.put(key, first)
-        self.assertEqual(json.loads(path.read_text()), old)
+        self.assertFalse(path.exists())
         reader = config_store.get(key)['gaps']
         config_store.put(key, dict(gaps=movie_store.Rows([2])))
         self.assertEqual(list(reader), list(range(1001)))

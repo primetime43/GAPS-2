@@ -82,6 +82,33 @@ class _HistoryReader:
                 self.pos += 1
         self._expect(']')
 
+    def _skip(self):
+        token = self._peek()
+        if token == '[':
+            for _ in self._array(self._skip):
+                pass
+        elif token == '{':
+            for _ in self.object_keys():
+                pass
+        else:
+            self._value()
+
+    def object_keys(self):
+        """Inspect the old multi-server episode map without materializing its shows."""
+        self._expect('{')
+        if self._peek() != '}':
+            while True:
+                name = self._value()
+                if not isinstance(name, str):
+                    raise InvalidHistory('Invalid result key')
+                self._expect(':')
+                yield name
+                self._skip()
+                if self._peek() != ',':
+                    break
+                self.pos += 1
+        self._expect('}')
+
     def _gap(self):
         value = self._value()
         if not isinstance(value, dict):
@@ -114,6 +141,14 @@ class _HistoryReader:
         if self._peek():
             raise OSError('Trailing scan history data')
         return entries
+
+
+def episode_scopes(path):
+    with path.open(encoding='utf-8') as source:
+        reader = _HistoryReader(source)
+        yield from reader.object_keys()
+        if reader._peek():
+            raise InvalidHistory('Trailing episode data')
 
 
 def import_history(folder, key, path, write):

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,49 @@ class ScanCleanupTests(unittest.TestCase):
         self.enterContext(patch.object(config_store, '_DATA_DIR', str(self.root)))
         self.scope = 'a' * 64
         self.key = 'last_scan_' + self.scope
+
+    def test_scoped_cleanup_requires_readable_rows_and_matching_mirror(self):
+        old = self.root / (self.key + '.json')
+        other = self.root / ('last_scan_' + 'b' * 64 + '.json')
+        for path in (old, other):
+            path.write_text('{"gaps":[]}')
+        with patch.object(config_store, '_retire_result'):
+            config_store.put(self.key, dict(gaps=movie_store.Rows([1])))
+        mirror = self.root / (self.key + '.v1.mirror.json')
+        saved = mirror.read_bytes()
+        mirror.write_text('{}')
+        config_store.recover_scans()
+        self.assertTrue(old.exists())
+        mirror.write_bytes(saved)
+        with patch.object(movie_store.Rows, 'iter_records', side_effect=OSError('unreadable')):
+            config_store.recover_scans()
+        self.assertTrue(old.exists())
+        config_store.recover_scans()
+        self.assertFalse(old.exists())
+        self.assertTrue(other.exists())
+        self.assertEqual(list(config_store.get(self.key)['gaps']), [1])
+
+    def test_shared_tv_waits_for_both_providers_in_same_scope(self):
+        old = self.root / ('last_tv_scan_' + self.scope + '.json')
+        old.write_text('{"gaps":[]}')
+        for provider in ('tmdb', 'tvdb'):
+            config_store.put('last_tv_scan_' + provider + '_' + self.scope,
+                             dict(provider=provider, gaps=movie_store.Rows([1])))
+            self.assertEqual(old.exists(), provider == 'tmdb')
+
+    def test_episode_map_requires_every_server_and_valid_end_of_document(self):
+        old = self.root / 'tv_completeness_results.json'
+        scopes = [self.scope, 'b' * 64]
+        source = json.dumps({k: dict(shows=[dict(name='Test', seasons=[1, 2])] * 2000) for k in scopes})
+        old.write_text(source)
+        config_store.put('tv_completeness_results_' + scopes[0], dict(shows=movie_store.Rows([1])))
+        self.assertTrue(old.exists())
+        old.write_text(source + '!')
+        config_store.put('tv_completeness_results_' + scopes[1], dict(shows=movie_store.Rows([2])))
+        self.assertTrue(old.exists())
+        old.write_text(source)
+        config_store.recover_scans()
+        self.assertFalse(old.exists())
 
     def test_inventory_excludes_settings_manifests_caches_and_unknown_names(self):
         expected = {

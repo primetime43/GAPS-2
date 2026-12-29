@@ -252,7 +252,7 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertEqual(crash.returncode, 17)
         self.assertEqual(self.client.get(self.url).json['result'], legacy)
         self.assertEqual(self.scan()['lastRun']['status'], 'completed')
-        self.assertEqual(config_store.get(result_key(self.pid)), legacy)
+        self.assertIsNone(config_store.get(result_key(self.pid)))
         with audio_store._connect(self.pid) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM audio_runs').fetchone()[0], 1)
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
