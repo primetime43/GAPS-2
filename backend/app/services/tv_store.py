@@ -21,11 +21,10 @@ class Inventory(movie_store._Ordered):
     def add(self, records):
         page = list(records)
         with self.db:
-            self.db.executemany('INSERT INTO seen VALUES (?)', (
-                (row['serverId'],) for row in page if row.get('serverId') is not None
-            ))
-            self.db.executemany('INSERT INTO shows VALUES (?,?,?,?,?,?,?,?)',
-                                (tuple(row.get(k) for k in self.fields) for row in page))
+            movie_store.insert_batches(self.db, 'INSERT INTO seen',
+                                       ((row['serverId'],) for row in page if row.get('serverId') is not None), 500)
+            movie_store.insert_batches(self.db, 'INSERT INTO shows',
+                                       (tuple(row.get(k) for k in self.fields) for row in page), 100)
         self.count += len(page)
 
     def __iter__(self):
@@ -73,8 +72,8 @@ def merge(cache, names, provider, include_unidentified):
                         key = json.dumps([show.get('name'), show.get('year')])
                     pairs.append((key, movie_store._encode(show)))
                 with db:
-                    db.executemany('INSERT OR IGNORE INTO seeds VALUES (?,?)', pairs)
-                    db.executemany('INSERT OR IGNORE INTO sources VALUES (?,?)', ((k, name) for k, _ in pairs))
+                    movie_store.insert_batches(db, 'INSERT OR IGNORE INTO seeds', pairs, 250)
+                    movie_store.insert_batches(db, 'INSERT OR IGNORE INTO sources', ((k, name) for k, _ in pairs), 250)
 
         def merged():
             previous = None

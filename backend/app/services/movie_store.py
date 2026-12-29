@@ -184,6 +184,7 @@ class Rows(_Ordered):
         self.db.execute('CREATE TABLE records (pos INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
         self.count = 0
         self.path = None
+        self._compact = False
         self.extend(iterable)
 
     def extend(self, items):
@@ -203,6 +204,9 @@ class Rows(_Ordered):
     def _append_encoded(self, batch):
         with self.db:
             insert_batches(self.db, 'INSERT INTO records(payload)', batch, 100)
+        # Only private, contiguous records written by extend() qualify. Sorted
+        # views and large payloads keep the one-record-at-a-time reader.
+        self._compact = (self.count == 0 or self._compact) and all(len(row[0]) <= 2048 for row in batch)
         self.count += len(batch)
 
     @classmethod
@@ -314,6 +318,27 @@ class Rows(_Ordered):
     def _read(self, db):
         seen = 0
         decode = json.JSONDecoder().decode
+        if self.path is None and self._compact and self.count >= 128:
+            # One SQLite step and JSON parse per bounded range. The compact
+            # encoder escapes non-ASCII, so each range holds at most 256 KiB
+            # of payload. Retain the position and count checks on every pass.
+            if db.execute('SELECT count(*) FROM records').fetchone()[0] != self.count:
+                raise OSError('Incomplete movie result')
+            while seen < self.count:
+                end = min(seen + 128, self.count)
+                payload, count = db.execute("""
+                    SELECT group_concat(payload), count(*) FROM (
+                        SELECT payload FROM records WHERE pos>? AND pos<=? ORDER BY pos
+                    )
+                """, (seen, end)).fetchone()
+                if count != end - seen or payload is None:
+                    raise OSError('Invalid movie row order')
+                values = decode('[' + payload + ']')
+                if len(values) != count:
+                    raise OSError('Incomplete movie result')
+                yield from values
+                seen = end
+            return
         for pos, payload in db.execute('SELECT pos, payload FROM records ORDER BY pos'):
             seen += 1
             if pos != seen:

@@ -122,8 +122,9 @@ class MovieCache:
         now = time.time()
         try:
             with self.db:
-                self.db.executemany('INSERT OR REPLACE INTO membership VALUES (?,?,?)',
-                                    ((key, group, movie_ts.get(key, now)) for key, group in movies.items()))
+                movie_store.insert_batches(self.db, 'INSERT OR REPLACE INTO membership',
+                                           ((key, group, movie_ts.get(key, now))
+                                            for key, group in movies.items()), 128)
                 for key, data in collections.items():
                     self.db.execute('INSERT OR REPLACE INTO groups_cache VALUES (?,?,?)',
                                     (key, data.get('name', 'Unknown Collection'), group_ts.get(key, now)))

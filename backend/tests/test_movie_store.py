@@ -14,6 +14,21 @@ from app.services.tmdb_service import TmdbService
 
 
 class MovieStoreTests(TestCase):
+    def test_batch_reads_preserve_nested_values_and_detect_position_holes(self):
+        items = [dict(id=i, name='Été, [x]\n"', values=[None, False, i]) for i in range(257)]
+        rows = movie_store.Rows(items)
+        self.assertEqual(list(rows), items)
+        self.assertEqual(list(rows), items)
+        rows.db.execute('UPDATE records SET pos=999 WHERE pos=129')
+        with self.assertRaises(OSError):
+            list(rows)
+
+    def test_late_large_payload_preserves_replayable_rows(self):
+        rows = movie_store.Rows(range(501))
+        large = {'text': 'é' * 310000}
+        rows.extend([large, None])
+        self.assertEqual(list(rows), [*range(501), large, None])
+
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(folder)
