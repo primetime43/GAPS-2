@@ -1,10 +1,58 @@
 import json
+import os
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.services import config_store, movie_store
+from app.services import audio_store, config_store, movie_store
+
+
+def interrupt_cleanup(folder, target, phase):
+    config_store._DATA_DIR = folder
+    root = Path(folder)
+    pid = 'b' * 32
+    scope = 'a' * 64
+    key = 'last_scan_' + scope
+    if target == 'result':
+        config_store.put(key, dict(gaps=[1]))
+        victim = root / (key + '.json')
+    elif target == 'history':
+        victim = root / 'scan_history.json'
+        victim.write_text('[{"id":"archive","gaps":[{"tmdbId":1}]}]')
+    elif target == 'audio':
+        victim = root / ('audio_scan_result_' + pid + '.json')
+        victim.write_text('{"rows":[]}')
+        with audio_store.build(scope, pid) as snapshot:
+            snapshot.append([({'id': '1', 'title': 'A'}, '{"id":"1","title":"A"}')])
+            snapshot.finish({'settings': {}})
+        config_store.put('audio_scan_profiles', {pid: dict(id=pid, scope=scope, snapshot=snapshot.run)})
+    else:
+        config_store.put(key, dict(gaps=movie_store.Rows([1])))
+        reader = config_store.get(key)['gaps']
+        victim = reader.path
+        config_store.put(key, dict(gaps=movie_store.Rows([2])))
+        assert list(reader) == [1]
+
+    unlink = Path.unlink
+
+    def stop(path, *args, **kwargs):
+        if path == victim and phase == 'before':
+            os.kill(os.getpid(), signal.SIGKILL)
+        unlink(path, *args, **kwargs)
+        if path == victim and phase == 'after':
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    with patch.object(Path, 'unlink', stop):
+        if target == 'result':
+            config_store.put(key, dict(gaps=movie_store.Rows([2])))
+        elif target == 'reader':
+            del reader
+        else:
+            config_store.recover_scans()
 
 
 class ScanCleanupTests(unittest.TestCase):
@@ -96,6 +144,54 @@ class ScanCleanupTests(unittest.TestCase):
         path.write_bytes(b'other')
         del rows
         self.assertEqual(path.read_bytes(), b'other')
+
+    @unittest.skipUnless(hasattr(signal, 'SIGKILL'), 'Linux container interruption')
+    def test_interrupted_cleanup_is_repeatable(self):
+        for target in ('history', 'result', 'audio', 'reader'):
+            for phase in ('before', 'after'):
+                with self.subTest(target=target, phase=phase), tempfile.TemporaryDirectory() as folder, \
+                        patch.object(config_store, '_DATA_DIR', folder):
+                    result = subprocess.run([
+                        sys.executable, '-c',
+                        'import runpy,sys; runpy.run_path(sys.argv[1])["interrupt_cleanup"](*sys.argv[2:])',
+                        os.path.abspath(__file__), folder, target, phase,
+                    ], timeout=30)
+                    self.assertEqual(result.returncode, -signal.SIGKILL)
+                    config_store.recover_scans()
+                    config_store.recover_scans()
+                    root = Path(folder)
+                    if target == 'history':
+                        self.assertFalse((root / 'scan_history.json').exists())
+                        self.assertEqual(list(config_store.get('scan_history')[0]['gaps']), [{'tmdbId': 1}])
+                    elif target == 'audio':
+                        pid = 'b' * 32
+                        self.assertFalse((root / ('audio_scan_result_' + pid + '.json')).exists())
+                        profile = config_store.get('audio_scan_profiles')[pid]
+                        with audio_store.read(profile) as (_, rows):
+                            self.assertEqual(list(rows), [{'id': '1', 'title': 'A'}])
+                    else:
+                        self.assertFalse((root / (self.key + '.json')).exists())
+                        self.assertEqual(list(config_store.get(self.key)['gaps']), [2])
+                        self.assertEqual(len(list(root.rglob('*.sqlite3'))), 1)
+                    config_store.put(self.key, dict(gaps=movie_store.Rows([3])))
+                    self.assertEqual(list(config_store.get(self.key)['gaps']), [3])
+
+    def test_cleanup_io_error_is_retried_without_reverting_result(self):
+        old = self.root / (self.key + '.json')
+        old.write_text('{"gaps":[1]}')
+        unlink = Path.unlink
+
+        def fail(path, *args, **kwargs):
+            if path == old:
+                raise PermissionError('busy')
+            unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', fail):
+            config_store.put(self.key, dict(gaps=movie_store.Rows([2])))
+        self.assertTrue(old.exists())
+        self.assertEqual(list(config_store.get(self.key)['gaps']), [2])
+        config_store.recover_scans()
+        self.assertFalse(old.exists())
 
     def test_inventory_excludes_settings_manifests_caches_and_unknown_names(self):
         expected = {
