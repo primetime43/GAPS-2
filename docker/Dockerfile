@@ -33,6 +33,8 @@ ENV APP_VERSION=${APP_VERSION}
 ENV APP_CHANNEL=${APP_CHANNEL}
 ENV APP_BUILD_SOURCE=${APP_BUILD_SOURCE}
 ENV APP_INSTALL_TYPE=docker
+# Limit heap retained by glibc after concurrent scans on memory-constrained NAS devices.
+ENV MALLOC_ARENA_MAX=2
 LABEL io.gaps.updater.protocol="1"
 LABEL io.gaps.web-access="1"
 
