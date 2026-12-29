@@ -56,6 +56,7 @@ def persist_gap_scan(key: str, snapshot: dict, warning: str, *, legacy_key: str 
                 return tracker.use_published_rows(snapshot, config_store.get(key))
     except OSError as error:
         logger.warning('Failed to persist %s: %s', key, error)
+        raise
 
 
 def gap_scan_warning(items: str, checked: int, unchecked: int, gaps: list[dict], problems: list[str],
@@ -83,6 +84,7 @@ class ScanProgressTracker:
         self._seed_provider = seed_provider
         self._lock = threading.Lock()
         self._generation = 0
+        self._saving = None
         self._scope = scan_scope.get()
         self._progress = self._initial_progress()
         self._completed = dict(self._progress)
@@ -163,7 +165,8 @@ class ScanProgressTracker:
     def cancel(self) -> bool:
         """Stop the running scan. Returns True if one was running."""
         with self._lock:
-            if self._scope != scan_scope.get() or self._progress['status'] != 'scanning':
+            if (self._scope != scan_scope.get() or self._progress['status'] != 'scanning'
+                    or self._saving == self._generation):
                 return False
             self._generation += 1
             self._progress = self._base_progress()
@@ -186,11 +189,25 @@ class ScanProgressTracker:
             self._progress.update(fields)
             return True
 
+    def accept_result(self, generation: int) -> bool:
+        """Reserve the commit point without holding a lock during disk I/O.
+
+        Cancellation wins before this point. Later starts own their own progress,
+        while this accepted result may still be archived.
+        """
+        with self._lock:
+            if (self._generation != generation or self._saving == generation
+                    or self._progress['status'] != 'scanning'):
+                return False
+            self._saving = generation
+            return True
+
     def finish(self, generation: int, *, gaps: list, total_owned: int, completed_at: str) -> bool:
         """Mark the scan done with its results, unless superseded."""
         with self._lock:
             if self._generation != generation:
                 return False
+            self._saving = None
             self._progress['gaps'] = gaps
             self._progress['total_owned'] = total_owned
             self._progress['completed_at'] = completed_at
@@ -208,6 +225,9 @@ class ScanProgressTracker:
         if not isinstance(rows, movie_store.Rows) or rows.path is None or len(rows) != len(original):
             return
         with self._lock:
+            if self._saving == self._generation:
+                # The worker will pass these rows to finish after persistence.
+                return rows
             # Scheduled runs use the same persistence path. Only hand off
             # references belonging to the exact manual result just published.
             if self._completed_scope != scan_scope.get() or self._completed['gaps'] is not original:
@@ -224,6 +244,7 @@ class ScanProgressTracker:
         """Mark the scan errored, unless superseded."""
         with self._lock:
             if self._generation == generation:
+                self._saving = None
                 self._progress['error'] = redact_sensitive_text(error)
                 self._progress['status'] = 'error'
                 return True

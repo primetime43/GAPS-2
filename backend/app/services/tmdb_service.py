@@ -928,15 +928,8 @@ class TmdbService:
             completed_at = datetime.now(timezone.utc).isoformat()
             self._scan.update(generation, rating_filter_complete=True, scan_warning=result.warning)
             # A newer scan or a cancel superseded us — leave their state alone.
-            if not self._scan.finish(generation, gaps=result.gaps,
-                                     total_owned=len(owned_tmdb_ids), completed_at=completed_at):
+            if not self._scan.accept_result(generation):
                 return
-            published = self.persist_last_scan(result.gaps, owned_movies, owned_tmdb_ids, libraries, completed_at,
-                                               warning=result.warning, tracker=self._scan)
-            # Only replace the workspace after the tracker accepted this exact
-            # generation. In-flight readers retain their original reference.
-            if isinstance(published, movie_store.Rows):
-                result.gaps = published
             scan_history.record(
                 media_type='movie',
                 libraries=libraries,
@@ -948,6 +941,12 @@ class TmdbService:
                 completed_at=completed_at,
                 gaps=result.gaps,
             )
+            published = self.persist_last_scan(result.gaps, owned_movies, owned_tmdb_ids, libraries, completed_at,
+                                               warning=result.warning, tracker=self._scan)
+            if isinstance(published, movie_store.Rows):
+                result.gaps = published
+            self._scan.finish(generation, gaps=result.gaps, total_owned=len(owned_tmdb_ids),
+                              completed_at=completed_at)
         except Exception as e:
             if not self._scan.fail(generation, str(e)):
                 return
@@ -1156,8 +1155,8 @@ class TmdbService:
     def persist_last_tv_scan(
         self, result: TmdbGapScanResult, owned_tmdb_ids: set[int], libraries: list[str], completed_at: str,
         *, tracker: ScanProgressTracker | None = None,
-    ) -> None:
-        persist_gap_scan('last_tv_scan_tmdb', {
+    ) -> movie_store.Rows | None:
+        return persist_gap_scan('last_tv_scan_tmdb', {
             'provider': 'tmdb',
             'gaps': result.gaps,
             'total_owned': len(owned_tmdb_ids),
@@ -1181,17 +1180,19 @@ class TmdbService:
                 raise TmdbMetadataError(result.error)
             completed_at = datetime.now(timezone.utc).isoformat()
             self._tv_scan.update(generation, scan_warning=result.warning)
-            if not self._tv_scan.finish(
-                generation, gaps=result.gaps, total_owned=len(owned_tmdb_ids), completed_at=completed_at,
-            ):
+            if not self._tv_scan.accept_result(generation):
                 return
-            self.persist_last_tv_scan(result, owned_tmdb_ids, libraries, completed_at, tracker=self._tv_scan)
             scan_history.record(
                 media_type='tv', provider='tmdb', libraries=libraries,
                 total_owned=len(owned_tmdb_ids), missing=0,
                 status='partial' if result.warning else 'success', message=result.warning,
                 completed_at=completed_at, gaps=result.gaps,
             )
+            published = self.persist_last_tv_scan(result, owned_tmdb_ids, libraries, completed_at, tracker=self._tv_scan)
+            if isinstance(published, movie_store.Rows):
+                result.gaps = published
+            self._tv_scan.finish(generation, gaps=result.gaps, total_owned=len(owned_tmdb_ids),
+                                 completed_at=completed_at)
         except Exception as error:
             if self._tv_scan.fail(generation, str(error)):
                 if isinstance(error, TmdbMetadataError):

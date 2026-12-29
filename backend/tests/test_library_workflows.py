@@ -123,6 +123,7 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.app.notification_service.notify_scan_results.assert_not_called()
 
     def test_manual_movie_scan_can_load_while_a_scheduled_scan_loads_other_libraries(self):
+        self.enterContext(patch("app.services.scan_history.record"))
         self.media.get_active_server.return_value = {'server': 'Test server', 'token': 'test-token'}
         loading_b, resume_b = threading.Event(), threading.Event()
         ids = {'A': 1, 'B': 2, 'C': 3}
@@ -170,6 +171,7 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.assertEqual(tv_args['owned_series_ids'], set())
 
     def test_scheduled_scans_store_empty_results_when_the_library_is_emptied(self):
+        self.enterContext(patch("app.services.scan_history.record"))
         scheduler = ScheduleService.__new__(ScheduleService)
         scheduler._app = self.app
         scheduler._record_last_run = Mock()

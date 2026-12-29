@@ -177,6 +177,8 @@ def record(
             del history[MAX_HISTORY:]
             config_store.put(HISTORY_KEY, history)
     except OSError as e:
+        if status in ('success', 'partial'):
+            raise
         logger.warning("Failed to persist scan history: %s", e)
 
 

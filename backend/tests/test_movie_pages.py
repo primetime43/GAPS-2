@@ -195,7 +195,7 @@ class PublishedRowsTest(unittest.TestCase):
         self.assertTrue(self.tracker.finish(token, gaps=rows, total_owned=2, completed_at=stamp))
         return self.tracker.snapshot
 
-    def test_manual_history_releases_temporary_rows_before_compaction(self):
+    def test_manual_history_precedes_visibility_and_releases_workspace(self):
         service = TmdbService.__new__(TmdbService)
         service._scan = self.tracker
         token = self.tracker.begin(total=0, total_owned=0, libraries=['Films'])
@@ -205,13 +205,15 @@ class PublishedRowsTest(unittest.TestCase):
         seen = []
 
         def compact(**entry):
-            seen.append((original(), entry['gaps']))
+            seen.append((self.tracker.snapshot['status'], list(entry['gaps'])))
 
-        with patch('app.services.tmdb_service.scan_history.record', side_effect=compact):
+        with patch('app.services.tmdb_service.scan_history.record', new=compact):
             service._run_scan('fake', [], set(), False, ['Films'], token)
         self.assertEqual(len(seen), 1)
-        self.assertIsNone(seen[0][0])
-        self.assertIs(seen[0][1], self.tracker.snapshot['gaps'])
+        self.assertEqual(seen[0][0], 'scanning')
+        self.assertIsNone(original())
+        self.assertIs(result.gaps, self.tracker.snapshot['gaps'])
+        self.assertIsNotNone(result.gaps.path)
         self.assertEqual(list(seen[0][1]), [{'tmdbId': 7}])
 
     def test_published_rows_replace_workspace_without_invalidating_open_page(self):
@@ -250,7 +252,8 @@ class PublishedRowsTest(unittest.TestCase):
         scan_progress.persist_gap_scan('last_scan', verified, '', tracker=self.tracker)
         snapshot = self.finish('b')
         with patch.object(config_store, '_sidecar_write', side_effect=OSError('full')):
-            self.assertIsNone(scan_progress.persist_gap_scan('last_scan', snapshot, '', tracker=self.tracker))
+            with self.assertRaises(OSError):
+                scan_progress.persist_gap_scan('last_scan', snapshot, '', tracker=self.tracker)
         self.assertIs(self.tracker.snapshot['gaps'], snapshot['gaps'])
         self.assertEqual(config_store.get('last_scan')['completed_at'], 'a')
         scan_progress.persist_gap_scan('last_scan', snapshot, 'partial', tracker=self.tracker)

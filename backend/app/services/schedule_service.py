@@ -264,15 +264,13 @@ class ScheduleService:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=result.error)
                 return
 
-            # Persist last_scan the same way a manual scan does (shared helper), so
-            # the Missing page / incremental Update reflect scheduled runs too.
-            tmdb.persist_last_scan(
-                result.gaps, owned_movies, owned_ids, library_names,
-                datetime.now(timezone.utc).isoformat(), warning=result.warning,
-            )
-
+            completed_at = datetime.now(timezone.utc).isoformat()
             missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
             missing = scan_history.actionable_missing('movie', missing)
+            self._archive_result('movie', library_names, owned_ids, missing, result.warning, completed_at)
+            tmdb.persist_last_scan(
+                result.gaps, owned_movies, owned_ids, library_names, completed_at, warning=result.warning,
+            )
             collections = len(movie_store.IdSet(g['collectionName'] for g in missing)) if missing else 0
             logger.info(
                 "Scheduled movie scan complete for %s: %d missing across %d collections",
@@ -282,7 +280,7 @@ class ScheduleService:
                 status='partial' if result.warning else 'success',
                 libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=collections, total_owned=len(owned_ids),
-                gaps=missing, message=result.warning,
+                gaps=missing, message=result.warning, archived_at=completed_at,
             )
             if not owned_movies:
                 return
@@ -358,14 +356,16 @@ class ScheduleService:
                         message=result.error, media_type='tv', provider=provider,
                     )
                     return
-                tmdb.persist_last_tv_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
             else:
                 result = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
-                tvdb.persist_last_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
 
+            completed_at = datetime.now(timezone.utc).isoformat()
             warning = result.warning
             missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
             missing = scan_history.actionable_missing('tv', missing, provider)
+            self._archive_result('tv', library_names, owned_ids, missing, warning, completed_at, provider)
+            persist = tmdb.persist_last_tv_scan if provider == 'tmdb' else tvdb.persist_last_scan
+            persist(result, owned_ids, library_names, completed_at)
             group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
             franchises = len(movie_store.IdSet(g.get(group_key) or '' for g in missing)) if missing else 0
             logger.info(
@@ -376,7 +376,7 @@ class ScheduleService:
                 status='partial' if warning else 'success',
                 libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
-                gaps=missing, provider=provider, message=warning,
+                gaps=missing, provider=provider, message=warning, archived_at=completed_at,
             )
             if not owned_shows:
                 return
@@ -398,6 +398,15 @@ class ScheduleService:
     # -- Run history --
 
     @staticmethod
+    def _archive_result(media_type, libraries, owned_ids, gaps, warning, completed_at, provider=None):
+        # A dashboard can open a persisted result immediately, even after restart.
+        scan_history.record(
+            media_type=media_type, libraries=list(libraries), total_owned=len(owned_ids),
+            missing=len(gaps), trigger='scheduled', provider=provider, gaps=gaps,
+            status='partial' if warning else 'success', message=warning, completed_at=completed_at,
+        )
+
+    @staticmethod
     def _record_last_run(
         status: str,
         libraries: list[str],
@@ -411,8 +420,9 @@ class ScheduleService:
         server: str = '',
         provider: str | None = None,
         unchecked_count: int | None = None,
+        archived_at: str | None = None,
     ) -> None:
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = archived_at or datetime.now(timezone.utc).isoformat()
         message = redact_sensitive_text(message)
         entry = {
             'timestamp': timestamp,
@@ -440,7 +450,7 @@ class ScheduleService:
             logger.warning("Failed to persist scheduled scan history: %s", e)
         # Mirror into the unified scan history so the dashboard sees scheduled
         # runs alongside manual ones.
-        if media_type == 'episodes':
+        if media_type == 'episodes' or archived_at is not None:
             return
         scan_history.record(
             media_type=media_type,

@@ -975,8 +975,8 @@ class TvdbService:
     def persist_last_scan(
         self, result: TvdbFranchiseScanResult, owned_series_ids: set[int], libraries: list[str], completed_at: str,
         *, tracker: ScanProgressTracker | None = None,
-    ) -> None:
-        persist_gap_scan('last_tv_scan_tvdb', {
+    ) -> movie_store.Rows | None:
+        return persist_gap_scan('last_tv_scan_tvdb', {
             'provider': 'tvdb',
             'gaps': result.gaps,
             'total_owned': len(owned_series_ids),
@@ -997,10 +997,8 @@ class TvdbService:
             completed_at = datetime.now(timezone.utc).isoformat()
             # A newer scan or a cancel superseded us — leave their state alone.
             self._scan.update(generation, scan_warning=result.warning)
-            if not self._scan.finish(generation, gaps=result.gaps,
-                                     total_owned=len(owned_series_ids), completed_at=completed_at):
+            if not self._scan.accept_result(generation):
                 return
-            self.persist_last_scan(result, owned_series_ids, libraries, completed_at, tracker=self._scan)
             scan_history.record(
                 media_type='tv',
                 libraries=libraries,
@@ -1012,6 +1010,11 @@ class TvdbService:
                 completed_at=completed_at,
                 gaps=result.gaps,
             )
+            published = self.persist_last_scan(result, owned_series_ids, libraries, completed_at, tracker=self._scan)
+            if isinstance(published, movie_store.Rows):
+                result.gaps = published
+            self._scan.finish(generation, gaps=result.gaps, total_owned=len(owned_series_ids),
+                              completed_at=completed_at)
         except Exception as e:
             if not self._scan.fail(generation, str(e)):
                 return
