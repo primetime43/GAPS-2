@@ -233,6 +233,45 @@ class MovieStoreTests(TestCase):
         self.assertEqual(list(scan_history.get_by_id('legacy')['gaps']), [dict(tmdbId=2)])
         self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
 
+    def test_migrate_v1_history_only_when_not_pinned(self):
+        import sqlite3
+        from contextlib import closing
+
+        key = 'scan_history_' + 'a' * 64
+        token = 'b' * 32
+        path = self.root / (key + '.' + token + '.sqlite3')
+        items = [dict(name=f'Film {i}') for i in range(150)]
+        with closing(sqlite3.connect(path)) as db:
+            rows = movie_store.Rows(items)
+            rows.db.backup(db)
+            db.execute('PRAGMA user_version=1')
+        config_store._sidecar_write(key + '.v1', [dict(id='old', gaps=dict(movieRowsV1=token, count=len(items)))])
+        config_store.recover_scans()
+        pinned = scan_history.get_by_id('old')['gaps']
+        path = pinned.path
+        before = path.read_bytes()
+        movie_store.compress_existing(self.root, config_store._SIDECAR_LOCK)
+        self.assertEqual(path.read_bytes(), before)
+        del pinned
+        with patch.object(movie_store.os, 'replace', side_effect=OSError('full')):
+            movie_store.compress_existing(self.root, config_store._SIDECAR_LOCK)
+        self.assertEqual(path.read_bytes(), before)
+        movie_store.compress_existing(self.root, config_store._SIDECAR_LOCK)
+        self.assertNotEqual(path.read_bytes(), before)
+        self.assertEqual(list(scan_history.get_by_id('old')['gaps']), items)
+
+    def test_compressed_history_positions_and_large_record(self):
+        items = [dict(name=f'Film {i}', posterUrl=None) for i in range(515)]
+        items[260]['name'] = 'é' * 310000
+        config_store.put('scan_history', [dict(gaps=movie_store.Rows(items))])
+        saved = config_store.get('scan_history')[0]['gaps']
+        self.assertEqual(list(saved), items)
+        positions = [515, 129, 128, 1, 260, 261, 262, 128]
+        self.assertEqual(saved.page_by_position(positions), {i: items[i-1] for i in positions})
+        self.assertTrue(saved.has_stored_posters())
+        with self.assertRaises(OSError):
+            saved.page_by_position([516])
+
     def test_account_boundary_and_missing_file_never_becomes_empty(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))
         doc = config_store.get('last_scan')

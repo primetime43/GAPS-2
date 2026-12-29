@@ -13,6 +13,8 @@ from itertools import chain, islice
 from pathlib import Path
 from uuid import uuid4
 
+from app.services import history_blocks
+
 BATCH = 500
 _encode = json.JSONEncoder(separators=(',', ':')).encode
 logger = logging.getLogger(__name__)
@@ -233,7 +235,11 @@ class Rows(_Ordered):
             yield from self._read(self.db)
         else:
             with self._reading(export), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
-                if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+                version = db.execute('PRAGMA user_version').fetchone()[0]
+                if version == history_blocks.VERSION:
+                    yield from history_blocks.records(db, self.count)
+                    return
+                if version != 1:
                     raise OSError('Unsupported movie result format')
                 yield from self._read(db)
 
@@ -253,7 +259,10 @@ class Rows(_Ordered):
         if self.path is None:
             return read(self.db)
         with self._reading(), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
-            if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == history_blocks.VERSION:
+                return history_blocks.page(db, positions)
+            if version != 1:
                 raise OSError('Unsupported movie result format')
             return read(db)
 
@@ -271,7 +280,10 @@ class Rows(_Ordered):
         # A published generation has a unique path. Keep only the preflight
         # verdict, never a Rows object that would pin a retired history.
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-            if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == history_blocks.VERSION:
+                return all('posterUrl' in item for item in history_blocks.records(db, count_expected))
+            if version != 1:
                 raise OSError('Unsupported movie result format')
             try:
                 # A JSON null means artwork was checked. Only an absent field
@@ -581,6 +593,47 @@ def reclaim(root, key, data):
     purge(root, key, keep)
 
 
+def compress_existing(folder, lock):
+    """Upgrade immutable v1 histories outside the request and scheduler paths."""
+    root = Path(folder).resolve() / 'history'
+    for path in root.glob('scan_history*.sqlite3'):
+        if not re.fullmatch(r'scan_history(?:_[a-f0-9]{64})?\.(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?'
+                            r'[a-f0-9]{32}\.sqlite3', path.name) or path.is_symlink():
+            continue
+        temp = path.with_suffix('.packing')
+        try:
+            # One migration worker per data directory. No reader sees the temporary file.
+            temp.unlink(missing_ok=True)
+            Path(str(temp) + '-journal').unlink(missing_ok=True)
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as source:
+                if source.execute('PRAGMA user_version').fetchone()[0] != 1:
+                    continue
+                count = source.execute('SELECT count(*) FROM records').fetchone()[0]
+                os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                with closing(sqlite3.connect(temp)) as target:
+                    target.execute('PRAGMA cache_size=-512')
+                    history_blocks.write(source, target, count)
+                    if target.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                        raise OSError('Invalid compressed archive')
+                    for item, (payload,) in zip(history_blocks.records(target, count),
+                                                source.execute('SELECT payload FROM records ORDER BY pos'),
+                                                strict=True):
+                        if item != json.loads(payload):
+                            raise OSError('History content mismatch')
+            with lock:
+                # A concurrent publication may have evicted the old generation.
+                if path.exists() and path not in _readers:
+                    os.replace(temp, path)
+                    _release_history_cache(path)
+        except (OSError, sqlite3.Error, ValueError):
+            logger.warning('History compression deferred for %s', path.name, exc_info=True)
+        finally:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                logger.warning('Cannot clean temporary archive %s', temp.name)
+
+
 def _release_history_cache(path):
     """Let Linux reclaim large, cold history snapshots after SQLite synced them."""
     if not hasattr(os, 'posix_fadvise') or not hasattr(os, 'POSIX_FADV_DONTNEED'):
@@ -616,11 +669,14 @@ def publish(folder, key, data, write):
             created.append(path)
             with closing(sqlite3.connect(path)) as db:
                 db.execute('PRAGMA cache_size=-512')
-                rows.db.backup(db)
-                count, first, last = db.execute('SELECT count(*), min(pos), max(pos) FROM records').fetchone()
-                if count != len(rows) or (count and (first != 1 or last != count)):
-                    raise OSError('Incomplete movie result')
-                db.execute('PRAGMA user_version=1')
+                if history:
+                    history_blocks.write(rows.db, db, len(rows))
+                else:
+                    rows.db.backup(db)
+                    count, first, last = db.execute('SELECT count(*), min(pos), max(pos) FROM records').fetchone()
+                    if count != len(rows) or (count and (first != 1 or last != count)):
+                        raise OSError('Incomplete movie result')
+                    db.execute('PRAGMA user_version=1')
             if key == 'scan_history' or key.startswith('scan_history_'):
                 _release_history_cache(path)
         else:

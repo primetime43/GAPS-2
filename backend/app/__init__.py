@@ -132,4 +132,5 @@ def create_app(config_name=None):
         def frontend(path):
             return serve_frontend(dist_dir, path)
 
+    config_store.compress_archives()
     return app

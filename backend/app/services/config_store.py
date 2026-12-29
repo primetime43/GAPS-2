@@ -466,6 +466,12 @@ def _relocate_scans(root):
             logger.warning('Keeping previous scan path for %s', key)
 
 
+def compress_archives():
+    if (Path(_DATA_DIR) / 'history').is_dir():
+        threading.Thread(target=movie_store.compress_existing, args=(_DATA_DIR, _SIDECAR_LOCK),
+                         name='history-compression', daemon=True).start()
+
+
 def recover_scans():
     """Called before scheduling, with no active scans in the application worker."""
     from app.services import audio_store
