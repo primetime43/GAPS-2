@@ -57,6 +57,46 @@ class ScanCleanupTests(unittest.TestCase):
         config_store.recover_scans()
         self.assertFalse(old.exists())
 
+    def test_retired_file_lives_until_last_iterator_closes(self):
+        config_store.put(self.key, dict(gaps=movie_store.Rows(range(1000))))
+        rows = config_store.get(self.key)['gaps']
+        path = rows.path
+        left = rows.iter_records(export=True)
+        right = iter(rows)
+        self.assertEqual(next(left), 0)
+        self.assertEqual(next(right), 0)
+        del rows
+        for i in range(3):
+            config_store.put(self.key, dict(gaps=movie_store.Rows([i])))
+        self.assertTrue(path.exists())
+        left.close()
+        self.assertTrue(path.exists())
+        self.assertEqual(list(right), list(range(1, 1000)))
+        self.assertFalse(path.exists())
+        self.assertEqual(list(config_store.get(self.key)['gaps']), [2])
+
+    def test_republished_and_verified_rows_do_not_expire(self):
+        config_store.put(self.key, dict(gaps=movie_store.Rows([1])))
+        old = config_store.get(self.key)
+        path = old['gaps'].path
+        config_store.put(self.key, dict(gaps=movie_store.Rows([2])))
+        config_store.put(self.key, dict(gaps=movie_store.Rows([3]), last_verified=old))
+        del old
+        self.assertTrue(path.exists())
+        self.assertEqual(list(config_store.get(self.key)['last_verified']['gaps']), [1])
+        config_store.put(self.key, dict(gaps=movie_store.Rows([4])))
+        self.assertFalse(path.exists())
+
+    def test_retirement_does_not_remove_replacement_file(self):
+        config_store.put(self.key, dict(gaps=movie_store.Rows([1])))
+        rows = config_store.get(self.key)['gaps']
+        path = rows.path
+        config_store.put(self.key, dict(gaps=movie_store.Rows([2])))
+        path.rename(self.root / 'moved.sqlite3')
+        path.write_bytes(b'other')
+        del rows
+        self.assertEqual(path.read_bytes(), b'other')
+
     def test_inventory_excludes_settings_manifests_caches_and_unknown_names(self):
         expected = {
             'last_scan': 'result', self.key: 'result',

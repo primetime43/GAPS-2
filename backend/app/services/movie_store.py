@@ -861,11 +861,38 @@ def _snapshot_name(key, name):
     return re.fullmatch(re.escape(key) + r'\.(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?[0-9a-f]{32}\.sqlite3', name)
 
 
+def _unlink_retired(path, identity):
+    # Called by the last reader, potentially while the sidecar lock is held.
+    # Never re-enter config_store or delete a replacement at the same path.
+    try:
+        if path in _readers or path.is_symlink() or not os.path.samestat(path.stat(), identity):
+            return
+        Path(str(path) + '-journal').unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning('Deferred cleanup of %s until the next scan or restart', path.name)
+
+
 def purge(root, key, keep=()):
+    # A partial scan may retain or republish a previous verified snapshot.
+    # Disarm pending cleanup before releasing any of the publisher's references.
+    for path in keep:
+        retirement = getattr(_readers.get(path), '_retirement', None)
+        if retirement is not None:
+            retirement.detach()
     try:
         for path in _folder(root, key).glob(f'{key}.*.sqlite3'):
-            if path not in keep and path not in _readers and _snapshot_name(key, path.name):
-                Path(str(path) + '-journal').unlink(missing_ok=True)
-                path.unlink()
+            if path in keep or not _snapshot_name(key, path.name) or path.is_symlink():
+                continue
+            reader = _readers.get(path)
+            if reader is None:
+                _unlink_retired(path, path.stat())
+                continue
+            retirement = getattr(reader, '_retirement', None)
+            if retirement is None or not retirement.alive:
+                reader._retirement = weakref.finalize(reader, _unlink_retired, path, path.stat())
+                reader._retirement.atexit = False
     except OSError:
         logger.warning('Could not reclaim unused movie result files')
