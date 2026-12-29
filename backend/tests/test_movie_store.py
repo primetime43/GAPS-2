@@ -219,6 +219,26 @@ class MovieStoreTests(TestCase):
         scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=4, year='2000')]))
         self.assertEqual(scan_history.load()[1:], expected[::2])
 
+    def test_recover_first_publish_before_and_after_manifest_rename(self):
+        key = 'scan_history_' + 'a' * 64
+        folder = self.root / 'history'
+        folder.mkdir()
+        orphan = folder / (key + '.' + 'b' * 32 + '.sqlite3')
+        unmarked = folder / (key + '.' + 'c' * 32 + '.sqlite3')
+        unmarked.touch()
+        for suffix in ('', '.pending', '-journal'):
+            Path(str(orphan) + suffix).touch()
+        config_store.recover_scans()
+        self.assertEqual(list(folder.iterdir()), [unmarked])
+        config_store.put('scan_history', [dict(gaps=movie_store.Rows([dict(tmdbId=8)]))])
+        path = config_store.get('scan_history')[0]['gaps'].path
+        marker = Path(str(path) + '.pending')
+        marker.touch()
+        (self.root / (key + '.v1.json')).unlink()
+        config_store.recover_scans()
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(config_store.get('scan_history')[0]['gaps']), [dict(tmdbId=8)])
+
     def test_startup_migration_resumes_and_preserves_scoped_snapshots(self):
         key = 'scan_history_' + 'a' * 64
         source = self.root / (key + '.json')

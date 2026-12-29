@@ -493,6 +493,7 @@ def recover_scans():
     if not root.is_dir():
         return
     with _SIDECAR_LOCK:
+        movie_store.recover_first_publications(root, _scan_document)
         _relocate_scans(root)
         for path in root.glob('*.json.tmp'):
             key = path.name[:-9].removesuffix('.mirror').removesuffix('.v1')

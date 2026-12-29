@@ -605,6 +605,24 @@ def reclaim(root, key, data):
     purge(root, key, keep)
 
 
+def recover_first_publications(root, is_scan):
+    """Reclaim only explicitly marked, unpublished files, before any worker starts."""
+    for folder in (root / 'history', root / 'results'):
+        for marker in folder.glob('*.sqlite3.pending'):
+            path = marker.with_suffix('')
+            key = path.name.partition('.')[0]
+            if not is_scan(key) or not _snapshot_name(key, path.name) or marker.is_symlink():
+                continue
+            try:
+                # The process may have died after publishing either manifest.
+                if not any((root / (key + suffix)).exists() for suffix in ('.v1.json', '.v1.mirror.json')):
+                    Path(str(path) + '-journal').unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+                marker.unlink()
+            except OSError:
+                logger.warning('First publication cleanup deferred for %s', key)
+
+
 def compress_existing(folder, lock):
     """Upgrade immutable v1 histories outside the request and scheduler paths."""
     root = Path(folder).resolve() / 'history'
@@ -669,6 +687,7 @@ def publish(folder, key, data, write):
               if isinstance(item, dict)} if history else {}
     keep = set()
     created = []
+    pending = []
 
     def save(rows):
         if not isinstance(rows, Rows):
@@ -677,6 +696,12 @@ def publish(folder, key, data, write):
             token = uuid4().hex
             label = labels.get(id(rows), '')
             path = root / f'{key}.{label}{token}.sqlite3'
+            # Until the first manifest exists, normal manifest-based reclamation
+            # cannot discover an interrupted write. Mark only our own new file.
+            if not (root.parent / (key + '.v1.json')).exists():
+                marker = Path(str(path) + '.pending')
+                marker.touch(mode=0o600, exist_ok=False)
+                pending.append(marker)
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             created.append(path)
             with closing(sqlite3.connect(path)) as db:
@@ -714,15 +739,25 @@ def publish(folder, key, data, write):
         if isinstance(exc, sqlite3.Error):
             raise OSError('Unable to store movie results') from exc
         raise
+    finally:
+        for marker in pending:
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                logger.warning('Could not remove publication marker for %s', key)
     purge(folder, key, keep)
     return manifest
+
+
+def _snapshot_name(key, name):
+    return re.fullmatch(re.escape(key) + r'\.(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?[0-9a-f]{32}\.sqlite3', name)
 
 
 def purge(root, key, keep=()):
     try:
         for path in _folder(root, key).glob(f'{key}.*.sqlite3'):
-            if (path not in keep and path not in _readers
-                    and re.fullmatch(re.escape(key) + r'\.(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?[0-9a-f]{32}\.sqlite3', path.name)):
+            if path not in keep and path not in _readers and _snapshot_name(key, path.name):
+                Path(str(path) + '-journal').unlink(missing_ok=True)
                 path.unlink()
     except OSError:
         logger.warning('Could not reclaim unused movie result files')
