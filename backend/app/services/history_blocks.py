@@ -52,29 +52,35 @@ def write(source, target, expected):
 
 def _unpack(n, data):
     if n == 0:
-        return [data]
+        return data
     try:
         stream = zlib.decompressobj()
         rows = stream.decompress(data, MAX_BYTES + 1)
         if len(rows) > MAX_BYTES or not stream.eof or stream.unused_data:
             raise OSError('Invalid history block')
-        items = rows.split(b'\n')
-        if not 0 < n <= MAX_ROWS or len(items) != n:
+        if not 0 < n <= MAX_ROWS or rows.count(b'\n') != n - 1:
             raise OSError('Incomplete history block')
-        return items
+        return rows
     except zlib.error as exc:
         raise OSError('Damaged history block') from exc
 
 
 def records(db, count):
     seen = 0
+    decode = json.JSONDecoder().decode
     for first, n, data in db.execute('SELECT first,n,data FROM blocks ORDER BY first'):
         if first != seen + 1:
             raise OSError('Invalid history order')
         # A single JSON decoder call shares field names across this bounded block.
         raw = _unpack(n, data)
-        items = json.loads(b'[' + b','.join(raw) + b']')
-        if len(items) != len(raw):
+        if not n:
+            yield json.loads(raw)
+            seen += 1
+            continue
+        # JSON strings escape newlines. Replace the row boundaries in one
+        # pass instead of allocating and joining up to 128 byte strings.
+        items = decode('[' + raw.replace(b'\n', b',').decode('utf-8') + ']')
+        if len(items) != n:
             raise OSError('Invalid history block contents')
         seen += len(items)
         yield from items
@@ -95,7 +101,8 @@ def page(db, positions):
             if not block:
                 raise OSError('Missing history block')
             first, n, data = block
-            items = _unpack(n, data)
+            raw = _unpack(n, data)
+            items = raw.split(b'\n') if n else [raw]
         if not first <= pos < first + len(items):
             raise OSError('Missing history record')
         result[pos] = json.loads(items[pos - first])

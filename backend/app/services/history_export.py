@@ -60,9 +60,11 @@ def csv_rows(columns, rows):
     write(columns)
     count = 0
     for row in rows:
-        if (_standard_row(row) and not _FORMULA(row[0])
-                and not _FORMULA(row[1])
-                and not _FORMULA(row[2])):
+        # Alphanumeric starts cannot introduce a formula. Keep the full
+        # whitespace/BOM check for every other prefix in the generic path.
+        if (_standard_row(row) and (not row[0] or row[0][0].isalnum())
+                and (not row[1] or row[1][0].isalnum())
+                and (not row[2] or row[2][0].isalnum())):
             write(row)
         else:
             write(map(_csv_text, row))
@@ -108,6 +110,7 @@ def _row(number, values):
     if (_standard_row(values)
             and not _SPECIAL_XML.search(values[0]) and not _SPECIAL_XML.search(values[1])
             and not _SPECIAL_XML.search(values[2])):
+        number = str(number)
         return (f'<row r="{number}">'
                 f'<c r="A{number}" t="inlineStr"><is><t xml:space="preserve">{values[0]}</t></is></c>'
                 f'<c r="B{number}" t="inlineStr"><is><t xml:space="preserve">{values[1]}</t></is></c>'
