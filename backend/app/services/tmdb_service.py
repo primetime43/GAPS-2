@@ -146,7 +146,7 @@ class TmdbService:
         # the multi-MB JSON write to disk.
         self._cache_lock = threading.Lock()
         self._cache_save_lock = threading.Lock()
-        self._movie_db = MovieCache(os.path.join(config_store.data_dir(), 'tmdb_collections.sqlite3'),
+        self._movie_db = MovieCache(config_store.cache_path('tmdb_collections.sqlite3'),
                                     self._language, _CACHE_TTL_SECONDS)
         self._load_persistent_cache()
 

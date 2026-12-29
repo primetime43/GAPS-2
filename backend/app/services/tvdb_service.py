@@ -291,7 +291,7 @@ class TvdbService:
 
     def _load_cache(self) -> None:
         try:
-            path = os.path.join(config_store.data_dir(), 'tvdb_metadata.sqlite3')
+            path = config_store.cache_path('tvdb_metadata.sqlite3')
             os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             self._disk = sqlite3.connect(path, timeout=3, check_same_thread=False)
             if self._disk.execute('PRAGMA user_version').fetchone()[0] not in (0, 1):

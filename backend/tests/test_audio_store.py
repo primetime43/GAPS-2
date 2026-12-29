@@ -431,6 +431,27 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertFalse(self.db.exists())
         self.assertEqual(self.scan()['result']['rows'], previous['rows'])
 
+    def test_split_shared_database_retries_on_interruption(self):
+        previous = self.scan()['result']['rows']
+        second = self.service.save('jellyfin', self.active, dict(self.settings, name='Second'))['id']
+        with patch.object(audio_store, '_path', return_value=str(self.db)):
+            self.service.start('jellyfin', self.active, second, scheduled=True)
+        old = self.root / 'scans.sqlite3'
+        self.db.rename(old)
+        self.assertEqual(self.client.get(self.url).json['result']['rows'], previous)
+        with patch.object(audio_store, '_metadata', side_effect=OSError('interrupted')):
+            config_store.recover_scans()
+        self.assertTrue(old.exists())
+        self.assertEqual(self.client.get(self.url).json['result']['rows'], previous)
+        config_store.recover_scans()
+        config_store.recover_scans()
+        self.assertFalse(old.exists())
+        self.assertEqual(self.client.get(self.url).json['result']['rows'], previous)
+        for pid in (self.pid, second):
+            with audio_store._connect(pid) as db:
+                self.assertEqual(db.execute('SELECT profile FROM audio_runs').fetchall(), [(pid,)])
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+
     def test_profiles_with_shared_library_keep_independent_files(self):
         self.scan()
         second = self.service.save('jellyfin', self.active, dict(self.settings, name='../Été?'))['id']

@@ -137,17 +137,17 @@ class MovieStoreTests(TestCase):
                 config_store.put(key, first)
         self.assertEqual(config_store.get(key), old)
         self.assertFalse(list(self.root.glob('*.tmp')))
-        self.assertFalse(list(self.root.glob('*.sqlite3')))
+        self.assertFalse(list(self.root.rglob('*.sqlite3')))
         config_store.put(key, first)
         self.assertEqual(json.loads(path.read_text()), old)
         reader = config_store.get(key)['gaps']
         config_store.put(key, dict(gaps=movie_store.Rows([2])))
         self.assertEqual(list(reader), list(range(1001)))
         self.assertEqual(config_store.get(key)['gaps'], [2])
-        self.assertEqual(len(list(self.root.glob('*.sqlite3'))), 2)
+        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 2)
         del reader
         config_store.put(key, dict(gaps=movie_store.Rows([3])))
-        self.assertEqual(len(list(self.root.glob('*.sqlite3'))), 1)
+        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
 
     def test_invalid_second_array_leaves_no_orphan_or_partial_update(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))
@@ -190,11 +190,11 @@ class MovieStoreTests(TestCase):
         with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 scan_history.load()
-        self.assertEqual(list(self.root.iterdir()), [path])
+        self.assertEqual([p for p in self.root.rglob('*') if p.is_file()], [path])
         self.assertEqual(scan_history.load(include_gaps=True), source)
         self.assertIsNotNone(scan_history.get_by_id('abc')['gaps'].path)
         self.assertEqual(path.read_bytes(), original)
-        self.assertEqual(len(list(self.root.glob('*.sqlite3'))), 1)
+        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
 
     def test_invalid_legacy_history_does_not_activate_or_overwrite(self):
         path = self.root / ('scan_history_' + 'a' * 64 + '.json')
@@ -202,7 +202,7 @@ class MovieStoreTests(TestCase):
             path.write_text(raw)
             with self.assertRaises(OSError):
                 scan_history.load()
-            self.assertEqual(list(self.root.iterdir()), [path])
+            self.assertEqual([p for p in self.root.rglob('*') if p.is_file()], [path])
 
     def test_history_recovers_manifest_and_isolates_only_missing_entry(self):
         for i in range(3):
@@ -218,6 +218,20 @@ class MovieStoreTests(TestCase):
         self.assertEqual(scan_history.load(), expected[::2])
         scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=4, year='2000')]))
         self.assertEqual(scan_history.load()[1:], expected[::2])
+
+    def test_startup_migration_resumes_and_preserves_scoped_snapshots(self):
+        key = 'scan_history_' + 'a' * 64
+        source = self.root / (key + '.json')
+        source.write_text(json.dumps([dict(id='legacy', gaps=[dict(tmdbId=2)])]))
+        config_store.recover_scans()
+        self.assertFalse(source.exists())
+        path = scan_history.get_by_id('legacy')['gaps'].path
+        self.assertEqual(path.parent.name, 'history')
+        path.rename(self.root / path.name)
+        config_store.recover_scans()
+        config_store.recover_scans()
+        self.assertEqual(list(scan_history.get_by_id('legacy')['gaps']), [dict(tmdbId=2)])
+        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
 
     def test_account_boundary_and_missing_file_never_becomes_empty(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))

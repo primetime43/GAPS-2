@@ -525,6 +525,26 @@ def has_rows(value):
                for entry in entries)
 
 
+def _folder(folder, key):
+    return Path(folder).resolve() / ('history' if key.startswith('scan_history') else 'results')
+
+
+def _snapshot_path(folder, key, token, label=''):
+    name = f'{key}.{label}{token}.sqlite3'
+    new = _folder(folder, key) / name
+    old = Path(folder).resolve() / name
+    if not new.exists() and old.is_file():
+        return old
+    return new
+
+
+def _history_label(entry):
+    stamp = re.sub('[^0-9]', '', str(entry.get('timestamp', '')))[:14]
+    media = 'tv' if entry.get('mediaType') == 'tv' else 'movies'
+    provider = 'tvdb' if entry.get('provider') == 'tvdb' else 'tmdb'
+    return f'{stamp}_{media}_{provider}.' if len(stamp) == 14 else ''
+
+
 def decode(folder, key, data):
     def resolve(value):
         if not isinstance(value, dict) or 'movieRowsV1' not in value:
@@ -532,7 +552,10 @@ def decode(folder, key, data):
         token = value['movieRowsV1']
         if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
             raise InvalidSnapshot('Invalid movie result id')
-        return _open(Path(folder).resolve() / f'{key}.{token}.sqlite3', value.get('count'))
+        label = value.get('label', '')
+        if not isinstance(label, str) or not re.fullmatch(r'(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?', label):
+            raise InvalidSnapshot('Invalid history label')
+        return _open(_snapshot_path(folder, key, token, label), value.get('count'))
 
     if key.startswith('scan_history'):
         valid = []
@@ -574,7 +597,11 @@ def _release_history_cache(path):
 
 
 def publish(folder, key, data, write):
-    root = Path(folder).resolve()
+    root = _folder(folder, key)
+    root.mkdir(exist_ok=True, mode=0o700)
+    history = key.startswith('scan_history')
+    labels = {id(item.get('gaps')): _history_label(item) for item in data
+              if isinstance(item, dict)} if history else {}
     keep = set()
     created = []
 
@@ -583,7 +610,8 @@ def publish(folder, key, data, write):
             return rows
         if rows.path is None:
             token = uuid4().hex
-            path = root / f'{key}.{token}.sqlite3'
+            label = labels.get(id(rows), '')
+            path = root / f'{key}.{label}{token}.sqlite3'
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             created.append(path)
             with closing(sqlite3.connect(path)) as db:
@@ -598,10 +626,11 @@ def publish(folder, key, data, write):
         else:
             path = rows.path
             token = path.name.split('.')[-2]
-            if path != root / f'{key}.{token}.sqlite3':
+            label = path.name[len(key)+1:-len(token)-8]
+            if path != _snapshot_path(folder, key, token, label):
                 raise OSError('Movie result belongs to another scope')
         keep.add(path)
-        return {'movieRowsV1': token, 'count': len(rows)}
+        return {'movieRowsV1': token, 'count': len(rows), **({'label': label} if label else {})}
 
     try:
         manifest = _map_arrays(data, save)
@@ -617,15 +646,15 @@ def publish(folder, key, data, write):
         if isinstance(exc, sqlite3.Error):
             raise OSError('Unable to store movie results') from exc
         raise
-    purge(root, key, keep)
+    purge(folder, key, keep)
     return manifest
 
 
 def purge(root, key, keep=()):
     try:
-        for path in Path(root).resolve().glob(f'{key}.*.sqlite3'):
+        for path in _folder(root, key).glob(f'{key}.*.sqlite3'):
             if (path not in keep and path not in _readers
-                    and re.fullmatch(re.escape(key) + r'\.[0-9a-f]{32}\.sqlite3', path.name)):
+                    and re.fullmatch(re.escape(key) + r'\.(?:[0-9]{14}_(?:movies|tv)_(?:tmdb|tvdb)\.)?[0-9a-f]{32}\.sqlite3', path.name)):
                 path.unlink()
     except OSError:
         logger.warning('Could not reclaim unused movie result files')

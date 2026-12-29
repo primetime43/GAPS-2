@@ -435,6 +435,37 @@ def _manifest(key):
     return None
 
 
+def cache_path(name):
+    """Move an idle cache atomically. Keep a database with live journals in place."""
+    root = Path(data_dir())
+    source = root / name
+    target = root / 'cache' / name
+    try:
+        target.parent.mkdir(exist_ok=True, mode=0o700)
+        if source.exists() and not target.exists():
+            if any(Path(str(source) + ext).exists() for ext in ('-journal', '-wal', '-shm')):
+                return str(source)
+            source.rename(target)
+    except OSError:
+        logger.warning('Cache relocation deferred for %s', name)
+        return str(source)
+    return str(target)
+
+
+def _relocate_scans(root):
+    for path in root.glob('*.sqlite3'):
+        key, _, tail = path.name.partition('.')
+        if not _scan_document(key) or not re.fullmatch(r'[a-f0-9]{32}\.sqlite3', tail):
+            continue
+        target = movie_store._folder(root, key) / path.name
+        try:
+            if not target.exists() and not path.is_symlink():
+                target.parent.mkdir(exist_ok=True, mode=0o700)
+                path.rename(target)
+        except OSError:
+            logger.warning('Keeping previous scan path for %s', key)
+
+
 def recover_scans():
     """Called before scheduling, with no active scans in the application worker."""
     from app.services import audio_store
@@ -442,6 +473,7 @@ def recover_scans():
     if not root.is_dir():
         return
     with _SIDECAR_LOCK:
+        _relocate_scans(root)
         for path in root.glob('*.json.tmp'):
             key = path.name[:-9].removesuffix('.mirror').removesuffix('.v1')
             if _scan_document(key) or _is_sidecar(key):
@@ -449,6 +481,20 @@ def recover_scans():
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.warning('Cannot clean incomplete scan document %s', path.name)
+        # Import historical JSON one entry at a time through the streaming reader.
+        # A completed import has a primary and a mirror. Neither may be shadowed
+        # by a second import after an interrupted deployment.
+        for source in root.glob('scan_history*.json'):
+            key = source.stem
+            if not _scan_document(key):
+                continue
+            try:
+                if _manifest(key) is None:
+                    movie_store.import_history(root, key, source, _publish_manifest)
+                if Path(_sidecar_path(key + '.v1.mirror')).exists():
+                    source.unlink()
+            except (OSError, ValueError):
+                logger.warning('History import deferred for %s', key, exc_info=True)
         for path in root.glob('*.v1.json'):
             key = path.name[:-8]
             if not _scan_document(key):
@@ -470,6 +516,7 @@ def recover_scans():
             except (OSError, ValueError):
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
     audio_store.recover()
+    audio_store.migrate_shared()
 
 
 def get(key: str, default=None):

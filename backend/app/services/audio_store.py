@@ -159,6 +159,47 @@ def recover():
             _recover_file(str(path))
 
 
+def migrate_shared():
+    """Copy only published generations, retrying any unfinished profile next boot."""
+    legacy = Path(_legacy_path())
+    if not legacy.is_file():
+        return
+    try:
+        profiles = config_store.get('audio_scan_profiles')
+        if not profiles or not isinstance(profiles, dict):
+            return
+        with _connect(path=str(legacy)) as source:
+            if source.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                raise sqlite3.DatabaseError('Unhealthy legacy Audio database')
+        for pid, profile in profiles.items():
+            run = profile.get('snapshot')
+            if not run:
+                continue
+            if pid != profile.get('id'):
+                raise ValueError('Mismatched profile')
+            with _connect(pid, create=True) as db:
+                db.execute('ATTACH DATABASE ? AS legacy', (legacy.resolve().as_uri() + '?mode=ro',))
+                if not db.execute('SELECT 1 FROM audio_runs WHERE run=?', (run,)).fetchone():
+                    with db:
+                        db.execute('BEGIN')
+                        db.execute('INSERT INTO audio_runs SELECT * FROM legacy.audio_runs '
+                                   'WHERE run=? AND scope=? AND profile=? AND metadata IS NOT NULL',
+                                   (run, profile['scope'], pid))
+                        _metadata(db, profile)
+                        for table in ('audio_movies', 'audio_labels', 'audio_groups', 'audio_members'):
+                            db.execute(f'INSERT INTO {table} SELECT * FROM legacy.{table} WHERE run=?', (run,))
+                        if db.execute('PRAGMA main.foreign_key_check').fetchone():
+                            raise sqlite3.IntegrityError('Invalid Audio membership')
+                _metadata(db, profile)
+                if db.execute('PRAGMA main.quick_check').fetchone() != ('ok',):
+                    raise sqlite3.DatabaseError('Unhealthy migrated database')
+        # All published pointers have been resolved in their own file.
+        if any(p.get('snapshot') for p in profiles.values()):
+            legacy.unlink()
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        logger.warning('Audio migration deferred. Keeping the original database.', exc_info=True)
+
+
 def _recover_file(path):
     try:
         with _connect(path=path) as db:
