@@ -1,0 +1,115 @@
+"""Interrupt real manual workers at the two manifest boundaries."""
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.services import config_store, movie_store, scan_history
+from app.services.scan_progress import ScanProgressTracker
+from app.services.tmdb_service import TmdbGapScanResult, TmdbService
+from app.services.tvdb_service import TvdbFranchiseScanResult, TvdbService
+
+
+def run_worker(kind, tracker, mid=2):
+    token = tracker.begin(total=1, total_owned=1, libraries=['Lab'])
+    rows = movie_store.Rows([dict(tmdbId=mid, tvdbId=mid, name='Test', year='2001')])
+    if kind == 'tvdb':
+        service = TvdbService.__new__(TvdbService)
+        service._scan = tracker
+        service.find_franchise_gaps = lambda *a: TvdbFranchiseScanResult(gaps=rows)
+        service._run_scan([], {1}, False, ['Lab'], token)
+    else:
+        service = TmdbService.__new__(TmdbService)
+        if kind == 'movie':
+            service._scan = tracker
+            service.find_collection_gaps = lambda *a, **kw: TmdbGapScanResult(gaps=rows)
+            service._run_scan('fixture', [], {1}, False, ['Lab'], token)
+        else:
+            service._tv_scan = tracker
+            service.find_tv_recommendation_gaps = lambda *a: TmdbGapScanResult(gaps=rows)
+            service._run_tv_scan([], {1}, False, ['Lab'], token)
+
+
+def interrupt(folder, key, kind, point):
+    config_store._DATA_DIR = folder
+    tracker = ScanProgressTracker(extra_fields={}, seed_key=key)
+    write = config_store._publish_manifest
+
+    def stop():
+        assert tracker.snapshot['status'] == 'scanning'
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    def cut(name, data):
+        if point == 'before-history' and name == 'scan_history.v1':
+            stop()
+        if point == 'before-result' and name == key + '.v1':
+            stop()
+        write(name, data)
+        if point == 'after-result' and name == key + '.v1':
+            stop()
+
+    with patch.object(config_store, '_publish_manifest', cut):
+        run_worker(kind, tracker)
+
+
+class ScanCommitTest(unittest.TestCase):
+    kinds = [('movie', 'last_scan'), ('tmdb', 'last_tv_scan_tmdb'), ('tvdb', 'last_tv_scan_tvdb')]
+
+    @unittest.skipUnless(hasattr(signal, 'SIGKILL'), 'Linux container interruption')
+    def test_interrupted_publication_never_exposes_unarchived_result(self):
+        for kind, key in self.kinds:
+            for point in ('before-history', 'before-result', 'after-result'):
+                with self.subTest(kind=kind, point=point), tempfile.TemporaryDirectory() as folder, \
+                        patch.object(config_store, '_DATA_DIR', folder):
+                    run_worker(kind, ScanProgressTracker(extra_fields={}, seed_key=key), 1)
+                    child = subprocess.run([
+                        sys.executable, '-c',
+                        'import runpy,sys; runpy.run_path(sys.argv[1])["interrupt"](*sys.argv[2:])',
+                        os.path.abspath(__file__), folder, key, kind, point,
+                    ], timeout=30)
+                    self.assertEqual(child.returncode, -signal.SIGKILL)
+                    config_store.recover_scans()
+                    config_store.recover_scans()
+                    history = scan_history.load(include_gaps=True)
+                    ids = [next(iter(row['gaps']))['tmdbId'] for row in history]
+                    self.assertEqual(ids, [1] if point == 'before-history' else [2, 1])
+                    restored = ScanProgressTracker(extra_fields={}, seed_key=key)
+                    latest = next(iter(restored.snapshot['gaps']))['tmdbId']
+                    self.assertEqual(latest, 2 if point == 'after-result' else 1)
+                    run_worker(kind, restored, 3)
+                    self.assertEqual(restored.snapshot['status'], 'done')
+                    self.assertEqual(len(scan_history.load()), len(ids) + 1)
+
+    def test_write_failures_do_not_report_success(self):
+        for kind, key in self.kinds:
+            for broken in ('scan_history', key):
+                with self.subTest(kind=kind, broken=broken), tempfile.TemporaryDirectory() as folder, \
+                        patch.object(config_store, '_DATA_DIR', folder):
+                    tracker = ScanProgressTracker(extra_fields={}, seed_key=key)
+                    write = config_store._publish_manifest
+
+                    def fail(name, data):
+                        if name == broken + '.v1':
+                            raise OSError('disk full')
+                        write(name, data)
+
+                    with patch.object(config_store, '_publish_manifest', fail):
+                        run_worker(kind, tracker)
+                    self.assertEqual(tracker.snapshot['status'], 'error')
+                    self.assertIsNone(config_store.get(key))
+
+    def test_commit_point_preserves_cancel_and_newer_generation(self):
+        tracker = ScanProgressTracker(extra_fields={}, seed_key='last_scan')
+        first = tracker.begin(total=1, total_owned=1, libraries=['A'])
+        self.assertTrue(tracker.cancel())
+        self.assertFalse(tracker.accept_result(first))
+        second = tracker.begin(total=1, total_owned=1, libraries=['B'])
+        self.assertTrue(tracker.accept_result(second))
+        self.assertFalse(tracker.cancel())
+        third = tracker.begin(total=1, total_owned=1, libraries=['C'])
+        self.assertFalse(tracker.finish(second, gaps=[], total_owned=1, completed_at='old'))
+        self.assertTrue(tracker.is_current(third))
+        self.assertEqual(tracker.snapshot['status'], 'scanning')
