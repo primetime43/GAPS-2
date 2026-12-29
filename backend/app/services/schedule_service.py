@@ -265,8 +265,7 @@ class ScheduleService:
                 return
 
             completed_at = datetime.now(timezone.utc).isoformat()
-            missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
-            missing = scan_history.actionable_missing('movie', missing)
+            missing = scan_history.actionable_missing('movie', result.gaps)
             self._archive_result('movie', library_names, owned_ids, missing, result.warning, completed_at)
             tmdb.persist_last_scan(
                 result.gaps, owned_movies, owned_ids, library_names, completed_at, warning=result.warning,
@@ -361,8 +360,7 @@ class ScheduleService:
 
             completed_at = datetime.now(timezone.utc).isoformat()
             warning = result.warning
-            missing = movie_store.Rows(g for g in result.gaps if not g.get('owned'))
-            missing = scan_history.actionable_missing('tv', missing, provider)
+            missing = scan_history.actionable_missing('tv', result.gaps, provider)
             self._archive_result('tv', library_names, owned_ids, missing, warning, completed_at, provider)
             persist = tmdb.persist_last_tv_scan if provider == 'tmdb' else tvdb.persist_last_scan
             persist(result, owned_ids, library_names, completed_at)

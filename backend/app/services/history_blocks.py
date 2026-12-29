@@ -9,10 +9,44 @@ MAX_BYTES = 256 * 1024
 
 
 def write(source, target, expected):
+    def posters():
+        # Only an absent poster field requires hydration. Persist the verdict
+        # rather than inflating the entire snapshot on every cold reopening.
+        try:
+            missing = source.execute(
+                "SELECT 1 FROM records WHERE json_type(payload, '$.posterUrl') IS NULL LIMIT 1"
+            ).fetchone()
+        except sqlite3.OperationalError as error:
+            if 'no such function' not in str(error):
+                raise
+            missing = True
+        return not missing
+
+    records = source.execute('SELECT pos,payload FROM records ORDER BY pos')
+    _write_blocks(records, target, posters, expected)
+
+
+def write_items(items, target, encode):
+    """Compress incoming records directly, before acquiring the history lock."""
+    known = True
+
+    def records():
+        nonlocal known
+        for pos, item in enumerate(items, 1):
+            known = known and 'posterUrl' in item
+            yield pos, encode(item)
+
+    return _write_blocks(records(), target, lambda: known)
+
+
+def _write_blocks(records, target, posters, expected=None):
+    count = 0
+
     def blocks():
+        nonlocal count
         batch = []
-        size = count = 0
-        for pos, payload in source.execute('SELECT pos,payload FROM records ORDER BY pos'):
+        size = 0
+        for pos, payload in records:
             raw = payload.encode('utf-8')
             if pos != count + 1:
                 raise OSError('Incomplete history source')
@@ -29,25 +63,16 @@ def write(source, target, expected):
                 batch.append(raw)
         if batch:
             yield count - len(batch) + 1, len(batch), zlib.compress(b'\n'.join(batch), 1)
-        if count != expected:
+        if expected is not None and count != expected:
             raise OSError('Incomplete history source')
 
     with target:
         target.execute('CREATE TABLE blocks (first INTEGER PRIMARY KEY, n INTEGER, data BLOB)')
         target.executemany('INSERT INTO blocks VALUES(?,?,?)', blocks())
-        # Only an absent poster field requires hydration. Persist the verdict
-        # rather than inflating the entire snapshot on every cold reopening.
-        try:
-            missing = source.execute(
-                "SELECT 1 FROM records WHERE json_type(payload, '$.posterUrl') IS NULL LIMIT 1"
-            ).fetchone()
-        except sqlite3.OperationalError as error:
-            if 'no such function' not in str(error):
-                raise
-            missing = True
         target.execute('CREATE TABLE summary (total INTEGER, posters INTEGER)')
-        target.execute('INSERT INTO summary VALUES (?,?)', (expected, not missing))
+        target.execute('INSERT INTO summary VALUES (?,?)', (count, posters()))
         target.execute('PRAGMA user_version=2')
+    return count
 
 
 def _unpack(n, data):

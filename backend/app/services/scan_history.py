@@ -79,7 +79,7 @@ def _actionable(media_type, gaps, provider):
 
 
 def actionable_missing(media_type, gaps, provider=None):
-    selected = _actionable(media_type, gaps, provider)
+    selected = _actionable(media_type, (g for g in gaps if not g.get('owned')), provider)
     return movie_store.Rows(selected) if isinstance(gaps, movie_store.Rows) else list(selected)
 
 
@@ -152,7 +152,7 @@ def record(
     if gaps is not None:
         selected = _actionable(mt, gaps, normalized_provider)
         reduced = (_strip_gap(mt, g, normalized_provider) for g in selected if not g.get('owned'))
-        stored = movie_store.Rows(reduced) if isinstance(gaps, movie_store.Rows) else list(reduced)
+        stored = movie_store.HistoryRows(reduced) if isinstance(gaps, movie_store.Rows) else list(reduced)
         missing = len(stored)
     else:
         stored = []

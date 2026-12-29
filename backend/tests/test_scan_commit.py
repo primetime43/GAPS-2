@@ -101,6 +101,19 @@ class ScanCommitTest(unittest.TestCase):
             self.assertEqual([next(iter(item['gaps']))['tmdbId'] for item in history],
                              list(range(52, 2, -1)))
 
+    def test_history_workspace_preserves_boundaries_and_posters(self):
+        for size in (0, 1, 128, 129):
+            with self.subTest(size=size):
+                items = [dict(name='Épisode\\n' + str(i), posterUrl=None) for i in range(size)]
+                if size == 129:
+                    items.append(dict(name='x' * 300000))
+                rows = movie_store.HistoryRows(iter(items))
+                self.assertEqual(list(rows), items)
+                self.assertEqual(rows.db.execute('SELECT total, posters FROM summary').fetchone(),
+                                 (len(items), size != 129))
+                if items:
+                    self.assertEqual(rows.page_by_position([len(items)])[len(items)], items[-1])
+
     def test_write_failures_do_not_report_success(self):
         for kind, key in self.kinds:
             for broken in ('scan_history', key):

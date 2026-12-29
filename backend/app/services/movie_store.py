@@ -348,6 +348,25 @@ class Rows(_Ordered):
             raise OSError('Incomplete movie result')
 
 
+class HistoryRows(Rows):
+    """Immutable compressed workspace for one new history entry."""
+
+    def __init__(self, items):
+        self.db = workspace()
+        weakref.finalize(self, self.db.close)
+        self.path = None
+        self.count = history_blocks.write_items(items, self.db, _encode)
+
+    def iter_records(self, *, export=False):
+        yield from history_blocks.records(self.db, self.count)
+
+    def page_by_position(self, positions):
+        return history_blocks.page(self.db, positions) if positions else {}
+
+    def extend(self, items):
+        raise TypeError('History workspaces are immutable')
+
+
 class PageGuard:
     """Detect cyclic pages without retaining the inventory in Python."""
 
@@ -756,7 +775,9 @@ def publish(folder, key, data, write):
             created.append(path)
             with closing(sqlite3.connect(path)) as db:
                 db.execute('PRAGMA cache_size=-512')
-                if history:
+                if history and isinstance(rows, HistoryRows):
+                    rows.db.backup(db)
+                elif history:
                     history_blocks.write(rows.db, db, len(rows))
                 else:
                     rows.db.backup(db)
