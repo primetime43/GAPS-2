@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 import weakref
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 
 from app.services import config_store, movie_store, scan_history
@@ -113,6 +115,37 @@ class ScanCommitTest(unittest.TestCase):
                                  (len(items), size != 129))
                 if items:
                     self.assertEqual(rows.page_by_position([len(items)])[len(items)], items[-1])
+
+    def test_slow_tv_history_does_not_expose_done_or_block_movies(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(config_store, '_DATA_DIR', folder):
+            tv = ScanProgressTracker(extra_fields={}, seed_key='last_tv_scan_tmdb')
+            movie = ScanProgressTracker(extra_fields={}, seed_key='last_scan')
+            entered, release = Event(), Event()
+            record = scan_history.record
+
+            def pause(**entry):
+                if entry['media_type'] == 'tv':
+                    entered.set()
+                    if not release.wait(10):
+                        raise TimeoutError('History was not released')
+                record(**entry)
+
+            with patch.object(scan_history, 'record', pause), ThreadPoolExecutor(2) as pool:
+                worker = pool.submit(run_worker, 'tmdb', tv)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.assertEqual(tv.snapshot['status'], 'scanning')
+                    self.assertEqual(tv.completed_snapshot['status'], 'idle')
+                    pool.submit(run_worker, 'movie', movie).result(timeout=5)
+                    self.assertEqual(movie.snapshot['status'], 'done')
+                    self.assertEqual([e['mediaType'] for e in scan_history.load()], ['movie'])
+                finally:
+                    release.set()
+                worker.result(timeout=5)
+            self.assertEqual(tv.snapshot['status'], 'done')
+            self.assertEqual([e['mediaType'] for e in scan_history.load()], ['tv', 'movie'])
+            self.assertEqual(config_store.get('last_tv_scan_tmdb')['completed_at'],
+                             tv.snapshot['completed_at'])
 
     def test_write_failures_do_not_report_success(self):
         for kind, key in self.kinds:
