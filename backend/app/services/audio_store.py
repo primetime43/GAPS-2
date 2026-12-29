@@ -107,6 +107,33 @@ def _connect(*, create=False):
         db.close()
 
 
+def _corrupt(error):
+    return getattr(error, 'sqlite_errorcode', 0) & 255 in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def _isolate(path):
+    dest = path + '.' + uuid4().hex + '.damaged'
+    for suffix in ('-journal', '-wal', '-shm', ''):
+        if os.path.isfile(path + suffix):
+            os.replace(path + suffix, dest + suffix)
+    logger.warning('Isolated damaged Audio database %s', os.path.basename(dest))
+
+
+def recover():
+    """Only before the worker starts. Committed runs are never selected by this cleanup."""
+    if not os.path.isfile(_path()):
+        return
+    try:
+        with _connect() as db:
+            for old in db.execute('SELECT run FROM audio_runs WHERE metadata IS NULL').fetchall():
+                _discard(db, old)
+    except (OSError, sqlite3.Error) as error:
+        if _corrupt(error):
+            _isolate(_path())
+        else:
+            logger.warning('Audio cleanup deferred: %s', error)
+
+
 class LibraryIndex:
     """Disposable metadata for one library. Keep only the current page in Python."""
 
@@ -237,6 +264,22 @@ def build(scope, profile):
         yield Snapshot(db, run)
 
 
+def _discard(db, old):
+    # Delete in primary-key order to avoid journaling the same
+    # pages repeatedly. Keep each write transaction bounded.
+    for table, order in (('audio_labels', 'key'), ('audio_members', 'movie_position,group_position'),
+                         ('audio_groups', 'position'), ('audio_movies', 'position')):
+        while True:
+            with db:
+                deleted = db.execute(f'DELETE FROM {table} WHERE rowid IN '
+                                     f'(SELECT rowid FROM {table} WHERE run=? ORDER BY {order} LIMIT ?)',
+                                     (*old, 4 * BATCH_SIZE)).rowcount
+            if deleted < 4 * BATCH_SIZE:
+                break
+    with db:
+        db.execute('DELETE FROM audio_runs WHERE run=?', old)
+
+
 def purge(scope, profile, keep=None):
     """Called only by the profile's sole worker or after profile deletion."""
     try:
@@ -248,19 +291,7 @@ def purge(scope, profile, keep=None):
                                  (scope, profile, keep)).fetchone()
                 if not old:
                     return
-                # Delete in primary-key order to avoid journaling the same
-                # pages repeatedly. Keep each write transaction bounded.
-                for table, order in (('audio_labels', 'key'), ('audio_members', 'movie_position,group_position'),
-                                     ('audio_groups', 'position'), ('audio_movies', 'position')):
-                    while True:
-                        with db:
-                            deleted = db.execute(f'DELETE FROM {table} WHERE rowid IN '
-                                                 f'(SELECT rowid FROM {table} WHERE run=? ORDER BY {order} LIMIT ?)',
-                                                 (*old, 4 * BATCH_SIZE)).rowcount
-                        if deleted < 4 * BATCH_SIZE:
-                            break
-                with db:
-                    db.execute('DELETE FROM audio_runs WHERE run=?', old)
+                _discard(db, old)
     except (sqlite3.Error, OSError):
         logger.warning('Could not reclaim unused audio snapshots.')
 

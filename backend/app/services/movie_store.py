@@ -467,9 +467,29 @@ def merge(cache, names):
 _readers = weakref.WeakValueDictionary()
 
 
+@lru_cache(maxsize=256)
+def _valid_header(path, size, modified_ns):
+    # Published files are immutable. Recheck only when their identity changes.
+    with path.open('rb') as stream:
+        head = stream.read(32)
+    page = int.from_bytes(head[16:18], 'big')
+    pages = int.from_bytes(head[28:32], 'big')
+    return head.startswith(b'SQLite format 3\0') and (65536 if page == 1 else page) * pages == size
+
+
+class InvalidSnapshot(OSError):
+    pass
+
+
 def _open(path, count):
-    if not path.is_file() or type(count) is not int or count < 0:
-        raise OSError('Invalid movie result reference')
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError as error:
+        raise InvalidSnapshot('Missing movie result') from error
+    if type(count) is not int or count < 0:
+        raise InvalidSnapshot('Invalid movie result reference')
+    if size < 512 or size % 512 or not _valid_header(path, size, path.stat().st_mtime_ns):
+        raise InvalidSnapshot('Truncated movie result')
     existing = _readers.get(path)
     if existing is not None:
         return existing
@@ -511,10 +531,31 @@ def decode(folder, key, data):
             return value
         token = value['movieRowsV1']
         if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
-            raise OSError('Invalid movie result id')
+            raise InvalidSnapshot('Invalid movie result id')
         return _open(Path(folder).resolve() / f'{key}.{token}.sqlite3', value.get('count'))
 
+    if key.startswith('scan_history'):
+        valid = []
+        for entry in data:
+            try:
+                if not isinstance(entry, dict):
+                    raise InvalidSnapshot('Invalid history entry')
+                valid.append(_map_arrays(entry, resolve))
+            except InvalidSnapshot:
+                logger.warning('Skipping unusable history entry in %s', key, exc_info=True)
+        return valid
     return _map_arrays(data, resolve)
+
+
+def reclaim(root, key, data):
+    keep = set()
+
+    def pin(value):
+        if isinstance(value, Rows):
+            keep.add(value.path)
+
+    _map_arrays(data, pin)
+    purge(root, key, keep)
 
 
 def _release_history_cache(path):

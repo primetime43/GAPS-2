@@ -418,6 +418,19 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
         self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
+    def test_recover_aborted_run_and_quarantine_damaged_database(self):
+        previous = self.scan()['result']
+        with audio_store.build(self.scope, self.pid) as snapshot:
+            snapshot.append([({'id': 'aborted', 'title': 'A'}, '{}')])
+        audio_store.recover()
+        self.assertEqual(self.client.get(self.url).json['result'], previous)
+        with audio_store._connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM audio_runs').fetchone()[0], 1)
+        self.db.write_bytes(b'broken database header')
+        audio_store.recover()
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.scan()['result']['rows'], previous['rows'])
+
     def test_sqlite_lock_full_and_future_schema(self):
         previous = self.scan()['result']
         with audio_store._connect() as lock, patch.object(audio_store, 'TIMEOUT', .01):

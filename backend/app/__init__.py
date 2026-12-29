@@ -34,6 +34,12 @@ def create_app(config_name=None):
     from app.services.tv_completeness import TvCompletenessService
     from app.services.audio_analysis import AudioAnalysisService
 
+    from app.services import config_store
+    try:
+        config_store.recover_scans()
+    except OSError:
+        app.logger.warning('Scan recovery deferred', exc_info=True)
+
     app.plex_service = PlexService()
     app.jellyfin_service = JellyfinService()
     app.emby_service = EmbyService()

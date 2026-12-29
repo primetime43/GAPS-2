@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import platform
 import re
 import threading
@@ -337,6 +338,8 @@ def _sidecar_write(key: str, value) -> None:
     try:
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(value, f)
+            f.flush()
+            os.fsync(f.fileno())
         try:
             os.chmod(tmp, 0o600)
         except OSError:
@@ -392,16 +395,94 @@ def _scan_document(key):
                         r'|tv_completeness_results_[0-9a-f]{64}', key)
 
 
+def _publish_manifest(key, value):
+    # The first rename commits the snapshot. Never propagate a mirror failure
+    # to publish(), which would then discard the newly committed databases.
+    mirror = Path(_sidecar_path(key + '.mirror'))
+    mirror.unlink(missing_ok=True)
+    _sidecar_write(key, value)
+    try:
+        _sidecar_write(key + '.mirror', value)
+    except OSError:
+        logger.warning('Could not mirror scan manifest %s', key)
+
+
+def _manifest(key):
+    history = key.startswith('scan_history')
+    damaged = False
+    for suffix in ('.v1', '.v1.mirror'):
+        path = Path(_sidecar_path(key + suffix))
+        try:
+            with path.open(encoding='utf-8') as f:
+                data = json.load(f)
+            if not isinstance(data, list if history else dict):
+                raise ValueError('Unexpected scan manifest')
+        except FileNotFoundError:
+            continue
+        except ValueError:
+            damaged = True
+            logger.warning('Isolating unreadable scan manifest %s', path.name)
+            path.rename(path.with_name(path.name + '.' + uuid.uuid4().hex + '.damaged'))
+            continue
+        if suffix == '.v1.mirror':
+            _sidecar_write(key + '.v1', data)
+        return movie_store.decode(_DATA_DIR, key, data)
+    if damaged:
+        # Keep a durable tombstone. Never silently resurrect a stale JSON scan.
+        empty = [] if history else {}
+        _publish_manifest(key + '.v1', empty)
+        return empty
+    return None
+
+
+def recover_scans():
+    """Called before scheduling, with no active scans in the application worker."""
+    from app.services import audio_store
+    root = Path(_DATA_DIR)
+    if not root.is_dir():
+        return
+    with _SIDECAR_LOCK:
+        for path in root.glob('*.json.tmp'):
+            key = path.name[:-9].removesuffix('.mirror').removesuffix('.v1')
+            if _scan_document(key) or _is_sidecar(key):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning('Cannot clean incomplete scan document %s', path.name)
+        for path in root.glob('*.v1.json'):
+            key = path.name[:-8]
+            if not _scan_document(key):
+                continue
+            try:
+                data = _manifest(key)
+                if data:
+                    movie_store.reclaim(root, key, data)
+                    if not Path(_sidecar_path(key + '.v1.mirror')).exists():
+                        with path.open(encoding='utf-8') as document:
+                            _sidecar_write(key + '.v1.mirror', json.load(document))
+            except movie_store.InvalidSnapshot:
+                # A rescan must be able to publish even if the last result was lost.
+                for suffix in ('.v1', '.v1.mirror'):
+                    broken = Path(_sidecar_path(key + suffix))
+                    if broken.exists():
+                        broken.rename(broken.with_name(broken.name + '.' + uuid.uuid4().hex + '.damaged'))
+                _publish_manifest(key + '.v1', {})
+            except (OSError, ValueError):
+                logger.warning('Cannot recover %s at startup', key, exc_info=True)
+    audio_store.recover()
+
+
 def get(key: str, default=None):
     key = _scoped_key(key)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
-            if _scan_document(key) and os.path.isfile(_sidecar_path(key + '.v1')):
-                with open(_sidecar_path(key + '.v1'), encoding='utf-8') as document:
-                    return movie_store.decode(_DATA_DIR, key, json.load(document))
+            if _scan_document(key):
+                saved = _manifest(key)
+                if saved is not None:
+                    return saved
             path = _sidecar_path(key)
             if (key == 'scan_history' or key.startswith('scan_history_')) and os.path.isfile(path):
-                return movie_store.import_history(_DATA_DIR, key, path, _sidecar_write)
+                return movie_store.import_history(_DATA_DIR, key, path, _publish_manifest)
             return _sidecar_get(key, default)
     # The published cache is replaced, never edited in place. Copy only the
     # requested setting, even when other settings contain many episode rules.
@@ -418,7 +499,7 @@ def put(key: str, value) -> None:
                 os.path.isfile(_sidecar_path(key + '.v1')) or movie_store.has_rows(value)
             ):
                 _ensure_dir()
-                movie_store.publish(_DATA_DIR, key, value, _sidecar_write)
+                movie_store.publish(_DATA_DIR, key, value, _publish_manifest)
             else:
                 _sidecar_write(key, value)
         return
@@ -441,6 +522,7 @@ def remove(key: str) -> None:
                     os.remove(_sidecar_path(key + '.v1'))
                 except FileNotFoundError:
                     pass
+                Path(_sidecar_path(key + '.v1.mirror')).unlink(missing_ok=True)
                 movie_store.purge(_DATA_DIR, key)
             _strip_encrypted_key(key)  # also clear any pre-migration copy
         return

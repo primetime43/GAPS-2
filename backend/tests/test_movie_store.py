@@ -204,6 +204,21 @@ class MovieStoreTests(TestCase):
                 scan_history.load()
             self.assertEqual(list(self.root.iterdir()), [path])
 
+    def test_history_recovers_manifest_and_isolates_only_missing_entry(self):
+        for i in range(3):
+            scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=i, year='2000')]))
+        path = next(self.root.glob('*.v1.json'))
+        expected = scan_history.load()
+        path.write_text('{')
+        self.assertEqual(scan_history.load(), expected)
+        path.unlink()
+        self.assertEqual(scan_history.load(), expected)
+        rows = scan_history.get_by_id(expected[1]['id'])['gaps']
+        rows.path.unlink()
+        self.assertEqual(scan_history.load(), expected[::2])
+        scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=4, year='2000')]))
+        self.assertEqual(scan_history.load()[1:], expected[::2])
+
     def test_account_boundary_and_missing_file_never_becomes_empty(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))
         doc = config_store.get('last_scan')
