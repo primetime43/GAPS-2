@@ -1,10 +1,12 @@
 """Interrupt real manual workers at the two manifest boundaries."""
+import gc
 import os
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from unittest.mock import patch
 
 from app.services import config_store, movie_store, scan_history
@@ -82,6 +84,22 @@ class ScanCommitTest(unittest.TestCase):
                     run_worker(kind, restored, 3)
                     self.assertEqual(restored.snapshot['status'], 'done')
                     self.assertEqual(len(scan_history.load()), len(ids) + 1)
+
+    def test_repeated_publication_releases_old_workspaces_and_caps_history(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(config_store, '_DATA_DIR', folder):
+            tracker = ScanProgressTracker(extra_fields={}, seed_key='last_scan')
+            references = []
+            for mid in range(1, 53):
+                run_worker('movie', tracker, mid)
+                rows = tracker.snapshot['gaps']
+                self.assertIsNotNone(rows.path)
+                self.assertEqual(next(iter(rows))['tmdbId'], mid)
+                references.append(weakref.ref(rows))
+            gc.collect()
+            self.assertTrue(all(ref() is None for ref in references[:-1]))
+            history = scan_history.load(include_gaps=True)
+            self.assertEqual([next(iter(item['gaps']))['tmdbId'] for item in history],
+                             list(range(52, 2, -1)))
 
     def test_write_failures_do_not_report_success(self):
         for kind, key in self.kinds:
