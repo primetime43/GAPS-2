@@ -364,7 +364,7 @@ class PageGuard:
 class IdSet:
     def __init__(self, values=()):
         self.db = workspace()
-        weakref.finalize(self, self.db.close)
+        self.close = weakref.finalize(self, self.db.close)
         self.db.execute('CREATE TABLE ids (id PRIMARY KEY) WITHOUT ROWID')
         self.update(values)
 
@@ -472,14 +472,39 @@ class _InventoryIds(_Ordered):
             yield mid
 
 
+def _single_library(items, name):
+    """Keep only the identity index while streaming the first edition of each movie."""
+    seen = IdSet()
+    try:
+        for page in batches(items.seeds() if isinstance(items, Inventory) else items):
+            unique = {}
+            for movie in page:
+                identity = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
+                unique.setdefault(identity, movie)
+            for key in seen.matching(unique):
+                del unique[key]
+            seen.update(unique)
+            for movie in unique.values():
+                seed = {k: movie[k] for k in ('tmdbId', 'imdbId', 'name', 'year') if k in movie}
+                yield dict(seed, libraries=[name])
+    finally:
+        seen.close()
+
+
 def merge(cache, names):
     """Deduplicate seeds in first-seen order and retain all source libraries."""
     movies = Rows()
     ids = IdSet()
+    names = list(dict.fromkeys(names))
+    if len(names) == 1:
+        library = cache.get(names[0], {})
+        ids.update(library.get('tmdbIds', ()))
+        movies.extend(_single_library(library.get('movies', ()), names[0]))
+        return movies, ids
     with closing(workspace()) as db:
         db.execute('CREATE TABLE seeds (identity UNIQUE, payload TEXT)')
         db.execute('CREATE TABLE sources (identity, library TEXT, UNIQUE(identity, library))')
-        for name in dict.fromkeys(names):
+        for name in names:
             library = cache.get(name, {})
             ids.update(library.get('tmdbIds', ()))
             items = library.get('movies', ())
@@ -690,7 +715,7 @@ def compress_existing(folder, lock):
 
 
 def _release_history_cache(path):
-    """Let Linux reclaim large, cold history snapshots after SQLite synced them."""
+    """Let Linux reclaim cold history or incremental keys after SQLite synced them."""
     if not hasattr(os, 'posix_fadvise') or not hasattr(os, 'POSIX_FADV_DONTNEED'):
         return
     try:
@@ -739,7 +764,9 @@ def publish(folder, key, data, write):
                     if count != len(rows) or (count and (first != 1 or last != count)):
                         raise OSError('Incomplete movie result')
                     db.execute('PRAGMA user_version=1')
-            if key == 'scan_history' or key.startswith('scan_history_'):
+            # Only incremental scans need the owned keys. Keep the browsable
+            # result hot and discard the separate fingerprint file's pages.
+            if history or (isinstance(data, dict) and rows is data.get('owned_keys')):
                 _release_history_cache(path)
         else:
             path = rows.path

@@ -81,13 +81,16 @@ class MovieStoreTests(TestCase):
             self.assertEqual(len(list(rows)), 2)
             release.assert_called_once()
 
-    def test_cache_hint_only_for_new_large_history_files(self):
+    def test_cache_hint_only_for_new_large_history_and_fingerprint_files(self):
         gap = {'name': 'x' * (1024 * 1024)}
         with patch.object(movie_store.os, 'POSIX_FADV_DONTNEED', 4, create=True), \
                 patch.object(movie_store.os, 'posix_fadvise', create=True) as advise:
             config_store.put('last_scan', {'gaps': movie_store.Rows([gap])})
             config_store.put('scan_history', [{'gaps': movie_store.Rows([{}])}])
             advise.assert_not_called()
+            config_store.put('last_scan', {'owned_keys': movie_store.Rows([gap['name']])})
+            advise.assert_called_once()
+            advise.reset_mock()
             config_store.put('scan_history', [{'gaps': movie_store.Rows([gap])}])
             history = config_store.get('scan_history')
             config_store.put('scan_history', history)
@@ -367,6 +370,15 @@ class MovieStoreTests(TestCase):
         other.clear_cache()
         self.assertEqual(other.hydrate_gaps([dict(tmdbId=2)]), [dict(tmdbId=2)])
         self.assertEqual(other._memberships([1]), {})
+
+    def test_single_library_deduplicates_editions_across_pages(self):
+        first = dict(name='First', tmdbId=12, year=2020, overview='skip')
+        other = dict(name='No ID', year=2001)
+        movies = [first, other] + [dict(first, name='Later')] * 501 + [other, dict(tmdbId=9)]
+        rows, ids = movie_store.merge({'Z': dict(movies=movies, tmdbIds=[12, 12, 9])}, ['Z', 'Z'])
+        self.assertEqual(list(rows), [dict(name='First', tmdbId=12, year=2020, libraries=['Z']),
+                                     dict(other, libraries=['Z']), dict(tmdbId=9, libraries=['Z'])])
+        self.assertEqual(ids, {12, 9})
 
     def test_idless_merge_preserves_all_libraries_in_first_seen_order(self):
         movie = dict(name='A', year=2000)
