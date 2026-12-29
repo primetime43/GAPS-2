@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import weakref
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
@@ -97,6 +98,9 @@ class ScanCommitTest(unittest.TestCase):
                 self.assertIsNotNone(rows.path)
                 self.assertEqual(next(iter(rows))['tmdbId'], mid)
                 references.append(weakref.ref(rows))
+                # Only the current result and its incremental ownership keys.
+                self.assertEqual(len(list((Path(folder) / 'results').glob('last_scan.*.sqlite3'))), 2)
+                self.assertEqual(len(list((Path(folder) / 'history').glob('*.sqlite3'))), min(mid, 50))
             gc.collect()
             self.assertTrue(all(ref() is None for ref in references[:-1]))
             history = scan_history.load(include_gaps=True)
