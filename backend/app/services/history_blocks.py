@@ -1,5 +1,6 @@
 """Indexed, independently compressed blocks for immutable history generations."""
 import json
+import sqlite3
 import zlib
 
 VERSION = 2
@@ -34,6 +35,18 @@ def write(source, target, expected):
     with target:
         target.execute('CREATE TABLE blocks (first INTEGER PRIMARY KEY, n INTEGER, data BLOB)')
         target.executemany('INSERT INTO blocks VALUES(?,?,?)', blocks())
+        # Only an absent poster field requires hydration. Persist the verdict
+        # rather than inflating the entire snapshot on every cold reopening.
+        try:
+            missing = source.execute(
+                "SELECT 1 FROM records WHERE json_type(payload, '$.posterUrl') IS NULL LIMIT 1"
+            ).fetchone()
+        except sqlite3.OperationalError as error:
+            if 'no such function' not in str(error):
+                raise
+            missing = True
+        target.execute('CREATE TABLE summary (total INTEGER, posters INTEGER)')
+        target.execute('INSERT INTO summary VALUES (?,?)', (expected, not missing))
         target.execute('PRAGMA user_version=2')
 
 
@@ -58,9 +71,13 @@ def records(db, count):
     for first, n, data in db.execute('SELECT first,n,data FROM blocks ORDER BY first'):
         if first != seen + 1:
             raise OSError('Invalid history order')
-        for raw in _unpack(n, data):
-            seen += 1
-            yield json.loads(raw)
+        # A single JSON decoder call shares field names across this bounded block.
+        raw = _unpack(n, data)
+        items = json.loads(b'[' + b','.join(raw) + b']')
+        if len(items) != len(raw):
+            raise OSError('Invalid history block contents')
+        seen += len(items)
+        yield from items
     if seen != count:
         raise OSError('Incomplete history')
 

@@ -282,6 +282,11 @@ class Rows(_Ordered):
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
             if version == history_blocks.VERSION:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='summary'").fetchone():
+                    summary = db.execute('SELECT total,posters FROM summary').fetchone()
+                    if not summary or summary[0] != count_expected:
+                        raise OSError('Invalid history summary')
+                    return bool(summary[1])
                 return all('posterUrl' in item for item in history_blocks.records(db, count_expected))
             if version != 1:
                 raise OSError('Unsupported movie result format')
