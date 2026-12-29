@@ -78,7 +78,15 @@ def _snapshot_response(status, rows):
         body.write(b']}}\n')
         length = body.tell()
         body.seek(0)
-        response = current_app.response_class(wrap_file(request.environ, body), mimetype='application/json')
+
+        def stream():
+            with body:
+                while chunk := body.read(65536):
+                    yield chunk
+
+        response = current_app.response_class(stream(), mimetype='application/json')
+        # Also cover a HEAD request or disconnect before iteration starts.
+        response.call_on_close(body.close)
         response.content_length = length
         return response
     except Exception:

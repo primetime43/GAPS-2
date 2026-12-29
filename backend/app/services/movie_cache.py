@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 import time
+import weakref
 from itertools import chain
 
 from app.services import movie_store
@@ -20,6 +21,7 @@ class MovieCache:
         try:
             os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             self.db = sqlite3.connect(path, timeout=3, check_same_thread=False)
+            self._close = weakref.finalize(self, self.db.close)
             version = self.db.execute('PRAGMA user_version').fetchone()[0]
             if version not in (0, 1):
                 raise sqlite3.DatabaseError('Unknown movie cache schema')
@@ -50,7 +52,7 @@ class MovieCache:
     def disable(self):
         logger.warning('TMDB collection cache unavailable. Continuing without disk cache.')
         if self.db:
-            self.db.close()
+            self._close()
             self.db = None
 
     def clear(self, language):

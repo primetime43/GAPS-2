@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 import threading
+import weakref
 from collections.abc import Callable
 from contextvars import copy_context
 import time
@@ -286,7 +287,7 @@ class TvdbService:
     def _disable_disk(self):
         logger.warning('TheTVDB cache unavailable. Continuing without disk cache.')
         if self._disk:
-            self._disk.close()
+            self._close_disk()
             self._disk = None
 
     def _load_cache(self) -> None:
@@ -294,6 +295,7 @@ class TvdbService:
             path = config_store.cache_path('tvdb_metadata.sqlite3')
             os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             self._disk = sqlite3.connect(path, timeout=3, check_same_thread=False)
+            self._close_disk = weakref.finalize(self, self._disk.close)
             if self._disk.execute('PRAGMA user_version').fetchone()[0] not in (0, 1):
                 raise sqlite3.DatabaseError('Unknown TheTVDB cache version')
             with self._disk:

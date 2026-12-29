@@ -596,7 +596,9 @@ class TvCompletenessTests(unittest.TestCase):
     def test_scheduled_zero_missing_counts_distinguish_partial_complete_and_empty_libraries(self):
         def fetch(url, **_):
             if failure_status and url.endswith('/tv/1'):
-                return self.response(failure_status)
+                # This test checks the recorded status. A mocked sleep with a
+                # real retry deadline would accumulate calls in a tight loop.
+                return self.response(failure_status, headers={'Retry-After': '0'})
             return self.response(data={'seasons': []})
 
         self.prepare_episode_scan(fetch)
