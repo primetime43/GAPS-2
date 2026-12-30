@@ -25,7 +25,7 @@ import {
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
-import { waitForSearch } from '../result-pagination/result-search';
+import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 
@@ -34,6 +34,7 @@ type AudioScopes = Record<string, { libraries: string[]; count: number }>;
 type AudioDisplay = 'cards' | 'table';
 
 @Component({
+  host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-audio-analysis',
   imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent],
   templateUrl: './audio-analysis.component.html',
@@ -225,6 +226,7 @@ export class AudioAnalysisComponent {
   readonly fetching = new Set<AudioGroup | AudioSeason>();
   protected readonly detailReads = new WeakMap<AudioGroup | AudioSeason, PageRead>();
   protected readonly nextPage = new PageRead();
+  protected readonly resultSearch = new ResultSearch();
   protected pageFailed = false;
   cleanup?: { total: number; version: string; automatic: boolean };
   protected inFlight = false;
@@ -324,7 +326,7 @@ export class AudioAnalysisComponent {
       cleanup?: { total: number; version: string; automatic: boolean };
       page: number; total: number; unavailable: boolean; codes: string[]; scopes: AudioScopes;
     }>(this.server.source, this.id, this.query(page)).pipe(
-      waitForSearch(typing), this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
+      this.resultSearch.wait(typing), this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: data => {
         this.inFlight = false;

@@ -3,7 +3,7 @@ import { collectionName } from '../../i18n/collection-name';
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
-import { waitForSearch } from '../result-pagination/result-search';
+import { ResultSearch } from '../result-pagination/result-search';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, finalize, map, exhaustMap, takeUntil } from 'rxjs/operators';
@@ -110,6 +110,7 @@ interface DownloaderDef {
 }
 
 @Component({
+  host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
     selector: 'app-recommended',
     templateUrl: './recommended.component.html',
     styleUrls: ['./recommended.component.scss'],
@@ -1936,6 +1937,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   protected fetchingMovies = false;
   protected moviePageFailure = '';
   protected readonly nextPage = new PageRead();
+  protected readonly resultSearch = new ResultSearch();
   private refreshingMovie = false;
   private pendingMovie?: object;
 
@@ -1996,7 +1998,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.imdbRatings.error = '';
     }
     this.movieRequest = this.recommendationService.moviePage(query).pipe(
-      waitForSearch(typing),
+      this.resultSearch.wait(typing),
       this.nextPage.track(append),
       takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
       finalize(() => {

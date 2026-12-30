@@ -15,7 +15,7 @@ import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.c
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
-import { waitForSearch } from '../result-pagination/result-search';
+import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
@@ -33,6 +33,7 @@ interface EpisodeTableShow extends IncompleteShow {
 }
 
 @Component({
+  host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-tv-completeness',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe],
@@ -62,6 +63,7 @@ export class TvCompletenessComponent implements OnInit {
   protected loadingPage = false;
   protected pageFailure = '';
   protected readonly nextPage = new PageRead();
+  protected readonly resultSearch = new ResultSearch();
 
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;
@@ -86,7 +88,7 @@ export class TvCompletenessComponent implements OnInit {
     this.loadingPage = true;
     const source = this.server.source;
     this.reading = this.completeness.status(source, params).pipe(
-      waitForSearch(typing),
+      this.resultSearch.wait(typing),
       this.nextPage.track(append),
       // Keep the replacement request under the same cancellation and loading state.
       catchError(error => {
