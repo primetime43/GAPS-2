@@ -14,7 +14,7 @@
     "@angular/build": {
       "beasties": "0.5.7"
     },
-    "tar": "8.0.2"
+    "tar": "8.2.3"
   },
   "dependencies": {
     "@angular/common": "21.2.27",
