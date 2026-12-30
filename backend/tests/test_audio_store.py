@@ -3,8 +3,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -21,6 +22,32 @@ from app.services.media_servers import server_scope
 
 
 class MovieSnapshotTests(TestCase):
+    def test_seven_concurrent_profiles_reclaim_old_runs_across_ten_publications(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = lambda key: str(root / f'{key}.sqlite3')
+        self.enterContext(patch.object(audio_store, '_path', side_effect=path))
+        self.enterContext(patch.object(audio_store, '_legacy_path', return_value=path('legacy')))
+        barrier = Barrier(7, timeout=30)
+
+        def publish(profile):
+            for cycle in range(10):
+                with audio_store.build('scope', profile) as snap:
+                    barrier.wait()
+                    movie = dict(id=profile, title=str(cycle), collections=[])
+                    snap.append([(movie, json.dumps(movie))])
+                    snap.finish(dict(settings=dict(kind='movie')))
+                audio_store.purge('scope', profile, snap.run)
+                saved = dict(id=profile, scope='scope', snapshot=snap.run)
+                with audio_store.read(saved) as (_, rows):
+                    self.assertEqual(list(rows), [movie])
+                with audio_store._connect(profile) as db:
+                    self.assertEqual(list(db.execute('SELECT run FROM audio_runs')), [(snap.run,)])
+                    self.assertEqual(db.execute('SELECT count(*) FROM audio_fields').fetchone(), (1,))
+                    self.assertEqual(list(db.execute('PRAGMA foreign_key_check')), [])
+
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            list(pool.map(publish, [f'profile-{i}' for i in range(7)]))
+
     def test_collection_batch_rolls_back_links_and_never_completes_partial_group(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
