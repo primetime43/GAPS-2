@@ -962,6 +962,42 @@ describe('RecommendedComponent', () => {
     expect(component.visibleGroups.map(group => group.name)).toEqual(['Z', 'A']);
   });
 
+  it('keeps loaded posters and actions mounted when paging past 180 cards and returning', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.allGaps = Array.from({ length: 240 }, (_, index) => gap({
+      id: index + 1, name: 'Film ' + index, groupName: 'Group ' + index,
+      posterUrl: 'assets/images/imdb-logo.svg',
+    }));
+    component.applyFilter();
+    component.renderLimit = 180;
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const first = page.querySelector<HTMLButtonElement>('.result-stack-toggle')!;
+    const poster = first.querySelector('img')!;
+    expect(poster.loading).toBe('lazy');
+    component.loadMore();
+    fixture.detectChanges();
+    const stacks = page.querySelectorAll<HTMLButtonElement>('.result-stack-toggle');
+    expect(stacks.length).toBe(240);
+    const last = stacks[stacks.length - 1];
+    const settle = () => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    last.scrollIntoView({ behavior: 'instant' });
+    await settle();
+    expect(first.isConnected).toBeTrue();
+    expect(poster.isConnected).toBeTrue();
+    first.scrollIntoView({ behavior: 'instant' });
+    await settle();
+    expect(last.isConnected).toBeTrue();
+    expect(page.querySelector('.result-stack-toggle img')).toBe(poster);
+    first.click();
+    fixture.detectChanges();
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('previews the full group and keeps clicked stacks open independently', () => {
     fixture.detectChanges();
     component.hasServer = true;
