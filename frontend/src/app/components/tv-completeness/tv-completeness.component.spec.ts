@@ -131,6 +131,21 @@ describe('TV completeness', () => {
     fixture.destroy();
   }));
 
+  it('keeps both directions of each table sort free of lost or duplicate rows', () => {
+    const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
+    component.status = status;
+    for (const key of ['name', 'library', 'episodes', 'seasons'] as const) {
+      component.options.sort = key;
+      component.options.descending = false;
+      const ascending = component.visibleShows.map(show => show.name);
+      component.options.descending = true;
+      const descending = component.visibleShows.map(show => show.name);
+      expect(ascending.length).toBe(2);
+      expect([...descending].sort()).toEqual([...ascending].sort());
+      if (key === 'name') expect(descending).toEqual([...ascending].reverse());
+    }
+  });
+
   it('sorts series globally and exports the filtered episodes even when collapsed', async () => {
     const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
     component.status = status;
