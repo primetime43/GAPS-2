@@ -190,9 +190,9 @@
 
         @if (displayedShows; as shows) {
           @if (shows.length) {
-            <ng-template #pager>
+            <ng-template #pager let-bottom="bottom">
               <app-result-pagination [total]="showCount" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"
-                (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
+                (pageChange)="goToPage($event, bottom ? resultsTop : undefined)"></app-result-pagination>
             </ng-template>
             @let currentShows = window ? shows : (shows | slice:(display === 'cards' ? 0 : (page - 1) * pageSize):(display === 'cards' ? cardLimit : page * pageSize));
             <div class="d-flex gap-2 flex-wrap align-items-center justify-content-end mb-2">
@@ -208,10 +208,10 @@
                 <caption class="visually-hidden">{{ (showExclusions ? 'tvCompleteness.monitoringExclusions' : 'tvCompleteness.tableCaption') | translate }}</caption>
                 <thead>
                   <tr>
-                    <th scope="col">{{ 'tvCompleteness.showTitle' | translate }}</th>
-                    <th scope="col" class="d-none d-md-table-cell">{{ 'common.library' | translate }}</th>
-                    <th scope="col" class="count-col d-none d-md-table-cell">{{ 'tvCompleteness.affectedSeasons' | translate }}</th>
-                    <th scope="col" class="count-col">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }}</th>
+                    <th scope="col" [attr.aria-sort]="options.sort === 'name' ? (options.descending ? 'descending' : 'ascending') : null"><button type="button" class="result-column-sort" (click)="sortColumn('name')">{{ 'tvCompleteness.showTitle' | translate }} <span aria-hidden="true">{{ options.sort === 'name' ? (options.descending ? '↓' : '↑') : '↕' }}</span></button></th>
+                    <th scope="col" class="d-none d-md-table-cell" [attr.aria-sort]="options.sort === 'library' ? (options.descending ? 'descending' : 'ascending') : null"><button type="button" class="result-column-sort" (click)="sortColumn('library')">{{ 'common.library' | translate }} <span aria-hidden="true">{{ options.sort === 'library' ? (options.descending ? '↓' : '↑') : '↕' }}</span></button></th>
+                    <th scope="col" class="count-col d-none d-md-table-cell" [attr.aria-sort]="options.sort === 'seasons' ? (options.descending ? 'descending' : 'ascending') : null"><button type="button" class="result-column-sort" (click)="sortColumn('seasons')">{{ 'tvCompleteness.affectedSeasons' | translate }} <span aria-hidden="true">{{ options.sort === 'seasons' ? (options.descending ? '↓' : '↑') : '↕' }}</span></button></th>
+                    <th scope="col" class="count-col" [attr.aria-sort]="options.sort === 'episodes' ? (options.descending ? 'descending' : 'ascending') : null"><button type="button" class="result-column-sort" (click)="sortColumn('episodes')">{{ (showExclusions ? 'tvCompleteness.excludedEpisodes' : 'tvCompleteness.missingEpisodes') | translate }} <span aria-hidden="true">{{ options.sort === 'episodes' ? (options.descending ? '↓' : '↑') : '↕' }}</span></button></th>
                     <th scope="col"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
                   </tr>
                 </thead>
@@ -369,7 +369,7 @@
               </table>
             </div>
             @if (display === 'table') {
-              <div class="mt-3"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+              <div class="mt-3"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
             } @else if (window ? shows.length < showCount : cardLimit < shows.length) {
               <app-card-loader (more)="loadMoreCards()"></app-card-loader>
             }

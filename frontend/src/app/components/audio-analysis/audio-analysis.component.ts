@@ -832,11 +832,16 @@ export class AudioAnalysisComponent {
     return rows;
   }
 
-  goToPage(page: number, anchor: HTMLElement): void {
+  sortColumn(key: AudioSort): void {
+    if (this.sort === key) this.toggleSortDirection();
+    else this.setSort(key);
+  }
+
+  goToPage(page: number, anchor?: HTMLElement): void {
     this.view.page = Math.min(Math.max(page, 1), this.pageCount);
     this.completeCollections.clear();
     if (this.snapshotId) this.loadPage();
-    anchor.scrollIntoView({ block: 'start' });
+    anchor?.scrollIntoView({ block: 'start' });
   }
 
   posterFailed(image: HTMLImageElement, fallback?: string | null): void {

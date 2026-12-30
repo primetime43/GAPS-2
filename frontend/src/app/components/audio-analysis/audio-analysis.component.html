@@ -377,13 +377,13 @@
           }
         </ng-template>
 
-        <ng-template #tableColumns let-episode="episode">
+        <ng-template #tableColumns let-episode="episode" let-sortable="sortable">
           <thead>
             <tr>
-              <th scope="col" [attr.colspan]="episode ? 2 : null">{{ (episode ? 'audio.episodeColumn' : 'audio.titleColumn') | translate }}</th>
-              @if (!episode) { <th scope="col" class="audio-library-cell">{{ 'common.library' | translate }}</th> }
+              <th scope="col" [attr.colspan]="episode ? 2 : null" [attr.aria-sort]="sortable && sort === 'title' ? (sortDirection === 'desc' ? 'descending' : 'ascending') : null">@if (sortable) { <button type="button" class="result-column-sort" (click)="sortColumn('title')">{{ (episode ? 'audio.episodeColumn' : 'audio.titleColumn') | translate }} <span aria-hidden="true">{{ sort === 'title' ? (sortDirection === 'desc' ? '↓' : '↑') : '↕' }}</span></button> } @else { {{ (episode ? 'audio.episodeColumn' : 'audio.titleColumn') | translate }} }</th>
+              @if (!episode) { <th scope="col" class="audio-library-cell" [attr.aria-sort]="sortable && sort === 'library' ? (sortDirection === 'desc' ? 'descending' : 'ascending') : null">@if (sortable) { <button type="button" class="result-column-sort" (click)="sortColumn('library')">{{ 'common.library' | translate }} <span aria-hidden="true">{{ sort === 'library' ? (sortDirection === 'desc' ? '↓' : '↑') : '↕' }}</span></button> } @else { {{ 'common.library' | translate }} }</th> }
               <th scope="col">{{ 'audio.audioColumn' | translate }}</th>
-              <th scope="col">{{ 'common.status' | translate }}</th>
+              <th scope="col" [attr.aria-sort]="sortable && sort === 'issues' ? (sortDirection === 'desc' ? 'descending' : 'ascending') : null">@if (sortable) { <button type="button" class="result-column-sort" (click)="sortColumn('issues')" [title]="'audio.issueSort' | translate" [attr.aria-label]="'audio.issueSort' | translate">{{ 'common.status' | translate }} <span aria-hidden="true">{{ sort === 'issues' ? (sortDirection === 'desc' ? '↓' : '↑') : '↕' }}</span></button> } @else { {{ 'common.status' | translate }} }</th>
               <th scope="col" class="audio-action-cell"><span class="visually-hidden">{{ 'common.actions' | translate }}</span></th>
             </tr>
           </thead>
@@ -397,9 +397,9 @@
                    [placeholder]="'audio.searchExclusions' | translate">
             @let exclusions = matchingExclusions;
             @if (exclusions.length) {
-              <ng-template #legacyPager>
+              <ng-template #legacyPager let-bottom="bottom">
                 <app-result-pagination [total]="exclusions.length" [pageSize]="pageSize" [page]="exclusionPage" [showSinglePage]="true"
-                  (pageChange)="exclusionPage = $event; resultsTop.scrollIntoView({ block: 'start' })"></app-result-pagination>
+                  (pageChange)="exclusionPage = $event; bottom && resultsTop.scrollIntoView({ block: 'start' })"></app-result-pagination>
               </ng-template>
               <div class="mb-2"><ng-container [ngTemplateOutlet]="legacyPager"></ng-container></div>
               <div class="audio-table-wrap">
@@ -470,7 +470,7 @@
                   </tbody>
                 </table>
               </div>
-              <div class="mt-3"><ng-container [ngTemplateOutlet]="legacyPager"></ng-container></div>
+              <div class="mt-3"><ng-container [ngTemplateOutlet]="legacyPager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
             } @else {
               <p class="text-muted">{{ 'audio.noMatchingExclusions' | translate }}</p>
             }
@@ -594,10 +594,10 @@
             </button>
           }
         </div>
-        <ng-template #pager>
+        <ng-template #pager let-bottom="bottom">
           <app-result-pagination [total]="totalGroups" [pageSize]="pageSize" [page]="page" [showSinglePage]="true"
                                  [rangeLabel]="rangeLabel"
-                                 (pageChange)="goToPage($event, resultsTop)"></app-result-pagination>
+                                 (pageChange)="goToPage($event, bottom ? resultsTop : undefined)"></app-result-pagination>
         </ng-template>
         <div class="audio-result-summary">
           <p class="audio-counter mb-0" aria-live="polite">
@@ -928,7 +928,7 @@
         } @else if (collection || !grouped) {
           <div class="audio-result-list audio-table-wrap">
             <table class="table table-dark mb-0 audio-table audio-movies" [class.audio-flat]="!grouped" [class.audio-exclusion-table]="showExclusions">
-              <ng-container [ngTemplateOutlet]="tableColumns"></ng-container>
+              <ng-container [ngTemplateOutlet]="tableColumns" [ngTemplateOutletContext]="{ sortable: true }"></ng-container>
               @for (group of pageGroups; track group.key; let index = $index) {
                 @let isCollection = group.exclusion.startsWith('collection/');
                 @let expanded = !collapsedCollections.has(group.key);
@@ -977,7 +977,7 @@
         } @else {
           <div class="audio-result-list audio-table-wrap">
             <table class="table table-dark mb-0 audio-table audio-shows" [class.audio-exclusion-table]="showExclusions">
-              <ng-container [ngTemplateOutlet]="tableColumns"></ng-container>
+              <ng-container [ngTemplateOutlet]="tableColumns" [ngTemplateOutletContext]="{ sortable: true }"></ng-container>
               @for (group of pageGroups; track group.key; let index = $index) {
                 <tbody class="audio-show-group" [id]="'audio-group-' + index"
                        [class.result-group-open]="!group.unavailable && openGroups.has(group.key)">
@@ -1025,7 +1025,7 @@
           </div>
         }
         @if (display === 'table') {
-          <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager"></ng-container></div>
+          <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
         } @else if (hasMoreCards) {
           <app-card-loader (more)="loadMoreCards()"></app-card-loader>
         }

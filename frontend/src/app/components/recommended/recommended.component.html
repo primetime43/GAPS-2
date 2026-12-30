@@ -396,10 +396,10 @@
         </div>
       </ng-template>
 
-      <ng-template #resultPager>
+      <ng-template #resultPager let-bottom="bottom">
         @if (resultView === 'table') {
           <app-result-pagination [total]="resultEntryCount" [pageSize]="tablePageSize" [page]="tablePage" [showSinglePage]="true"
-            (pageChange)="tablePage = $event; resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
+            (pageChange)="tablePage = $event; bottom && resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
         }
       </ng-template>
       <div #resultStart class="d-flex gap-2 flex-wrap align-items-center justify-content-end mb-2">
@@ -650,7 +650,7 @@
 
       <app-card-loader *ngIf="hasMoreToRender" [page]="moviePage" (more)="loadMore()"></app-card-loader>
       <div *ngIf="tableView && resultEntryCount > 0" class="mt-3">
-        <ng-container [ngTemplateOutlet]="resultPager"></ng-container>
+        <ng-container [ngTemplateOutlet]="resultPager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container>
       </div>
     </div>
 

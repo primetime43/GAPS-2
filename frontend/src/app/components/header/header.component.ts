@@ -1,5 +1,6 @@
 import { Component, ElementRef, ViewChild, inject } from '@angular/core';
-import { Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router } from '@angular/router';
 
 @Component({
   selector: 'app-header',
@@ -14,6 +15,21 @@ export class HeaderComponent {
   private readonly router = inject(Router);
   @ViewChild('menuToggle') private menuToggle!: ElementRef<HTMLButtonElement>;
   @ViewChild('menu') private menu!: ElementRef<HTMLUListElement>;
+
+  missingPath = '/recommended';
+
+  constructor() {
+    try { this.missingPath = sessionStorage.getItem('gaps-last-missing') === 'episodes'
+      ? '/tv-completeness' : '/recommended'; } catch { /* session storage disabled */ }
+    this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
+      if (!(event instanceof NavigationEnd)) return;
+      const path = event.urlAfterRedirects.split(/[?#]/)[0];
+      if (path !== '/tv-completeness' && path !== '/recommended') return;
+      this.missingPath = path;
+      try { sessionStorage.setItem('gaps-last-missing', path === '/tv-completeness' ? 'episodes' : 'results'); }
+      catch { /* keep the choice in memory */ }
+    });
+  }
 
   readonly links = [
     { path: '/', icon: 'speedometer2', label: 'nav.dashboard' },

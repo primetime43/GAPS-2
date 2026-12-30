@@ -432,10 +432,16 @@ export class TvCompletenessComponent implements OnInit {
     this.readPage();
   }
 
-  goToPage(page: number, anchor: HTMLElement): void {
+  sortColumn(key: string): void {
+    this.options.descending = this.options.sort === key && !this.options.descending;
+    this.options.sort = key;
+    this.page = 1;
+  }
+
+  goToPage(page: number, anchor?: HTMLElement): void {
     this.page = page;
     this.expansion.clear();
-    anchor.scrollIntoView({ block: 'start' });
+    anchor?.scrollIntoView({ block: 'start' });
   }
 
   displayExclusions(show: boolean): void {
