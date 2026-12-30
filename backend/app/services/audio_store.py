@@ -5,6 +5,7 @@ import os
 import re
 import unicodedata
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -266,6 +267,7 @@ class Snapshot:
         self.db = db
         self.run = run
         self.count = 0
+        self._write_time = self._field_time = 0.0
         # Keep filter fields beside the snapshot. The run is invisible until finish.
         db.execute("""CREATE TABLE IF NOT EXISTS audio_fields (
             run, position, library, year, status, langs, unknown, missing, n, signature,
@@ -288,13 +290,16 @@ class Snapshot:
                 row.get('seriesWebUrl'), row.get('seasonWebUrl'))
 
     def append(self, rows, library_index=0):
+        started = time.perf_counter()
         with self.db:
             movie_store.insert_batches(self.db, 'INSERT INTO audio_movies', (
                 (self.run, self.count + i, row['id'], row['title'], payload, library_index)
                 for i, (row, payload) in enumerate(rows)
             ), 100)
+            fields = time.perf_counter()
             self.db.executemany('INSERT INTO audio_fields VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                 (self._fields(self.count + i, row) for i, (row, _) in enumerate(rows)))
+            self._field_time += time.perf_counter() - fields
             # Plex collections are inline. Series and season labels follow the
             # same last-occurrence rule as the legacy JSON exclusion map.
             labels = dict(pair for row, _ in rows for pair in group_labels(row))
@@ -302,6 +307,7 @@ class Snapshot:
                 self.db.executemany('INSERT OR REPLACE INTO audio_labels VALUES (?,?,?)',
                                     ((self.run, key, label) for key, label in labels.items()))
         self.count += len(rows)
+        self._write_time += time.perf_counter() - started
 
     def add_groups(self, position, groups):
         with self.db:
@@ -353,6 +359,8 @@ class Snapshot:
         with self.db:
             self.db.execute('UPDATE audio_runs SET metadata=? WHERE run=?',
                             (json.dumps(metadata), self.run))
+        logger.debug('Audio rows=%d append=%.3fs (including filter fields=%.3fs)',
+                     self.count, self._write_time, self._field_time)
 
 
 @contextmanager
@@ -365,6 +373,7 @@ def build(scope, profile):
 
 
 def _discard(db, old):
+    started = time.perf_counter()
     # Delete in primary-key order to avoid journaling the same
     # pages repeatedly. Keep each write transaction bounded.
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='audio_fields'").fetchone():
@@ -385,6 +394,7 @@ def _discard(db, old):
                 break
     with db:
         db.execute('DELETE FROM audio_runs WHERE run=?', old)
+    logger.debug('Audio generation cleanup=%.3fs', time.perf_counter() - started)
 
 
 def remove_profile(scope, profile):
