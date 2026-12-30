@@ -1,6 +1,7 @@
 import { AudioCompliance, AudioItem, AudioResult } from '../../services/audio-analysis.service';
 
 export interface AudioFilters {
+  orphans?: boolean;
   library: string;
   query: string;
   available: string;

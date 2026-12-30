@@ -7,7 +7,7 @@ import unicodedata
 from functools import lru_cache
 from itertools import islice
 
-from app.services import audio_store
+from app.services import audio_store, orphans, exclusion_store
 from app.services.audio_analysis import AudioAnalysisError
 
 
@@ -145,6 +145,7 @@ class Projection:
             DROP TABLE IF EXISTS found;
             CREATE TABLE rule(key TEXT PRIMARY KEY, label, priority);
         """)
+        self.absent = orphans.marks(exclusion_store.audio_key(profile)) if excluded else {}
         rules = sorted(profile['exclusions'].items(), key=lambda p: (sort_key(p[1]), sort_key(p[0])))
         db.executemany('INSERT INTO rule VALUES (?,?,?)', ((k, v, i) for i, (k, v) in enumerate(rules)))
         # Only excluded films need entries. A rule can cover multiple libraries.
@@ -265,6 +266,9 @@ class Projection:
                           1000000000000+priority,1 FROM rule WHERE instr(fold(label),?)
                           AND NOT EXISTS (SELECT 1 FROM movie WHERE item=rule.key)
                           AND NOT EXISTS (SELECT 1 FROM member WHERE member.key=rule.key)""", (params['query'],))
+        if excluded and f.get('orphans') is True:
+            db.execute('DELETE FROM groups WHERE NOT unavailable')
+            db.executemany('DELETE FROM groups WHERE gid=?', ((key,) for key, _ in rules if key not in self.absent))
         db.execute('UPDATE matches SET included=in_library AND included AND (hit OR ?)',
                    (f['view'] == 'all',))
         self._rank(query)
@@ -474,7 +478,7 @@ class Projection:
                 entry[name] = g[name]
             entry['inconsistent'] = bool(g['inconsistent'])
             if g['unavailable']:
-                entry['unavailable'] = dict(key=key, label=g['title'], rows=[], libraries=[], posterUrl=None,
+                entry['unavailable'] = dict(key=key, orphanedAt=self.absent.get(key), label=g['title'], rows=[], libraries=[], posterUrl=None,
                                             scope=self.rule_scope(key))
             elif self.tv:
                 self.show(entry, query['excluded'])

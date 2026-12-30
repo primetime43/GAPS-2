@@ -1,6 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request, send_file
 
-from app.services import episode_pages, movie_store
+from app.services import episode_pages, movie_store, orphans
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import CompletenessError, server_scope
 
@@ -38,6 +38,9 @@ def _paged(scope, args):
         response = send_file(data, download_name='episodes.' + args['format'], as_attachment=True)
         response.cache_control.no_store = True
         return response
+    if args.get('excluded') == 'true' and data.get('window') and not args.get('exlibrary') and not args.get('exyear'):
+        data['window']['cleanup'] = orphans.listing('episodes/' + scope, args.get('exsearch', ''),
+                                                   specials=args.get('exspecials') == 'true')
     return jsonify(data)
 
 
@@ -94,6 +97,21 @@ def start_scan():
         return jsonify(error='Select at least one TV library.'), 400
     current_app.tv_completeness_service.start(source, media, active, list(dict.fromkeys(libraries)))
     return jsonify(scanning=True), 202
+
+
+@tv_completeness_bp.post('/orphans')
+def remove_orphans():
+    source, media, active = _connection()
+    scope = server_scope(source, active, media)
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict) or not isinstance(body.get('search'), str) or not body.get('version'):
+        return jsonify(error='Invalid selection'), 400
+    service = current_app.tv_completeness_service
+    with service._lock:
+        if scope in service._running or not orphans.listing(
+                'episodes/' + scope, body['search'], body['version'], body.get('specials') is True):
+            return jsonify(error='Refresh the selection'), 409
+    return '', 204
 
 
 @tv_completeness_bp.route('/exclusions', methods=['PUT'])

@@ -20,6 +20,7 @@ export interface EpisodeSeason {
 }
 
 export interface IncompleteShow {
+  orphanedAt?: string;
   position?: number;
   shared?: string[];
   tmdbId: number;
@@ -47,6 +48,7 @@ export interface EpisodeExclusion {
 export type EpisodeQuery = Record<string, string | number | boolean>;
 
 export interface EpisodeWindow {
+  cleanup?: { total: number; version: string; automatic: boolean };
   snapshotId: string;
   total: number;
   page: number;
@@ -82,6 +84,10 @@ export class TvCompletenessService {
   private readonly url = `${environment.apiUrl}/tv-completeness`;
 
   constructor(private http: HttpClient) {}
+
+  cleanOrphans(source: MediaServerSource, version: string, search: string, specials: boolean) {
+    return this.http.post<void>(`${this.url}/orphans`, { version, search, specials }, { params: { source } });
+  }
 
   status(source: MediaServerSource, query: EpisodeQuery = {}) {
     return this.http.get<CompletenessStatus>(this.url, { params: { source, paged: true, ...query } });

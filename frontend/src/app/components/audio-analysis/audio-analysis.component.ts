@@ -1,3 +1,4 @@
+import { OrphanCleanupComponent } from '../orphan-cleanup/orphan-cleanup.component';
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { collectionName } from '../../i18n/collection-name';
 import { CommonModule } from '@angular/common';
@@ -31,7 +32,7 @@ type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -218,7 +219,25 @@ export class AudioAnalysisComponent {
   private scopes: AudioScopes = {};
   private childRequests = new Subscription();
   readonly fetching = new Set<AudioGroup | AudioSeason>();
+  cleanup?: { total: number; version: string; automatic: boolean };
   protected inFlight = false;
+
+  cleanOrphans(version: string): void {
+    if (!this.server || !this.snapshotId || this.busy || this.inFlight) return;
+    this.busy = true;
+    const id = this.id;
+    this.api.cleanOrphans(this.server.source, id, version, this.filters.query, this.snapshotId)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: () => {
+          this.busy = false;
+          if (id === this.id) this.fetchStatus(id);
+        },
+        error: () => {
+          this.busy = false;
+          if (id === this.id) this.error = 'cleanup.changed';
+        },
+      });
+  }
   private excluded = false;
 
   get showExclusions() { return this.excluded; }
@@ -264,11 +283,13 @@ export class AudioAnalysisComponent {
     const grouped = this.grouped;
     const page = this.display === 'table' ? view.page : append ? view.cardLimit / CARD_BATCH_SIZE + 1 : 1;
     this.pageRequest = this.api.resultsPage<ReturnType<typeof audioResults> & {
+      cleanup?: { total: number; version: string; automatic: boolean };
       page: number; total: number; unavailable: boolean; codes: string[]; scopes: AudioScopes;
     }>(this.server.source, this.id, this.query(page)).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: data => {
         this.inFlight = false;
         this.scopes = append ? { ...this.scopes, ...data.scopes } : data.scopes;
+        this.cleanup = data.cleanup;
         view.loadedGrouped = grouped;
         view.total = data.total;
         view.unavailable = data.unavailable;
@@ -510,6 +531,7 @@ export class AudioAnalysisComponent {
 
   select(id: string): void {
     this.cancelPage();
+    this.cleanup = undefined;
     this.snapshotId = undefined;
     this.scopes = {};
     this.statusRequest?.unsubscribe();

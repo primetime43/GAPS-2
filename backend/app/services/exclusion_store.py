@@ -65,6 +65,13 @@ def read(db, owner, default):
 
 
 def write(db, owner, values):
+    if owner.startswith(('audio/', 'episodes/')):
+        state = read(db, 'seen/' + owner, {})
+        if state:
+            old = read(db, owner, {})
+            state['absent'] = {k: stamp for k, stamp in state['absent'].items()
+                               if values and k in values and old.get(k) == values[k]}
+            write(db, 'seen/' + owner, state)
     db.execute('DELETE FROM rules WHERE owner=?', (owner,))
     if values is None:
         return
@@ -106,7 +113,9 @@ def migrate():
                     transfer('episodes/' + scope, rules)
                 for profile in profiles.values():
                     if profile.get('exclusions'):
-                        transfer(audio_key(profile), profile['exclusions'])
+                        owner = audio_key(profile)
+                        transfer(owner, profile['exclusions'])
+                        write(db, 'seen/' + owner, dict(absent={}, libraries=profile.get('libraries', [])))
             data[MARKER] = token
             config.save(data)
         with connection(token) as db:
@@ -147,4 +156,8 @@ def save_profiles(token, profiles):
             values = profile.get('exclusions', {})
             if values != read(db, owner, {}):
                 write(db, owner, values)
+                if values:
+                    state = read(db, 'seen/' + owner, dict(absent={}))
+                    state['libraries'] = sorted(set(state.get('libraries', [])) | set(profile.get('libraries', [])))
+                    write(db, 'seen/' + owner, state)
     config._sidecar_write(AUDIO, stripped(profiles))

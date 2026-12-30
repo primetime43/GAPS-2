@@ -5,7 +5,7 @@ from tempfile import SpooledTemporaryFile
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.wsgi import wrap_file
 
-from app.services import audio_pages
+from app.services import audio_pages, orphans, exclusion_store
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
 from app.services.audio_store import BATCH_SIZE
 from app.services.media_servers import media_service_for, server_scope
@@ -141,6 +141,13 @@ def results_page(profile_id, tv):
                 return response
             result = index.page(query)
             service.snapshot_profile(scope, profile_id, token)
+            if query['excluded'] and 'groups' in result:
+                f = query['filters']
+                if (f['view'] in ('matching', 'all') and not f.get('languageCount')
+                        and f['grouped'] != 'standalone' and not any(f.get(k) for k in (
+                            'library', 'available', 'missing', 'missingPreferred', 'monolingual',
+                            'multilingualWithoutPreferred', 'unknown', 'inconsistent'))):
+                    result['cleanup'] = orphans.listing(exclusion_store.audio_key(profile), f['query'])
             return jsonify(result)
     except (sqlite3.Error, OSError, ValueError) as exc:
         service.snapshot_profile(scope, profile_id, token)
@@ -156,6 +163,21 @@ def scan(profile_id):
     else:
         service.start(source, active, profile_id)
     return '', 202
+
+
+@audio_analysis_bp.post('/<profile_id>/orphans')
+def remove_orphans(profile_id):
+    _, _, scope = _connection()
+    service = current_app.audio_analysis_service
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict) or not isinstance(body.get('search'), str) or not body.get('version'):
+        return jsonify(error='Invalid selection'), 400
+    with service._lock:
+        profile = service.snapshot_profile(scope, profile_id, body.get('snapshotId'))
+        if profile_id in service._running or not orphans.listing(
+                exclusion_store.audio_key(profile), body['search'], body['version']):
+            return jsonify(error='Refresh the selection'), 409
+    return '', 204
 
 
 @audio_analysis_bp.route('/<profile_id>/exclusions', methods=['PUT'])

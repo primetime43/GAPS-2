@@ -1,3 +1,4 @@
+import { OrphanCleanupComponent } from '../orphan-cleanup/orphan-cleanup.component';
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { CommonModule } from '@angular/common';
 import { Component, DestroyRef, OnInit, inject } from '@angular/core';
@@ -31,7 +32,7 @@ interface EpisodeTableShow extends IncompleteShow {
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -60,7 +61,7 @@ export class TvCompletenessComponent implements OnInit {
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;
     return {
-      inline: this.display === 'table',
+      inline: this.display === 'table', orphans: this.showExclusions && this.orphansOnly,
       ...(pinned && current ? { snapshotId: current.snapshotId } : {}),
       page: this.display === 'cards' ? 1 : this.page,
       display: this.display, excluded: this.showExclusions, view: this.episodeView,
@@ -144,6 +145,7 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   private applySeasons(show: EpisodeTableShow, seasons: EpisodeSeason[], expanded: Set<number>): void {
+    this.deferred.add(show);
     show.seasons = seasons;
     for (const season of seasons) {
       if (expanded.has(season.number) && season.visible) this.loadEpisodes(show, season);
@@ -445,6 +447,24 @@ export class TvCompletenessComponent implements OnInit {
     anchor?.scrollIntoView({ block: 'start' });
   }
 
+  orphansOnly = false;
+
+  cleanOrphans(version: string): void {
+    if (!this.server || this.scanning || this.loadingPage || this.saving) return;
+    this.saving = true;
+    this.completeness.cleanOrphans(this.server.source, version, this.exclusionQuery, this.includeExcludedSpecials)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: () => {
+          this.saving = false;
+          this.readPage(false, true);
+        },
+        error: () => {
+          this.saving = false;
+          this.error = this.i18n.translate('cleanup.changed');
+        },
+      });
+  }
+
   displayExclusions(show: boolean): void {
     this.showExclusions = show;
     this.readPage();
@@ -472,6 +492,8 @@ export class TvCompletenessComponent implements OnInit {
       && this.expansion.has(show.tmdbId + '/' + show.library));
   }
 
+  private readonly deferred = new WeakSet<EpisodeTableShow>();
+
   togglePageShows(shows: EpisodeTableShow[]): void {
     const collapse = this.anyShowOpen(shows);
     for (const show of shows) {
@@ -479,6 +501,7 @@ export class TvCompletenessComponent implements OnInit {
       const key = show.tmdbId + '/' + show.library;
       if (collapse) {
         this.expansion.delete(key);
+        if (this.deferred.has(show)) show.seasons = [];
       } else {
         this.expansion.set(key, new Set());
       }
@@ -491,7 +514,7 @@ export class TvCompletenessComponent implements OnInit {
     if (!this.expansion.delete(key)) {
       this.expansion.set(key, new Set());
       if (show && !show.seasons.length) this.loadSeasons(show);
-    }
+    } else if (show && this.deferred.has(show)) show.seasons = [];
   }
 
   toggleSeason(key: string, number: number): void {
@@ -502,7 +525,7 @@ export class TvCompletenessComponent implements OnInit {
     if (!seasons.delete(number)) {
       seasons.add(number);
       if (show && season && !season.episodes.length) this.loadEpisodes(show, season);
-    }
+    } else if (show && season && this.deferred.has(show)) season.episodes = [];
   }
 
   seasonRows(show: IncompleteShow) {

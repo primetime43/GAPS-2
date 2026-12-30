@@ -13,6 +13,7 @@ import pycountry
 
 from app.services import audio_store, config_store
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
+from app.services import orphans
 from app.services.media_servers import legacy_server_scope, media_service_for, server_scope
 
 logger = logging.getLogger(__name__)
@@ -554,11 +555,15 @@ class AudioAnalysisService:
         outcome = 'failed'
         failure = None
         snapshot_id = None
+        observation = None
         try:
+            observation = orphans.begin(f'audio/{scope}/{profile_id}')
             self._check_cancelled(profile_id)
             with audio_store.build(scope, profile_id) as snapshot:
                 self._scan_audio(source, media, scope, profile_id, settings, snapshot)
                 snapshot_id = snapshot.run
+                if observation:
+                    missing = orphans.audio_missing(snapshot, observation, settings['libraries'])
             with self._lock:
                 self._check_cancelled(profile_id)
                 if not self._same_server(media, source, scope):
@@ -567,6 +572,8 @@ class AudioAnalysisService:
                 self._record_run(profile_id, trigger, 'completed', snapshot=snapshot_id)
                 outcome = 'completed'
                 self._running[profile_id]['committed'] = True
+                if observation and missing is not None:
+                    orphans.publish(observation, snapshot_id, settings['libraries'], missing)
         except ScanCancelled:
             outcome = 'cancelled'
         except AudioAnalysisError as error:

@@ -135,6 +135,10 @@ export class AudioAnalysisService {
     return this.http.get<AudioStatus>(`${this.url}/${id}`, { params: { source, paged: true } });
   }
 
+  cleanOrphans(source: MediaServerSource, id: string, version: string, search: string, snapshotId: string) {
+    return this.http.post<void>(`${this.url}/${id}/orphans`, { version, search, snapshotId }, { params: { source } });
+  }
+
   resultsPage<T>(source: MediaServerSource, id: string, query: { kind?: AudioMedia; [key: string]: unknown }) {
     return this.http.post<T>(`${this.url}/${id}/${query.kind === 'tv' ? 'episodes' : 'movies'}`, query, { params: { source } });
   }

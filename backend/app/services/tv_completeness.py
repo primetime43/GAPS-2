@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timezone
 
-from app.services import config_store, episode_pages, episode_store, movie_store
+from app.services import config_store, episode_pages, episode_store, movie_store, orphans
 from app.services.media_servers import server_scope
 from app.services.redaction import redact_sensitive_text
 from app.services.tmdb_service import TmdbEpisodeMetadataError
@@ -202,7 +202,9 @@ class TvCompletenessService:
 
     def _run(self, source, scope, media, active, libraries):
         try:
+            observation = orphans.begin('episodes/' + scope)
             result = self._scan(scope, media, active, libraries)
+            missing = result.pop('_absent', None)
             current = media.get_active_server()
             if not current or server_scope(source, current, media) != scope:
                 raise CompletenessError('The active media server changed during the scan.')
@@ -210,6 +212,8 @@ class TvCompletenessService:
                 exclusions = config_store.episode_rules(scope)
                 visible = visible_results(result, exclusions)
                 config_store.put(f'{RESULTS_KEY}_{scope}', result)
+                if observation and missing is not None:
+                    orphans.publish(observation, result['completedAt'], libraries, missing)
                 return visible, None
         except Exception as error:
             # HTTP exception messages can include upstream URLs with credentials.
@@ -234,7 +238,16 @@ class TvCompletenessService:
                     raise CompletenessError(f'Could not load episodes in "{library}".')
                 catalog.library(library, inventory['shows'], self._tmdb.resolve_tv_tmdb_id)
                 del inventory
-            return self._compare(scope, catalog, media, active, libraries)
+            result = self._compare(scope, catalog, media, active, libraries)
+            rules = config_store.episode_rules(scope)
+            if rules and not result['uncheckedCount'] and config_store.exclusion_token():
+                previous = {library['title'] for library in active.get('libraries', [])
+                            if library.get('type') in ('show', 'tvshows')}
+                if previous and previous.issubset(libraries) and orphans.allow('episodes/' + scope, libraries):
+                    absent_ids = {rule['tmdbId'] for rule in rules.values()}
+                    absent_ids.difference_update(catalog.ids())
+                    result['_absent'] = {key for key, rule in rules.items() if rule['tmdbId'] in absent_ids}
+            return result
 
     def _compare(self, scope, catalog, media, active, libraries):
         db = catalog.db

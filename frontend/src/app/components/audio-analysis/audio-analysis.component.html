@@ -680,6 +680,9 @@
 
         <ng-template #unavailable let-entry>
           <div class="audio-unavailable">
+              @if (entry.orphanedAt) {
+                <span class="badge text-bg-warning" [title]="entry.orphanedAt">{{ 'cleanup.badge' | translate }}{{ cleanup?.automatic ? ' 1/2' : '' }}</span>
+              }
             <div><strong>{{ exclusionLabel(entry) }}</strong>
               <div class="small text-muted">{{ ('audio.exclusionScope.' + entry.scope) | translate }} · {{ 'audio.metadataUnavailable' | translate }}</div>
             </div>
@@ -894,6 +897,12 @@
           </div>
         </ng-template>
 
+        @if (showExclusions && server) {
+          <app-orphan-cleanup [selection]="cleanup" [only]="!!filters.orphans"
+            [context]="server.server + ' · ' + (selectedProfile?.name || '')"
+            [disabled]="inFlight || busy || !!progress || !!error"
+            (toggle)="filters.orphans = $event; changeFilters()" (clean)="cleanOrphans($event)"/>
+        }
         @if (inFlight || fetching.size) { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
         @if (!pageGroups.length) {
           @if (!inFlight && !error) { <p class="text-muted">{{ 'audio.noMatches' | translate }}</p> }

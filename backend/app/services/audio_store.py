@@ -417,7 +417,9 @@ def _retire_legacy_result(db, scope, profile, keep):
         return
     for _ in _rows(db, keep):
         pass
+    size = path.stat().st_size
     path.unlink()
+    logger.info('Retired verified legacy Audio result %s (%d bytes)', profile, size)
 
 
 def purge(scope, profile, keep=None):

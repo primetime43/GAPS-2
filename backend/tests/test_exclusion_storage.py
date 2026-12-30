@@ -42,6 +42,35 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertNotIn('2', config.episode_rules('s'))
         self.assertEqual(config.get(store.AUDIO)['p']['exclusions'], {})
 
+    def test_manual_cleanup_is_scoped_and_rejects_stale_preview(self):
+        from app.services import orphans
+        store.migrate()
+        owner = 'audio/s/p'
+        start = orphans.begin(owner)
+        orphans.finish(start, 'one', ['TV'], {'item/1'})
+        preview = orphans.listing(owner, 'title')
+        self.assertEqual(preview['total'], 1)
+        self.assertEqual(orphans.listing(owner, 'other')['total'], 0)
+        self.assertFalse(orphans.allow(owner, ['Films']))
+        orphans.finish(start, 'two', ['TV'], set())
+        self.assertIsNone(orphans.listing(owner, 'title', preview['version']))
+        orphans.finish(start, 'three', ['TV'], {'item/1'})
+        current = orphans.listing(owner, '')
+        self.assertIsNotNone(orphans.listing(owner, '', current['version']))
+        self.assertEqual(config.get(store.AUDIO)['p']['exclusions'], {})
+        self.assertEqual(len(config.episode_rules('s')), 600)
+
+    def test_automatic_cleanup_needs_distinct_complete_observations(self):
+        from app.services import orphans
+        store.migrate()
+        config.put('preferences', {'orphanCleanup': 'automatic'})
+        owner = 'episodes/s'
+        for generation in ('a', 'a', 'b'):
+            orphans.finish(orphans.begin(owner), generation, ['TV'], {'42'})
+            self.assertEqual('42' in config.episode_rules('s'), generation == 'a')
+        self.assertEqual(len(config.episode_rules('s')), 599)
+        self.assertFalse(orphans.marks(owner))
+
     def test_interrupted_import_and_missing_database(self):
         with patch.object(store, 'write', side_effect=OSError('full')):
             with self.assertRaises(OSError):

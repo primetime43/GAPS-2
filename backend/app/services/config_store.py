@@ -501,7 +501,12 @@ def _retire_json(key, kind):
         else:
             ready = _verified_result(key)
         if ready:
+            size = path.stat().st_size
             path.unlink()
+            logger.info('Retired verified legacy %s result %s (%d bytes)', kind, key, size)
+        else:
+            logger.info('Retaining %s result %s until all replacements are verified (%d bytes)',
+                        kind, key, path.stat().st_size)
     except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
         logger.warning('Legacy result cleanup deferred for %s', key, exc_info=True)
 

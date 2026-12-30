@@ -8,7 +8,7 @@ import weakref
 from collections import OrderedDict
 from contextlib import closing, nullcontext
 
-from app.services import history_export, movie_store
+from app.services import history_export, movie_store, orphans
 from app.services.audio_pages import sort_key
 
 
@@ -84,6 +84,7 @@ class Pages:
         # No publication lock during projection, paging or file creation.
         with index.lock:
             if index.db is None:
+                index.absent = orphans.marks('episodes/' + scope) if rules else {}
                 index.build(result, rules)
             response = index.query(args, status, result, rules)
         _, latest, current = service.snapshot(scope)
@@ -113,6 +114,7 @@ class Index:
         self.libraries = set()
         self.years = [set(), set()]
         self.owned = bool(result and result.get('includesOwnedEpisodes'))
+        self.absent_shows = {key.split('/')[0]: stamp for key, stamp in getattr(self, 'absent', {}).items()}
         scanned = (result or {}).get('libraries', [])
 
         def records(work):
@@ -149,6 +151,10 @@ class Index:
                     so = len(special['episodes']) - sm
                     sa = int(excluded or sm > 0)
                 meta = {k: v for k, v in show.items() if k != 'seasons'}
+                if excluded:
+                    stamp = self.absent_shows.get(str(show['tmdbId']))
+                    if stamp:
+                        meta['orphanedAt'] = stamp
                 db.execute('INSERT INTO shows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                     pos, excluded, show['tmdbId'], show['name'], show['name'].lower(), show.get('year'),
                     library, json.dumps(sources), missing, owned, show['affectedSeasonCount'], sm, so, sa,
@@ -201,10 +207,12 @@ class Index:
             library = ''
         params = dict(excluded=excluded, hide=int(not specials), year=year, library=library,
                       search=args.get(prefix + 'search', '').strip().lower())
-        sql = """WITH selected AS (
+        orphan_filter = ("AND json_extract(meta,'$.orphanedAt') IS NOT NULL"
+                         if excluded and args.get('orphans') == 'true' else '')
+        sql = f"""WITH selected AS (
                 SELECT *, missing-:hide*specialMissing AS gaps, owned-:hide*specialOwned AS have,
                        affected-:hide*specialAffected AS seasons
-                FROM shows WHERE excluded=:excluded AND instr(folded,:search)
+                FROM shows WHERE excluded=:excluded {orphan_filter} AND instr(folded,:search)
                 AND (:year='' OR CAST(year AS TEXT)=:year)
                 AND (:library='' OR (NOT excluded AND library=:library)
                     OR (excluded AND :library IN (SELECT value FROM json_each(sources))))
