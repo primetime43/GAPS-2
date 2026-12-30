@@ -28,7 +28,7 @@ import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
-import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
+import { ScanActionComponent, ScanPanelComponent } from '../scan-panel/scan-panel.component';
 
 type AudioSeason = AudioGroup['seasons'][number];
 type AudioScopes = Record<string, { libraries: string[]; count: number }>;
@@ -38,7 +38,7 @@ type AudioDisplay = 'cards' | 'table';
   host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-audio-analysis',
   imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe,
-    AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, ScanProgressBarComponent],
+    AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, ScanActionComponent, ScanPanelComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -710,6 +710,13 @@ export class AudioAnalysisComponent {
       },
       error: error => this.report(error),
     });
+  }
+
+  refreshResults(): void {
+    if (!this.server || !this.id || this.progress || this.loading || this.busy || this.inFlight) return;
+    this.error = '';
+    this.beginSnapshotRefresh();
+    this.fetchStatus(this.id);
   }
 
   runSavedScan(): void {

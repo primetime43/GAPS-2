@@ -7,6 +7,7 @@
 }
 <main class="container top-margin pb-5">
   <h1 class="h3">{{ 'audio.title' | translate }}</h1>
+  <p class="text-muted">{{ 'scan.audioDescription' | translate }}</p>
   @if (error) {
     <p class="alert alert-danger" role="alert">{{ error | translate }}</p>
   }
@@ -23,10 +24,10 @@
         </button>
       </div>
     }
-    <section class="audio-panel mb-3" aria-labelledby="audio-configuration">
+    <section class="pref-card mb-3" aria-labelledby="audio-configuration">
       <div class="audio-profile-bar">
         <div class="profile-picker">
-          <label class="form-label mb-1" id="audio-configuration" for="audio-profile">{{ 'audio.configuration' | translate }}</label>
+          <label class="form-label small" id="audio-configuration" for="audio-profile">{{ 'audio.configuration' | translate }}</label>
           <select id="audio-profile" class="form-select dark-select" data-bs-theme="dark"
                   [title]="selectedProfile?.name || ('audio.newConfiguration' | translate)"
                   [ngModel]="id" (ngModelChange)="select($event)" [disabled]="busy">
@@ -36,20 +37,55 @@
             }
           </select>
         </div>
-        @if (id) {
-          <div class="audio-profile-actions">
-            <button type="button" class="btn btn-outline-light" aria-controls="audio-editor" [attr.aria-expanded]="editing"
-                    [disabled]="busy || loading" (click)="editing = !editing; confirmDelete = false">
-              {{ (editing ? 'audio.closeSettings' : 'audio.editSettings') | translate }}
-            </button>
-            @if (!editing) {
-              <button type="button" class="btn btn-primary" [disabled]="busy || loading || !!progress" (click)="runSavedScan()">
-                {{ (progress ? 'audio.scanning' : 'audio.runScan') | translate }}
-              </button>
-            }
-          </div>
+        @if (id && (!editing || progress)) {
+          <app-scan-action class="audio-profile-actions" label="audio.runScan"
+            [disabled]="busy || loading" [running]="!!progress" [stopDisabled]="busy"
+            [stopping]="!!progress?.cancelling" (start)="runSavedScan()" (stop)="cancelScan()" />
         }
       </div>
+      @if (id) {
+        <app-scan-panel [class.audio-scan-progress]="!!progress" [running]="!!progress"
+          [refreshing]="loading || refreshingSnapshot" [refreshDisabled]="busy || inFlight"
+          (refresh)="refreshResults()"
+          [phase]="(progress?.phase === 'queued' ? 'audio.queued' : progress?.phase === 'collections' ?
+            'audio.checkingCollections' : progress?.library ? 'scan.audioPhase' : 'scan.loading') | translate"
+          [processed]="progress?.libraryItemsProcessed"
+          [total]="progress?.phase === 'library' ? progress?.libraryItemsTotal : null"
+          [unit]="(selectedProfile?.kind === 'tv' ? 'scan.audioEpisodes' : 'scan.movies') | translate">
+          <div scan-info>
+            @if (progress; as scan) {
+              @if (scan.phase === 'library' && scan.library) {
+                {{ scan.library }} · {{ 'scan.library' | translate:{ index: scan.processed + 1, total: scan.total } }}
+              }
+              @if (scan.total > 1 || !scan.libraryItemsTotal || scan.phase !== 'library') {
+                @if (scan.phase === 'library' && scan.library) { · }
+                {{ 'audio.itemsProcessed' | translate:{ count: scan.itemsProcessed || 0 } }}
+              }
+            }
+          </div>
+          <div scan-last role="status">
+            @if (lastRun; as run) {
+              @if (progress) {
+                {{ 'scan.previous' | translate }} {{ scanDate(run.completedAt) }}
+              } @else {
+                {{ (run.trigger === 'scheduled' ? 'audio.lastScheduledRun' : 'audio.lastManualRun') | translate:{
+                  date: scanDate(run.completedAt), status: ('audio.run.' + run.status | translate)
+                } }}
+                @if (run.errorKey) { · {{ run.errorKey | translate }} }
+              }
+            } @else if (result) {
+              {{ 'tvCompleteness.lastChecked' | translate }} {{ scanDate(result.completedAt) }}
+            }
+            @if (selectedProfile?.nextRunAt; as nextRun) {
+              <div>{{ 'audio.nextRun' | translate:{ date: scanDate(nextRun) } }}</div>
+            }
+          </div>
+          <button scan-options type="button" class="btn btn-link btn-sm p-0 activeLink" aria-controls="audio-editor"
+            [attr.aria-expanded]="editing" [disabled]="busy || loading" (click)="editing = !editing; confirmDelete = false">
+            {{ (editing ? 'audio.closeSettings' : 'audio.editSettings') | translate }}
+          </button>
+        </app-scan-panel>
+      }
       <div id="audio-editor" class="audio-editor" [hidden]="!editing">
         @if (editing) {
           @if (!id && libraries.length) {
@@ -214,47 +250,6 @@
           }
         }
       </div>
-      @if (selectedProfile?.nextRunAt; as nextRun) {
-        <p class="text-muted small mt-2 mb-0">{{ 'audio.nextRun' | translate:{ date: scanDate(nextRun) } }}</p>
-      }
-      @if (lastRun; as run) {
-        <p class="text-muted small mt-2 mb-0">
-          {{ (run.trigger === 'scheduled' ? 'audio.lastScheduledRun' : 'audio.lastManualRun') | translate:{
-            date: scanDate(run.completedAt), status: ('audio.run.' + run.status | translate)
-          } }}
-          @if (run.errorKey) { · {{ run.errorKey | translate }} }
-        </p>
-      }
-      @if (progress; as scan) {
-        <div class="audio-results-toolbar mt-3">
-          <div class="audio-scan-progress" role="status">
-            @if (scan.cancelling) {
-              <p class="mb-1">{{ 'audio.cancelling' | translate }}</p>
-            } @else {
-              <p class="mb-1">
-                @if (scan.phase === 'queued') {
-                  {{ 'audio.queued' | translate }}
-                } @else if (scan.phase === 'collections') {
-                  {{ 'audio.checkingCollections' | translate }}
-                } @else {
-                  {{ 'audio.scanProgress' | translate:{ library: scan.library || ('audio.selectedLibraries' | translate), processed: scan.processed, total: scan.total } }}
-                }
-              </p>
-              <p class="text-muted small mb-1">
-                {{ 'audio.itemsProcessed' | translate:{ count: scan.itemsProcessed } }}
-                @if (scan.phase === 'library' && scan.libraryItemsTotal !== null) {
-                  · {{ 'audio.itemsInLibrary' | translate:{ count: scan.libraryItemsProcessed, total: scan.libraryItemsTotal } }}
-                }
-              </p>
-            }
-            <app-scan-progress-bar [label]="'audio.itemsScanned' | translate"
-              [processed]="scan.libraryItemsProcessed"
-              [total]="scan.phase === 'library' ? scan.libraryItemsTotal : null" />
-          </div>
-          <button type="button" class="btn btn-outline-light btn-sm" [disabled]="busy || scan.cancelling"
-                  (click)="cancelScan()">{{ 'audio.cancelScan' | translate }}</button>
-        </div>
-      }
     </section>
 
     @let previous = result;

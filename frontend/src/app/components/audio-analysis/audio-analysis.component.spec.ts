@@ -523,6 +523,50 @@ describe('Audio Languages TV results', () => {
 
 for (const kind of ['movie', 'tv']) {
   describe('Audio ' + kind + ' server pages', () => {
+    it('refreshes only the selected profile, preserving draft, filters and display', fakeAsync(() => {
+      const profile = { id: 'ref', name: 'Ref', kind, libraries: ['Library'], schedule: null,
+        minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };
+      const saved = { profile, snapshotId: 'old', result: { settings: profile, rows: [], completedAt: '2026-01-01T00:00:00Z' } };
+      const response = new Subject<any>();
+      const api = {
+        profiles: () => of({ profiles: [profile], languages: [] }),
+        status: jasmine.createSpy().and.returnValues(of(saved), response),
+        scan: jasmine.createSpy(),
+        resultsPage: jasmine.createSpy().and.returnValue(of({ groups: [], codes: [], page: 1, total: 0 })),
+      };
+      TestBed.configureTestingModule({
+        imports: [AudioAnalysisComponent],
+        providers: [provideRouter([]),
+          { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Reload', libraries: [] }) } },
+          { provide: AudioAnalysisService, useValue: api },
+          { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        ],
+      });
+      const fixture = TestBed.createComponent(AudioAnalysisComponent);
+      const c = fixture.componentInstance;
+      try {
+        fixture.detectChanges();
+        c.draft.name = 'Unsaved';
+        c.display = 'cards';
+        const filters = c.filters;
+        fixture.nativeElement.querySelector('.refresh').click();
+        c.refreshResults();
+        expect(api.status).toHaveBeenCalledTimes(2);
+        expect(api.status).toHaveBeenCalledWith('plex', 'ref');
+        expect(c.busy).toBeTrue();
+        response.next({ ...saved, snapshotId: 'next' });
+        expect(c.draft.name).toBe('Unsaved');
+        expect(c.filters).toBe(filters);
+        expect(c.display).toBe('cards');
+        expect(c.busy).toBeFalse();
+        expect(api.scan).not.toHaveBeenCalled();
+        expect(api.resultsPage).toHaveBeenCalledTimes(2);
+      } finally {
+        fixture.destroy();
+        localStorage.removeItem('gaps2.audio-profile.["plex","Reload"]');
+      }
+    }));
+
     it('suspends manual results even after reopening, then restores the saved page on cancellation', fakeAsync(() => {
       const profile = { id: 'manual', name: 'Manual', kind, libraries: ['Library'], schedule: null,
         minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };
