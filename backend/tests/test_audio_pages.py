@@ -50,6 +50,22 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.data[:200])
         return response.json
 
+    def test_repeated_publication_retires_only_old_index_and_bounds_cache(self):
+        for cycle in range(16):
+            # Cross the cleanup chunk boundary, then alternate shorter generations.
+            count = audio_store.BATCH_SIZE * 4 + 1 if cycle == 0 else 51 + cycle % 2
+            self.publish([movie(i, (), title=f'{cycle}-{i:03}') for i in range(count)])
+            audio_store.purge('scope', 'p', self.profile['snapshot'])
+            with audio_store._connect('p') as db:
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+                self.assertEqual(db.execute('SELECT run FROM audio_field_runs').fetchall(),
+                                 [(self.profile['snapshot'],)])
+                self.assertEqual(db.execute('SELECT count(*) FROM audio_fields').fetchone()[0], count)
+            page = self.page()
+            self.assertEqual(page['total'], count)
+            self.assertEqual(page['groups'][0]['title'], f'{cycle}-000')
+            self.assertLessEqual(audio_pages.projection.cache_info().currsize, 2)
+
     def test_french_and_english_title_order_across_page_boundaries(self):
         punctuation = ['A Film', 'A_Film', 'A-Film', 'A.Film', "A'Film"]
         accented = ['Ecole', 'École', 'Ècole', 'Êcole', 'Ëcole', 'Oeuvre', 'Œuvre', 'Ours', 'Zorro']
