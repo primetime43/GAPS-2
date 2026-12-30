@@ -254,14 +254,28 @@ class ItemAudioInventory:
         except AudioInventoryError:
             self.collection_warning = True
             return
+        # Buffer identifiers only. No SQLite transaction spans a server call.
+        links, completed = [], []
+
+        def flush():
+            snapshot.write_collections(links, completed)
+            links.clear()
+            completed.clear()
+
         for index, group_id in snapshot.groups():
             try:
                 for movies, _ in self._pages('Movie', batch, check, ParentId=group_id):
-                    snapshot.add_members(index, movies)
+                    for movie in movies:
+                        if len(links) == batch:
+                            flush()
+                        links.append((movie['Id'], index))
             except AudioInventoryError:
                 self.collection_warning = True
                 continue
-            snapshot.complete_group(index)
+            completed.append(index)
+            if len(completed) == 64:
+                flush()
+        flush()
 
     def episode_pages(self, library, batch, check):
         library_id = self.libraries.get(library)

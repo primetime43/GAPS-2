@@ -20,6 +20,16 @@ from app.services.tvdb_service import TvdbService
 
 
 class SeriesStorageTests(TestCase):
+    def test_batch_refresh_replaces_only_requested_parts_and_preserves_order(self):
+        cache = MovieCache(self.root / 'movies.sqlite3', 'fr', 60)
+        data = {i: dict(name=str(i), parts=[dict(id=i), dict(id=1000+i)]) for i in range(130)}
+        cache.save({}, data, {}, {})
+        cache.save({}, {i: dict(parts=[dict(id=2000+i)]) for i in range(129)}, {}, {})
+        for i in range(129):
+            self.assertEqual(cache.collection(i)['parts'], [dict(id=2000+i)])
+        self.assertEqual(cache.collection(129), data[129])
+        self.assertEqual(cache.parts([0, 1000, 129]), {129: dict(id=129)})
+
     def test_cache_owners_release_sqlite_handles_on_teardown(self):
         movies = MovieCache(self.root / 'movies.sqlite3', 'fr', 60)
         tv = TvdbService('http://lab.invalid')

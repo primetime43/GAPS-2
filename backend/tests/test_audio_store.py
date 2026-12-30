@@ -21,6 +21,20 @@ from app.services.media_servers import server_scope
 
 
 class MovieSnapshotTests(TestCase):
+    def test_collection_batch_rolls_back_links_and_never_completes_partial_group(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript(audio_store._SCHEMA)
+        db.execute("INSERT INTO audio_runs VALUES ('run','scope','profile',NULL)")
+        snapshot = audio_store.Snapshot(db, 'run')
+        snapshot.append([(dict(id=str(i), title='T'), '{}') for i in range(500)])
+        snapshot.add_groups(0, [dict(id=str(i), name='Set') for i in range(2)])
+        with self.assertRaises(sqlite3.IntegrityError):
+            snapshot.write_collections([(str(i), 0) for i in range(500)] + [('0', 0)], [0])
+        self.assertEqual(db.execute('SELECT count(*) FROM audio_members').fetchone()[0], 0)
+        snapshot.write_collections([('0', 0), ('1', 1)], [1])
+        self.assertEqual(list(db.execute('SELECT complete FROM audio_groups ORDER BY position')), [(0,), (1,)])
+
     def test_retiring_legacy_fields_keeps_compact_generation(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)

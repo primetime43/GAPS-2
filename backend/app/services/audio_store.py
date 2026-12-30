@@ -355,22 +355,28 @@ class Snapshot:
             position = page[-1][0]
 
     def add_members(self, position, movies):
+        self.write_collections(((movie['Id'], position) for movie in movies), ())
+
+    def complete_group(self, position):
+        self.write_collections((), (position,))
+
+    def write_collections(self, links, completed):
+        """Publish only fully read collections, together with their last links."""
         with self.db:
-            for batch in movie_store.batches(movies, BATCH_SIZE):
-                values = ','.join(['(?)'] * len(batch))
+            for batch in movie_store.batches(links, 499):
+                values = ','.join(['(?,?)'] * len(batch))
                 # Drive the indexed lookup from this page, including every
                 # matching library and preserving duplicate detection.
                 self.db.execute(f"""
                     INSERT INTO audio_members
-                    WITH items(id) AS (VALUES {values})
-                    SELECT m.run, m.position, ? FROM items CROSS JOIN audio_movies m
+                    WITH items(id,group_pos) AS (VALUES {values})
+                    SELECT m.run, m.position, items.group_pos FROM items CROSS JOIN audio_movies m
                     WHERE m.run=? AND m.media_id=items.id
-                """, (*(movie['Id'] for movie in batch), position, self.run))
-
-    def complete_group(self, position):
-        with self.db:
-            self.db.execute('UPDATE audio_groups SET complete=1 WHERE run=? AND position=?',
-                            (self.run, position))
+                """, (*(value for link in batch for value in link), self.run))
+            if completed:
+                marks = ','.join('?' for _ in completed)
+                self.db.execute(f'UPDATE audio_groups SET complete=1 WHERE run=? AND position IN ({marks})',
+                                (self.run, *completed))
 
     def collection_bytes(self):
         # Match len(json.dumps(groups)) including [] and comma-space separators.

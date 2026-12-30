@@ -126,12 +126,16 @@ class MovieCache:
                                            ((key, group, movie_ts.get(key, now))
                                             for key, group in movies.items()), 128)
                 encode = json.JSONEncoder(separators=(',', ':')).encode
-                for key, data in collections.items():
-                    self.db.execute('INSERT OR REPLACE INTO groups_cache VALUES (?,?,?)',
-                                    (key, data.get('name', 'Unknown Collection'), group_ts.get(key, now)))
-                    self.db.execute('DELETE FROM parts WHERE group_id=?', (key,))
+                for batch in movie_store.batches(collections.items(), 64):
+                    movie_store.insert_batches(self.db, 'INSERT OR REPLACE INTO groups_cache', (
+                        (key, data.get('name', 'Unknown Collection'), group_ts.get(key, now))
+                        for key, data in batch), 64)
+                    marks = ','.join('?' for _ in batch)
+                    self.db.execute(f'DELETE FROM parts WHERE group_id IN ({marks})',
+                                    tuple(key for key, _ in batch))
                     movie_store.insert_payloads(self.db, 'INSERT INTO parts', (
-                        (key, i, part.get('id'), encode(part)) for i, part in enumerate(data['parts'])
+                        (key, i, part.get('id'), encode(part))
+                        for key, data in batch for i, part in enumerate(data['parts'])
                     ))
         except (sqlite3.Error, ValueError, AttributeError, OverflowError):
             self.disable()
