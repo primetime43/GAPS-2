@@ -447,6 +447,48 @@ def remove_profile(scope, profile):
         logger.warning('Could not remove retired audio database.')
 
 
+def import_legacy_result(profile, profiles):
+    """Only during startup. Unknown profile ids and incomplete files remain untouched."""
+    pid = profile['id']
+    path = Path(config_store.data_dir()) / f'audio_scan_result_{pid}.json'
+    if path.is_symlink() or not path.is_file():
+        return
+    try:
+        result = movie_store.read_legacy_result(path, ('rows',))
+        rows = result.pop('rows')
+        settings = result['settings']
+        libraries = settings['libraries']
+        if (not isinstance(rows, movie_store.Rows) or settings['kind'] != profile['kind']
+                or not isinstance(libraries, list) or not libraries):
+            raise ValueError('Invalid legacy audio scan')
+        codes = set()
+        with build(profile['scope'], pid) as snapshot:
+            batch = []
+            index = None
+            for row in rows:
+                library = libraries.index(row['library'])
+                if batch and (library != index or len(batch) == BATCH_SIZE):
+                    snapshot.append(batch, index)
+                    batch = []
+                index = library
+                codes.update(row['languages'])
+                codes.update(row['missing'])
+                batch.append((row, movie_store._encode(row)))
+            if batch:
+                snapshot.append(batch, index)
+            snapshot.finish(dict(result, codes=sorted(codes)))
+            if snapshot.db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+                raise ValueError('Invalid migrated audio database')
+            for before, after in zip(rows, _rows(snapshot.db, snapshot.run), strict=True):
+                if before != after:
+                    raise ValueError('Audio row mismatch')
+        updated = dict(profile, snapshot=snapshot.run)
+        config_store.put('audio_scan_profiles', {**profiles, pid: updated})
+        profile.update(updated)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        logger.warning('Keeping legacy Audio result %s for retry', pid, exc_info=True)
+
+
 def _retire_legacy_result(db, scope, profile, keep):
     if not keep or not re.fullmatch('[a-f0-9]{32}', profile):
         return

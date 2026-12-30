@@ -420,7 +420,7 @@ def _sidecar_get(key: str, default):
 
 
 def _scan_document(key):
-    return re.fullmatch(r'(?:last_scan|last_tv_scan_tvdb|last_tv_scan_tmdb|scan_history)(?:_[0-9a-f]{64})?'
+    return re.fullmatch(r'(?:last_scan|last_tv_scan(?:_tvdb|_tmdb)?|scan_history)(?:_[0-9a-f]{64})?'
                         r'|tv_completeness_results_[0-9a-f]{64}', key)
 
 
@@ -430,12 +430,12 @@ def _legacy_documents(root):
         if path.is_symlink() or not path.is_file() or path.suffix != '.json':
             continue
         key = path.stem
-        if _scan_document(key):
+        if re.fullmatch('last_tv_scan(?:_[a-f0-9]{64})?', key):
+            yield path, 'shared_tv'
+        elif _scan_document(key):
             yield path, 'history' if key.startswith('scan_history') else 'result'
         elif re.fullmatch('audio_scan_result_[a-f0-9]{32}', key):
             yield path, 'audio'
-        elif re.fullmatch('last_tv_scan(?:_[a-f0-9]{64})?', key):
-            yield path, 'shared_tv'
         elif key == 'tv_completeness_results':
             yield path, 'shared_episodes'
 
@@ -464,7 +464,7 @@ def _verified_result(key):
         field = 'shows' if key.startswith('tv_completeness_results') else 'gaps'
         if not isinstance(data, dict) or not isinstance(data.get(field), movie_store.Rows):
             return False
-        if key.startswith('last_tv_scan_') and data.get('provider') != key.split('_')[3]:
+        if key.startswith(('last_tv_scan_tmdb', 'last_tv_scan_tvdb')) and data.get('provider') != key.split('_')[3]:
             return False
 
     def verify(rows):
@@ -483,7 +483,7 @@ def _retire_json(key, kind):
     try:
         if path.is_symlink() or not path.is_file():
             return
-        if kind == 'shared_tv':
+        if kind == 'shared_tv' and not _verified_result(key):
             # Without reading the old, potentially huge gaps array we cannot
             # tell which provider it belongs to. Protect both fallback paths.
             suffix = key[len('last_tv_scan'):]
@@ -517,6 +517,23 @@ def _retire_result(key):
         _retire_json('tv_completeness_results', 'shared_episodes')
     elif key.startswith(('last_tv_scan_tvdb', 'last_tv_scan_tmdb')):
         _retire_json('last_tv_scan' + key[len('last_tv_scan_tmdb'):], 'shared_tv')
+
+
+def _import_fallback(path, kind):
+    """Keep global results global. A scoped scan does not establish their owner."""
+    key = path.stem
+    if kind == 'shared_episodes':
+        # Validate the whole map before publishing even its first server.
+        for _ in movie_store.legacy_episodes(path):
+            pass
+        for scope, result in movie_store.legacy_episodes(path):
+            scoped = key + '_' + scope
+            if _manifest(scoped) is None:
+                movie_store.publish(_DATA_DIR, scoped, result, _publish_manifest)
+    elif (key == 'last_scan' or kind == 'shared_tv') and _manifest(key) is None:
+        result = movie_store.read_legacy_result(path, ('gaps', 'owned_keys'))
+        if isinstance(result.get('gaps'), movie_store.Rows):
+            movie_store.publish(_DATA_DIR, key, result, _publish_manifest)
 
 
 def _publish_manifest(key, value):
@@ -661,6 +678,11 @@ def recover_scans():
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
         for source, kind in _legacy_documents(root):
             if kind != 'audio':
+                try:
+                    _import_fallback(source, kind)
+                except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
+                    logger.warning('Keeping legacy result %s for retry', source.name, exc_info=True)
+                    continue
                 _retire_json(source.stem, kind)
     audio_store.recover()
     audio_store.migrate_shared()
@@ -669,6 +691,8 @@ def recover_scans():
         for pid, profile in profiles.items():
             if (isinstance(profile, dict) and profile.get('id') == pid and profile.get('scope')
                     and re.fullmatch('[a-f0-9]{32}', pid)):
+                if not profile.get('snapshot'):
+                    audio_store.import_legacy_result(profile, profiles)
                 audio_store.purge(profile['scope'], pid, profile.get('snapshot'))
 
 

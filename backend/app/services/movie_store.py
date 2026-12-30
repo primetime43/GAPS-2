@@ -115,7 +115,7 @@ class _HistoryReader:
             raise InvalidHistory('Invalid legacy gap')
         return value
 
-    def _entry(self):
+    def _entry(self, fields=('gaps',)):
         self._expect('{')
         entry = {}
         if self._peek() != '}':
@@ -124,8 +124,10 @@ class _HistoryReader:
                 if not isinstance(name, str) or name in entry:
                     raise InvalidHistory('Invalid history field')
                 self._expect(':')
-                if name == 'gaps' and self._peek() == '[':
-                    entry[name] = Rows(self._array(self._gap))
+                if name in fields and self._peek() == '[':
+                    entry[name] = Rows(self._array(self._gap if name != 'owned_keys' else self._value))
+                elif name == 'last_verified' and self._peek() == '{':
+                    entry[name] = self._entry(fields)
                 else:
                     entry[name] = self._value()
                     if name == 'gaps' and entry[name] is not None:
@@ -141,6 +143,40 @@ class _HistoryReader:
         if self._peek():
             raise OSError('Trailing scan history data')
         return entries
+
+
+def read_legacy_result(path, fields):
+    """Keep the original file authoritative until every row and delimiter was read."""
+    with path.open(encoding='utf-8') as source:
+        reader = _HistoryReader(source)
+        result = reader._entry(fields)
+        if reader._peek():
+            raise InvalidHistory('Trailing scan data')
+        return result
+
+
+def legacy_episodes(path):
+    with path.open(encoding='utf-8') as source:
+        reader = _HistoryReader(source)
+        reader._expect('{')
+        seen = set()
+        if reader._peek() != '}':
+            while True:
+                scope = reader._value()
+                if not isinstance(scope, str) or not re.fullmatch('[a-f0-9]{64}', scope) or scope in seen:
+                    raise InvalidHistory('Invalid or duplicate episode scope')
+                seen.add(scope)
+                reader._expect(':')
+                result = reader._entry(('shows', 'uncheckedDetails'))
+                if not isinstance(result.get('shows'), Rows):
+                    raise InvalidHistory('Missing episode rows')
+                yield scope, result
+                if reader._peek() != ',':
+                    break
+                reader.pos += 1
+        reader._expect('}')
+        if reader._peek():
+            raise InvalidHistory('Trailing episode data')
 
 
 def episode_scopes(path):
