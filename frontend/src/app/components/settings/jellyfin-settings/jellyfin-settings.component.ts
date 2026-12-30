@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { JellyfinService } from '../../../services/jellyfin.service';
 import { MediaLibrary } from '../../../models/media-server.model';
 
@@ -27,6 +28,8 @@ export class JellyfinSettingsComponent implements OnInit {
   refreshing = false;
 
   constructor(private jellyfinService: JellyfinService) {}
+
+  readonly initial = new SettingsLoad();
 
   ngOnInit(): void {
     this.loadActiveServer();
@@ -139,8 +142,8 @@ export class JellyfinSettingsComponent implements OnInit {
     );
   }
 
-  private loadActiveServer(): void {
-    this.jellyfinService.getActiveServer().subscribe({
+  loadActiveServer(): void {
+    this.initial.read(this.jellyfinService.getActiveServer()).subscribe({
       next: (res) => {
         if (res && res.server) {
           this.hasActiveServer = true;

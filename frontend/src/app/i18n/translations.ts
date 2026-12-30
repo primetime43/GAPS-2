@@ -571,6 +571,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'scheduleHistory.result': { en: 'Result', fr: 'Résultat' },
   'scheduleHistory.pageOf': { en: 'Page {{page}} of {{pages}}', fr: 'Page {{page}} sur {{pages}}' },
   'scheduleHistory.noHistory': { en: 'No scheduled scans recorded yet. Completed runs will appear here.', fr: 'Aucune analyse planifiée enregistrée. Les exécutions terminées apparaîtront ici.' },
+  'settings.readFailed': { en: 'Could not load these settings.', fr: 'Impossible de charger ces paramètres.' },
   'settings.section': { en: 'Section', fr: 'Rubrique' },
   'settings.schedule': { en: 'Schedule', fr: 'Planification' },
   'settings.notifications': { en: 'Notifications', fr: 'Notifications' },

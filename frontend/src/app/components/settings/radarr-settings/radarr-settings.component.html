@@ -1,4 +1,7 @@
-<div class="top-margin regular-text">
+@if (!initial.ready) {
+  <app-settings-load [failed]="initial.failed" (retry)="loadSettings()" />
+}
+<div class="top-margin regular-text" *ngIf="initial.ready">
   <p>{{ 'radarr.description' | translate }}</p>
 
   <!-- Status -->

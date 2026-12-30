@@ -1,3 +1,4 @@
+import { SettingsLoadComponent } from '../settings-load.component';
 import { CommonModule } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
@@ -20,7 +21,7 @@ describe('Radarr default tags', () => {
     service.getTags.and.returnValue(of([{ id: 7, label: 'gaps' }, { id: 2, label: 'requests' }]));
     service.getLibraries.and.returnValue(of([{ source: 'plex', server: 'Plex', library: 'Movies' }]));
     await TestBed.configureTestingModule({
-      imports: [CommonModule, FormsModule, TranslatePipe],
+      imports: [CommonModule, FormsModule, TranslatePipe, SettingsLoadComponent],
       declarations: [RadarrSettingsComponent],
       providers: [{ provide: RadarrService, useValue: service }],
     }).compileComponents();

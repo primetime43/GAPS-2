@@ -1,4 +1,5 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { PlexService } from '../../../services/plex.service';
 import { PlexLibrary, PlexConnection } from '../../../models/plex.model';
 import { Subject, takeUntil } from 'rxjs';
@@ -48,6 +49,8 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
   private authDeadline = 0;
 
   constructor(private plexService: PlexService) {}
+
+  readonly initial = new SettingsLoad();
 
   ngOnInit(): void {
     this.loadActiveServer();
@@ -384,8 +387,8 @@ export class PlexSettingsComponent implements OnInit, OnDestroy {
     }
   }
 
-  private loadActiveServer(): void {
-    this.plexService.getActiveServer().pipe(takeUntil(this.cancelRequests)).subscribe({
+  loadActiveServer(): void {
+    this.initial.read(this.plexService.getActiveServer()).pipe(takeUntil(this.cancelRequests)).subscribe({
       next: (res) => {
         if (res && res.server) {
           this.hasActiveServer = true;

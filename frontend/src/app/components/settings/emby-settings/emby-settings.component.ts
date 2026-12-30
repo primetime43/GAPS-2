@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { EmbyService } from '../../../services/emby.service';
 import { MediaLibrary } from '../../../models/media-server.model';
 
@@ -27,6 +28,8 @@ export class EmbySettingsComponent implements OnInit {
   refreshing = false;
 
   constructor(private embyService: EmbyService) {}
+
+  readonly initial = new SettingsLoad();
 
   ngOnInit(): void {
     this.loadActiveServer();
@@ -139,8 +142,8 @@ export class EmbySettingsComponent implements OnInit {
     );
   }
 
-  private loadActiveServer(): void {
-    this.embyService.getActiveServer().subscribe({
+  loadActiveServer(): void {
+    this.initial.read(this.embyService.getActiveServer()).subscribe({
       next: (res) => {
         if (res && res.server) {
           this.hasActiveServer = true;

@@ -1,4 +1,7 @@
-<div class="media-server-settings">
+@if (!initial.ready) {
+  <app-settings-load [failed]="initial.failed" (retry)="loadActiveServer()" />
+}
+<div class="media-server-settings" *ngIf="initial.ready">
   <!-- Active server accordion -->
   <div class="server-accordion" *ngIf="hasActiveServer">
     <div class="server-accordion-header" (click)="serverExpanded = !serverExpanded">

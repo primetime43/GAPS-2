@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { catchError, forkJoin, of } from 'rxjs';
 import { RadarrService, RadarrConfig, RadarrQualityProfile, RadarrRootFolder, RadarrTag, RadarrLibrary } from '../../../services/radarr.service';
 
@@ -77,8 +78,14 @@ export class RadarrSettingsComponent implements OnInit {
     return this.rootFolders.some(folder => folder.path === path);
   }
 
+  readonly initial = new SettingsLoad();
+
   ngOnInit(): void {
-    this.radarr.getConfig().subscribe({
+    this.loadSettings();
+  }
+
+  loadSettings(): void {
+    this.initial.read(this.radarr.getConfig()).subscribe({
       next: (cfg) => {
         this.config = cfg;
         if (cfg.enabled) {

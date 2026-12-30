@@ -1,3 +1,5 @@
+import { CommonModule } from '@angular/common';
+import { SettingsLoadComponent } from '../settings-load.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { ReactiveFormsModule } from '@angular/forms';
@@ -12,7 +14,7 @@ describe('TmdbSettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, ReactiveFormsModule, TranslatePipe],
+      imports: [CommonModule, HttpClientTestingModule, ReactiveFormsModule, TranslatePipe, SettingsLoadComponent],
       declarations: [TmdbSettingsComponent],
     }).compileComponents();
 
@@ -23,6 +25,25 @@ describe('TmdbSettingsComponent', () => {
 
   afterEach(() => {
     httpMock.verify();
+  });
+
+  it('hides the empty form on slow reads and allows a failed read to be retried', () => {
+    const root: HTMLElement = fixture.nativeElement;
+    const url = `${environment.apiUrl}/tmdb/status`;
+    fixture.detectChanges();
+    expect(root.querySelector('[role="status"]')).toBeTruthy();
+    expect(root.querySelector('input')).toBeNull();
+    httpMock.expectOne(url).flush({}, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect(root.querySelector('input')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector('[role="status"]')).toBeTruthy();
+    httpMock.expectOne(url).flush({ hasKey: true });
+    fixture.detectChanges();
+    expect(root.querySelector('input')).toBeTruthy();
+    expect(root.querySelector('app-settings-load')).toBeNull();
+    expect(component.hasKey).toBeTrue();
   });
 
   it('should create', () => {
