@@ -622,6 +622,68 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertEqual(state['errorKey'], 'audio.error.resultLimit')
         self.assertEqual(state['result'], previous)
 
+    def test_cleanup_protects_the_last_good_file_and_reclaims_empty_staging(self):
+        expected = self.scan()['result']
+        empty = self.db.with_suffix('.' + 'a' * 32 + '.sqlite3')
+        empty.touch()
+        audio_store.purge(self.scope, self.pid, 'b' * 32)
+        self.assertEqual(self.client.get(self.url).json['result'], expected)
+        audio_store.purge(self.scope, self.pid, self.profile()['snapshot'])
+        self.assertFalse(empty.exists())
+        self.assertEqual(self.client.get(self.url).json['result'], expected)
+
+    def test_rotated_audio_file_retires_only_after_its_last_reader(self):
+        expected = self.scan()['result']['rows']
+        first = self.profile()
+        with audio_store.read(first) as (_, rows), audio_store.row_reader(first) as fetch:
+            with patch.object(audio_store, '_discard', side_effect=AssertionError('row deletion')):
+                self.assertEqual(self.scan()['result']['rows'], expected)
+                current = Path(audio_store._path(self.pid))
+                self.assertNotEqual(current, self.db)
+                self.assertIn(self.profile()['snapshot'], current.name)
+                self.assertTrue(self.db.is_file())
+                self.assertEqual(list(rows), expected)
+                self.assertEqual(fetch([0]), expected[:1])
+                self.assertEqual(self.scan()['result']['rows'], expected)
+                self.assertFalse(current.exists())
+                self.assertTrue(self.db.exists())
+        self.assertFalse(self.db.exists())
+        active = Path(audio_store._path(self.pid))
+        self.assertEqual(list(active.parent.glob('*.sqlite3')), [active])
+        self.service.delete(self.scope, self.pid)
+        self.assertFalse(active.exists())
+
+    def test_crash_before_profile_commit_and_after_commit_reclaims_only_unpublished_audio(self):
+        expected = self.scan()['result']['rows']
+        before = self.profile()['snapshot']
+        for point in ('writing', 'sealed'):
+            crash = subprocess.run([sys.executable, '-c', """
+import os, sys
+from app.services import audio_store, config_store
+_, config_store._DATA_DIR, scope, profile, before, point = sys.argv
+with audio_store.build(scope, profile, previous=before) as snap:
+    snap.append([({'id': 'lost', 'title': ''}, '{}')])
+    if point == 'writing':
+        os._exit(17)
+    snap.finish(dict(settings=dict(kind='movie')))
+os._exit(18)
+""", str(self.root), self.scope, self.pid, before, point], timeout=10)
+            self.assertEqual(crash.returncode, 17 if point == 'writing' else 18)
+            self.assertEqual(len(list(self.db.parent.glob('*.sqlite3'))), 2)
+            config_store.recover_scans()
+            self.assertEqual(list(self.db.parent.glob('*.sqlite3')), [self.db])
+            self.assertEqual(self.client.get(self.url).json['result']['rows'], expected)
+        # Simulate restart after the pointer has changed but before retirement.
+        with patch.object(audio_store, 'purge'):
+            self.pages['0'] = []
+            self.assertEqual(self.scan()['result']['rows'], [])
+        active = Path(audio_store._path(self.pid))
+        self.assertTrue(active.exists() and self.db.exists())
+        config_store.recover_scans()
+        config_store.recover_scans()
+        self.assertEqual(list(self.db.parent.glob('*.sqlite3')), [active])
+        self.assertEqual(self.client.get(self.url).json['result']['rows'], [])
+
     def test_failed_publication_keeps_previous_sqlite_snapshot(self):
         previous = self.scan()['result']
         before = self.profile()['snapshot']

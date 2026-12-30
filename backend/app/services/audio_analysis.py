@@ -583,7 +583,8 @@ class AudioAnalysisService:
         try:
             observation = orphans.begin(f'audio/{scope}/{profile_id}')
             self._check_cancelled(profile_id)
-            with audio_store.build(scope, profile_id) as snapshot:
+            previous = self._profiles()[profile_id].get('snapshot')
+            with audio_store.build(scope, profile_id, previous=previous) as snapshot:
                 self._scan_audio(source, media, scope, profile_id, settings, snapshot)
                 snapshot_id = snapshot.run
                 if observation:
@@ -625,8 +626,7 @@ class AudioAnalysisService:
                         if not recorded:
                             self._running.pop(profile_id, None)
             if recorded:
-                # Deleting the previous generation can take an exclusive SQLite
-                # lock. Keep this profile busy, never the service-wide lock.
+                # Retire files outside the service-wide lock.
                 try:
                     from app.services.audio_pages import projection
                     projection.retire(scope, profile_id, keep=snapshot_id)
