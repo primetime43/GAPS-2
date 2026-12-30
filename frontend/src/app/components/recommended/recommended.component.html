@@ -253,7 +253,9 @@
     </p>
 
     <!-- Gaps results -->
-    @if (fetchingMovies && !loadingGaps && nextPage.state !== 'loading') { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
+    @if (fetchingMovies && !loadingGaps && nextPage.state !== 'loading') {
+      <app-result-loading [overResults]="filteredGroups.length > 0" />
+    }
     <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && resultSize > 0))">
       <app-discovery-header class="gap-results-header" idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"

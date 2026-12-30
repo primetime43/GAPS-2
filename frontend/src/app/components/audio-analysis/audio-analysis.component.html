@@ -258,8 +258,8 @@
     </section>
 
     @let previous = result;
-    @if (loading) {
-      <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p>
+    @if (openingProfile) {
+      <app-result-loading />
     } @else if (previous || exclusionEntries.length) {
       <section aria-labelledby="audio-results" #resultsTop [class.has-audio-results]="!!previous">
         <ng-template #resultTabs>
@@ -279,7 +279,7 @@
               <ng-container [ngTemplateOutlet]="resultTabs"></ng-container>
               <div class="dropdown">
                 <button type="button" class="btn btn-sm btn-outline-info dropdown-toggle" data-bs-toggle="dropdown"
-                        aria-expanded="false" [disabled]="!results.count || refreshingSnapshot">{{ 'actors.export' | translate }}</button>
+                        aria-expanded="false" [disabled]="!results.count || replacingGroups || inFlight">{{ 'actors.export' | translate }}</button>
                 <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
                   <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
                   <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
@@ -599,7 +599,7 @@
                                  [rangeLabel]="rangeLabel"
                                  (pageChange)="goToPage($event, bottom ? resultsTop : undefined)"></app-result-pagination>
         </ng-template>
-        <div class="audio-result-summary">
+        <div class="audio-result-summary" *ngIf="!replacingGroups">
           <p class="audio-counter mb-0" aria-live="polite">
             @if (showExclusions) {
               {{ 'tvCompleteness.exclusions' | translate }} ({{ exclusionEntries.length }}) · {{ selectedProfile?.name }}
@@ -907,7 +907,9 @@
             [disabled]="inFlight || busy || !!progress || !!error"
             (toggle)="filters.orphans = $event; changeFilters()" (clean)="cleanOrphans($event)"/>
         }
-        @if (inFlight && nextPage.state !== 'loading') { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
+        @if (inFlight && nextPage.state !== 'loading') {
+          <app-result-loading [overResults]="pageGroups.length > 0" />
+        }
         @if (!pageGroups.length) {
           @if (!inFlight && !error) { <p class="text-muted">{{ 'audio.noMatches' | translate }}</p> }
         } @else if (display === 'cards') {
@@ -1041,7 +1043,7 @@
           </div>
         }
         @if (display === 'table') {
-          <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
+          <div *ngIf="!replacingGroups" class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
         } @else if (hasMoreCards) {
           <app-card-loader [state]="nextPage.state" [automatic]="!pageFailed && !refreshingSnapshot" (more)="loadMoreCards()"></app-card-loader>
         }

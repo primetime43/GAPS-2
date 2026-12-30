@@ -195,7 +195,9 @@
             (toggle)="orphansOnly = $event; page = 1" (clean)="cleanOrphans($event)"/>
         }
         @if (displayedShows; as shows) {
-          @if (loadingPage && nextPage.state !== 'loading') { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
+          @if (loadingPage && nextPage.state !== 'loading') {
+            <app-result-loading [overResults]="shows.length > 0" />
+          }
           @if (shows.length) {
             <ng-template #pager let-bottom="bottom">
               <app-result-pagination [total]="showCount" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"

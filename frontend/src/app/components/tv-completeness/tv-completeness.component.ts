@@ -16,6 +16,7 @@ import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
+import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
@@ -33,7 +34,7 @@ interface EpisodeTableShow extends IncompleteShow {
 @Component({
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })

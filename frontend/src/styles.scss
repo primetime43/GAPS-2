@@ -472,16 +472,6 @@ hr.thin {
   }
 }
 
-.result-loading {
-  animation: show-result-loading 0s 150ms backwards;
-  color: var(--bs-secondary-color);
-}
-
-@keyframes show-result-loading {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 .result-column-sort {
   display: inline-flex;
   align-items: center;

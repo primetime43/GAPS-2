@@ -26,6 +26,7 @@ import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
+import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 
 type AudioSeason = AudioGroup['seasons'][number];
 type AudioScopes = Record<string, { libraries: string[]; count: number }>;
@@ -33,7 +34,7 @@ type AudioDisplay = 'cards' | 'table';
 
 @Component({
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -226,6 +227,15 @@ export class AudioAnalysisComponent {
   protected pageFailed = false;
   cleanup?: { total: number; version: string; automatic: boolean };
   protected inFlight = false;
+  private firstPagePending = false;
+
+  protected get openingProfile(): boolean {
+    return this.loading || (this.firstPagePending && this.inFlight);
+  }
+
+  protected get replacingGroups(): boolean {
+    return !!this.snapshotId && this.view.loadedGrouped !== this.grouped;
+  }
 
   cleanOrphans(version: string): void {
     if (!this.server || !this.snapshotId || this.busy || this.inFlight) return;
@@ -315,6 +325,7 @@ export class AudioAnalysisComponent {
     ).subscribe({
       next: data => {
         this.inFlight = false;
+        this.firstPagePending = false;
         this.scopes = append ? { ...this.scopes, ...data.scopes } : data.scopes;
         this.cleanup = data.cleanup;
         view.loadedGrouped = grouped;
@@ -547,7 +558,7 @@ export class AudioAnalysisComponent {
 
   get pageGroups(): AudioGroup[] {
     // Never render old show headers as episodes while the new page is loading.
-    if (this.snapshotId) return this.view.loadedGrouped === this.grouped ? this.results.groups : [];
+    if (this.snapshotId) return this.replacingGroups ? [] : this.results.groups;
     return this.display === 'cards'
       ? this.results.groups.slice(0, this.view.cardLimit)
       : this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
@@ -605,6 +616,7 @@ export class AudioAnalysisComponent {
     this.excludedView.filters.grouped = this.lastGrouping;
     this.rebuild();
     this.loading = !!id;
+    this.firstPagePending = !!id;
     if (id) {
       this.writeStorage(this.serverKey(), id);
       this.fetchStatus(id, true);
