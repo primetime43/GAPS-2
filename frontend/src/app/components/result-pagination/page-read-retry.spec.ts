@@ -25,6 +25,19 @@ describe('Retrying infinite scroll reads', () => {
     expect(attempts).toBe(3);
   }));
 
+  it('does not multiply server attempts or retry storage failures', fakeAsync(() => {
+    for (const key of ['audio.error.busy', 'results.error.busy', 'audio.error.sqlite', 'results.error.disk']) {
+      let requests = 0;
+      defer(() => {
+        requests++;
+        return throwError(() => ({ status: key.endsWith('.busy') ? 503 : 500, error: { errorKey: key } }));
+      }).pipe(page.track()).subscribe({ error: () => undefined });
+      tick(5000);
+      expect(requests).toBe(1);
+      expect(page.state).toBe(key.endsWith('.busy') ? 'exhausted' : 'failed');
+    }
+  }));
+
   it('cancels the pending retry when the view changes', fakeAsync(() => {
     let attempts = 0;
     const sub = defer(() => {

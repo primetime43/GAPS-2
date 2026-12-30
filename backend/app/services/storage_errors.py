@@ -42,15 +42,17 @@ def report(operation, error, fallback='saved'):
     """Only internal operation names, fixed categories and numeric codes, never exception text."""
     kind = category(error, fallback)
     status = getattr(getattr(error, 'response', None), 'status_code', None)
+    codes = (getattr(error, 'sqlite_errorcode', None), getattr(error, 'errno', None), status)
     logger.warning('operation=%s category=%s sqlite=%s errno=%s http=%s',
-                   operation, kind, getattr(error, 'sqlite_errorcode', None),
-                   getattr(error, 'errno', None), status if type(status) is int else None)
+                   operation, kind, *(value if type(value) is int else None for value in codes))
     return kind
 
 
 def sqlite_code(error):
     # Keep explicit causes from domain errors, never parse private error text.
-    while error is not None:
+    for _ in range(8):
+        if error is None:
+            break
         if isinstance(error, sqlite3.Error):
             return getattr(error, 'sqlite_errorcode', 0) & 255
         error = error.__cause__

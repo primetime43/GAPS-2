@@ -599,7 +599,8 @@
                                  [rangeLabel]="rangeLabel"
                                  (pageChange)="goToPage($event, bottom ? resultsTop : undefined)"></app-result-pagination>
         </ng-template>
-        <div class="audio-result-summary" *ngIf="!replacingGroups">
+        @let unavailablePage = pageFailed && !pageGroups.length;
+        <div class="audio-result-summary" *ngIf="!replacingGroups && !unavailablePage">
           <p class="audio-counter mb-0" aria-live="polite">
             @if (showExclusions) {
               {{ 'tvCompleteness.exclusions' | translate }} ({{ exclusionEntries.length }}) · {{ selectedProfile?.name }}
@@ -911,7 +912,11 @@
           <app-result-loading [overResults]="pageGroups.length > 0" />
         }
         @if (!pageGroups.length) {
-          @if (!inFlight && !error) { <p class="text-muted">{{ 'audio.noMatches' | translate }}</p> }
+          @if (unavailablePage && !inFlight) {
+            <button type="button" class="btn btn-outline-light" (click)="loadPage()">{{ 'common.retry' | translate }}</button>
+          } @else if (!inFlight && !error) {
+            <p class="text-muted">{{ 'audio.noMatches' | translate }}</p>
+          }
         } @else if (display === 'cards') {
           <div class="audio-result-list audio-card-grid">
             @for (group of pageGroups; track group.key; let groupIndex = $index) {
@@ -1043,8 +1048,8 @@
           </div>
         }
         @if (display === 'table') {
-          <div *ngIf="!replacingGroups" class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
-        } @else if (hasMoreCards) {
+          <div *ngIf="!replacingGroups && !unavailablePage" class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
+        } @else if (!unavailablePage && hasMoreCards) {
           <app-card-loader [state]="nextPage.state" [automatic]="!pageFailed && !refreshingSnapshot" (more)="loadMoreCards()"></app-card-loader>
         }
         </ng-template>

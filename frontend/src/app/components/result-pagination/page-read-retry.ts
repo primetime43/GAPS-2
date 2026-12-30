@@ -16,6 +16,13 @@ export class PageRead {
         retry({
           count: 2,
           delay: (error, attempt) => {
+            // SQLite contention was already retried inside this HTTP request.
+            // Permanent storage failures also require user action.
+            const key = error?.error?.errorKey;
+            if (typeof key === 'string' && /^(audio|results)\.error\.(busy|full|disk|sqlite|corrupt|saved)$/.test(key)) {
+              if (key.endsWith('.busy')) retries = 2;
+              throw error;
+            }
             if (![0, 408, 500, 502, 503, 504].includes(error?.status)) throw error;
             retries = attempt;
             return timer(attempt * 500);

@@ -313,7 +313,7 @@ export class AudioAnalysisComponent {
     }
   }
 
-  private loadPage(append = false, typing = false): void {
+  protected loadPage(append = false, typing = false): void {
     if (!this.server || !this.snapshotId || this.refreshingSnapshot || (append && this.inFlight)) return;
     const view = this.view;
     if (!append) this.cancelPage();
@@ -582,6 +582,7 @@ export class AudioAnalysisComponent {
   select(id: string): void {
     this.endSnapshotRefresh();
     this.cancelPage();
+    this.pageFailed = false;
     this.cleanup = undefined;
     this.snapshotId = undefined;
     this.scopes = {};
@@ -1049,6 +1050,7 @@ export class AudioAnalysisComponent {
     this.cancelPage();
     if (this.snapshotId !== state.snapshotId) {
       this.pendingCollection = null;
+      this.scanView.total = this.excludedView.total = 0;
       this.scanView.results = this.emptyResults();
       this.excludedView.results = this.emptyResults();
     }

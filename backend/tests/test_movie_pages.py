@@ -1,6 +1,7 @@
 import csv
 import gc
 import io
+import sqlite3
 import tempfile
 import unittest
 import weakref
@@ -41,6 +42,19 @@ class MovieResultsTest(unittest.TestCase):
 
     def request(self, **changes):
         return self.client.post('/results', json=dict(self.q, **changes))
+
+    @patch('app.services.storage_errors.time.sleep')
+    def test_busy_retries_only_reads_never_exclusion_changes(self, sleep):
+        busy = sqlite3.OperationalError('private')
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with patch.object(movie_pages, 'query', side_effect=busy) as query:
+            for args, attempts in (({}, 3), ({'format': 'csv'}, 3), ({'action': 'apply', 'id': 42}, 1)):
+                response = self.request(**args)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json['errorKey'], 'results.error.busy')
+                self.assertEqual(query.call_count, attempts)
+                query.reset_mock()
+        self.assertEqual(sleep.call_count, 4)
 
     def test_history_reads_only_unchanged_rows_from_the_same_generation(self):
         with tempfile.TemporaryDirectory() as folder:

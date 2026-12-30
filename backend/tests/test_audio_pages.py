@@ -93,6 +93,14 @@ class MoviePagesTest(unittest.TestCase):
         invalid = self.client.post('/p/movies', json=dict(self.query, sort=secret))
         self.assertEqual(invalid.json['errorKey'], 'audio.error.filters')
 
+    def test_real_exclusive_lock_released_between_page_attempts(self):
+        self.publish([movie(1)])
+        with audio_store._connect('p') as writer, patch.object(audio_store, 'TIMEOUT', 0.01):
+            writer.execute('BEGIN EXCLUSIVE')
+            with patch('app.services.storage_errors.time.sleep', side_effect=lambda delay: writer.rollback()) as wait:
+                self.assertEqual(self.page()['total'], 1)
+            wait.assert_called_once()
+
     def test_compressed_audio_rows_round_trip_with_legacy_text_and_projection_fallback(self):
         rows = [movie(1, (), title='Évasion ' * 60), movie(2), movie(3, ())]
         self.publish(rows)

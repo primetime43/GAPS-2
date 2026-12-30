@@ -209,9 +209,14 @@ class AudioProfileTests(TestCase):
         self.assertEqual(original['settings']['preferred'], 'fr')
         self.assertEqual(original['rows'][0]['status'], 'compliant')
         self.assertEqual(self.client.put(first_url, json=CONFIG | {'preferred': 'de'}).status_code, 200)
-        inventory.side_effect = OSError()
-        self.service.start('plex', ACTIVE, first['id'], scheduled=True)
+        inventory.side_effect = OSError('private.invalid/?X-Plex-Token=secret')
+        with self.assertLogs('app.services.storage_errors') as logs:
+            self.service.start('plex', ACTIVE, first['id'], scheduled=True)
         failed = self.client.get(first_url).json
+        self.assertEqual(failed['errorKey'], 'audio.error.plex')
+        self.assertEqual(failed['lastRun']['errorKey'], 'audio.error.plex')
+        self.assertIn('operation=audio.inventory category=plex', str(logs.output))
+        self.assertNotIn('private.invalid', str(logs.output) + str(failed))
         self.assertTrue(failed['error'])
         self.assertEqual(failed['result'], original)
         self.assertEqual(failed['profile']['preferred'], 'de')

@@ -1,7 +1,8 @@
 import os
+import sqlite3
 from flask import Flask, g, request
 
-from app.api_json import ApiJsonProvider
+from app.api_json import ApiJsonProvider, result_error
 from app.frontend import serve_frontend
 from app.web_access import configure_web_access
 
@@ -9,6 +10,13 @@ from app.web_access import configure_web_access
 def create_app(config_name=None):
     app = Flask(__name__, static_folder=None)
     app.json = ApiJsonProvider(app)
+
+    @app.errorhandler(sqlite3.Error)
+    def handle_database_error(error):
+        # Also cover initial result opening, exclusions and mutations. Do
+        # not repeat the request, which might have partially succeeded.
+        from app.services.storage_errors import report
+        return result_error(report(request.endpoint, error))
 
     if config_name == 'production':
         app.config.from_object('app.config.ProductionConfig')
