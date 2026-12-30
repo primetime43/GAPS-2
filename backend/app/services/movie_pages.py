@@ -192,9 +192,8 @@ class ResultIndex:
                                        bool(item.get('owned')), item.get('year'), item.get('releaseDate') or None,
                                        encode_array(tuple(ids)), encode_array(tuple(libs)),
                                        item.get('voteAverage'), item.get('voteCount')))
-                    db.executemany("""INSERT INTO movies(id,payload,title,collection,titleFold,groupFold,
-                                    yearText,owned,yr,released,genres,libs,rating,votes)
-                                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", values)
+                    movie_store.insert_batches(db, """INSERT INTO movies(id,payload,title,collection,titleFold,
+                        groupFold,yearText,owned,yr,released,genres,libs,rating,votes)""", values, 64)
                 db.execute('CREATE INDEX by_id ON movies(id)')
             db.execute('UPDATE movies SET yr=NULL WHERE CAST(yr AS INTEGER)<=0')
             db.execute('CREATE TABLE ignored(id INTEGER PRIMARY KEY)')
@@ -240,9 +239,8 @@ class ResultIndex:
                 values.append((item.get(self.id_field), payload, title, group, title.lower(),
                                group.lower() if group else None, str(year or ''), filter_year,
                                bool(item.get('owned')), year, released, library_set(tuple(item.get('libraries') or ()))))
-            db.executemany("""INSERT INTO movies(id,payload,title,collection,titleFold,groupFold,
-                            yearText,filterYear,owned,yr,released,libs)
-                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", values)
+            movie_store.insert_batches(db, """INSERT INTO movies(id,payload,title,collection,titleFold,
+                groupFold,yearText,filterYear,owned,yr,released,libs)""", values, 64)
         self.years = sorted(self.years, reverse=True)
 
     def ratings(self, app):
@@ -300,10 +298,16 @@ class ResultIndex:
         preserve = bool(params['search']) and q['sort'] in ('default', 'missingCount')
         seed = (not params['search'] and not q['minRating'] and not q['minVotes']
                 and self.origins != scope)
-        filters = self.series_filters(params) if self.series else """
-                (:library='' OR :library IN (SELECT value FROM json_each(libs)))
-                AND (:genre IS NULL OR :genre IN (SELECT value FROM json_each(genres))
-                     OR (genres='[]' AND id IN ignored))"""
+        if self.series:
+            filters = self.series_filters(params)
+        else:
+            clauses = []
+            if params['library']:
+                clauses.append(':library IN (SELECT value FROM json_each(libs))')
+            if params['genre'] is not None:
+                clauses.append("""(:genre IN (SELECT value FROM json_each(genres))
+                                OR (genres='[]' AND id IN ignored))""")
+            filters = ' AND '.join(clauses) or '1'
         base = """WITH base AS (
                 SELECT pos,id,owned,CASE WHEN orphan THEN collection ELSE coalesce(:prefix||collection,:unknown) END AS grp,
                     {excluded} AS excluded,
@@ -317,8 +321,9 @@ class ResultIndex:
                 FROM base WHERE excluded OR owned OR :future OR NOT future
             ) """
         excluded = 'id IN ignored' if ignored else '0'
+        folded = ':foldedPrefix||groupFold' if prefix else 'groupFold'
         search = ('(instr(titleFold,:search) OR instr(CASE WHEN orphan THEN groupFold ELSE '
-                  'coalesce(:foldedPrefix||groupFold,:fallback) END,:search))'
+                  f'coalesce({folded},:fallback) END,:search))'
                   if params['search'] else '1')
         with db:
             if self.rules != rules:

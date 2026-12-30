@@ -109,11 +109,13 @@ class Projection:
             for row in db.execute('SELECT DISTINCT langs FROM movie'):
                 codes.update(filter(None, row[0].split(',')))
             fields = ('title', 'library', 'series_title') if meta['settings']['kind'] == 'tv' else ('title', 'library')
-            self.simple_fields = {
-                name for name in fields
-                if not db.execute(f"""SELECT 1 FROM movie WHERE {name} GLOB '*[^ a-zA-Z0-9]*'
-                                      OR instr({name},char(0)) LIMIT 1""").fetchone()
-            }
+            self.simple_fields = set()
+            for name in fields:
+                # Libraries and series names repeat for every episode.
+                source = 'movie' if name == 'title' else f'(SELECT DISTINCT {name} FROM movie)'
+                if not db.execute(f"""SELECT 1 FROM {source} WHERE {name} GLOB '*[^ a-zA-Z0-9]*'
+                                       OR instr({name},char(0)) LIMIT 1""").fetchone():
+                    self.simple_fields.add(name)
             self.profile = {k: profile[k] for k in ('scope', 'id', 'snapshot')}
             self.warning = meta['collectionWarning']
             self.settings = meta['settings']
@@ -183,20 +185,35 @@ class Projection:
                 AND (NOT :hidden OR NOT :grouped OR e.direct OR c.key IN (SELECT key FROM rule))
             """
         if self.tv:
-            source = """
-              SELECT m.*, coalesce(e.seq,m.pos) seq, series_key key,
+            rank = 'coalesce(e.seq,m.pos)' if excluded else 'm.pos'
+            source = f"""
+              SELECT m.*, {rank} seq, series_key key,
                      CASE WHEN :grouped THEN series_title ELSE title END heading, series_poster poster,
                      json_array(library, CASE WHEN :grouped THEN coalesce(series_key,item)
                                                ELSE item END) gid
-              FROM movie m LEFT JOIN eligible e USING(pos)
-              WHERE (e.pos IS NOT NULL)=:hidden"""
+              FROM movie m"""
+            if excluded:
+                source += ' JOIN eligible e USING(pos)'
+            elif rules:
+                source += ' WHERE m.pos NOT IN (SELECT pos FROM eligible)'
+        elif not grouped and not excluded:
+            # Flat pages only need positions. Avoid a membership lookup for
+            # every movie, even when no collection filter is active.
+            source = """SELECT m.*, m.pos seq, NULL key, m.title heading, NULL poster,
+                        json_array(m.library,m.item) gid FROM movie m
+                        WHERE (NOT :standalone OR m.standalone)"""
+            if rules:
+                source += ' AND m.pos NOT IN (SELECT pos FROM eligible)'
         text_match = """instr(fold(heading),:query) OR instr(fold(title),:query) OR
               (key IS NULL AND EXISTS (SELECT 1 FROM member x WHERE x.pos=candidates.pos
                     AND instr(fold(x.name),:query) AND (NOT :hidden OR item IN (SELECT key FROM rule)
                     OR x.key IN (SELECT key FROM rule))))"""
+        # SQLite lower is ASCII-only. Preserve Python's Unicode semantics.
+        title = 'lower' if 'title' in self.simple_fields else 'fold'
+        if not self.tv and not grouped and not excluded:
+            text_match = f"""instr({title}(title),:query) OR
+                    pos IN (SELECT pos FROM member WHERE name IS NOT NULL AND instr(fold(name),:query))"""
         if self.tv:
-            # SQLite lower is ASCII-only. Preserve Python's Unicode semantics.
-            title = 'lower' if 'title' in self.simple_fields else 'fold'
             series = 'lower' if 'series_title' in self.simple_fields else 'fold'
             text_match = f"instr({title}(title),:query) OR instr({series}(series_title),:query)"
             if grouped and params['query']:
