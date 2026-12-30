@@ -262,6 +262,16 @@ def group_labels(row):
         yield f"{key}/season/{season if season is not None else 'unknown'}", name
 
 
+def _field_key(db, run, schema='main'):
+    # Older snapshots store the full run string. New ones use a stable integer
+    # primary key, independent of VACUUM and of other generations being read.
+    if db.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name='audio_field_runs'").fetchone():
+        row = db.execute(f'SELECT id FROM {schema}.audio_field_runs WHERE run=?', (run,)).fetchone()
+        if row:
+            return row[0]
+    return run
+
+
 class Snapshot:
     def __init__(self, db, run):
         self.db = db
@@ -273,6 +283,11 @@ class Snapshot:
             run, position, library, year, status, langs, unknown, missing, n, signature,
             series, series_title, season, number, poster, series_url, season_url,
             PRIMARY KEY(run, position)) WITHOUT ROWID""")
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS audio_field_runs (
+                id INTEGER PRIMARY KEY, run TEXT NOT NULL UNIQUE REFERENCES audio_runs)""")
+            db.execute('INSERT OR IGNORE INTO audio_field_runs(run) VALUES (?)', (run,))
+            self.field_key = _field_key(db, run)
 
     def _fields(self, pos, row):
         codes = ','.join(row.get('languages', ()))
@@ -282,7 +297,7 @@ class Snapshot:
         if versions:
             signature = '|'.join(sorted({','.join(v['languages']) for v in versions}))
             count = max(len(v['languages']) for v in versions)
-        return (self.run, pos, row.get('library'), row.get('year'), row.get('status'),
+        return (self.field_key, pos, row.get('library'), row.get('year'), row.get('status'),
                 ',' + codes + ',', row.get('unknown') is not None, row.get('missingPreferred'),
                 count, signature, 'show/' + str(row['seriesId']) if row.get('seriesId') else None,
                 row.get('seriesTitle') or '', row.get('season'), row.get('episode'),
@@ -380,10 +395,12 @@ def _discard(db, old):
     # Delete in primary-key order to avoid journaling the same
     # pages repeatedly. Keep each write transaction bounded.
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='audio_fields'").fetchone():
+        key = _field_key(db, old[0])
         while True:
             with db:
-                n = db.execute("""DELETE FROM audio_fields WHERE run=? AND position IN (
-                    SELECT position FROM audio_fields WHERE run=? LIMIT ?)""", (*old, *old, 4 * BATCH_SIZE)).rowcount
+                n = db.execute("""DELETE FROM audio_fields WHERE run=? AND position <= (
+                    SELECT max(position) FROM (SELECT position FROM audio_fields WHERE run=?
+                    ORDER BY position LIMIT ?))""", (key, key, 4 * BATCH_SIZE)).rowcount
             if n < 4 * BATCH_SIZE:
                 break
     for table, order in (('audio_labels', 'key'), ('audio_members', 'movie_position,group_position'),
@@ -396,6 +413,8 @@ def _discard(db, old):
             if deleted < 4 * BATCH_SIZE:
                 break
     with db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='audio_field_runs'").fetchone():
+            db.execute('DELETE FROM audio_field_runs WHERE run=?', old)
         db.execute('DELETE FROM audio_runs WHERE run=?', old)
     logger.debug('Audio generation cleanup=%.3fs', time.perf_counter() - started)
 
@@ -502,7 +521,8 @@ def populate_projection(db, profile):
         end = db.execute('SELECT max(position) FROM saved.audio_movies WHERE run=?', (run,)).fetchone()[0]
         indexed = db.execute("SELECT 1 FROM saved.sqlite_master WHERE name='audio_fields'").fetchone()
         if indexed:
-            indexed = db.execute('SELECT count(*) FROM saved.audio_fields WHERE run=?', (run,)).fetchone()[0] == (end or 0) + 1
+            key = _field_key(db, run, 'saved')
+            indexed = db.execute('SELECT count(*) FROM saved.audio_fields WHERE run=?', (key,)).fetchone()[0] == (end or 0) + 1
         tv_fields = """, series, series_title, series || '/season/' || coalesce(season,'unknown'),
                        season, number, poster, series_url, season_url""" if tv else ''
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
@@ -512,8 +532,8 @@ def populate_projection(db, profile):
                     db.execute(f"""INSERT INTO movie
                         SELECT position, 'item/' || media_id, library, title, year, status,
                                langs, unknown, missing, n, signature, 1 {tv_fields}
-                        FROM saved.audio_fields JOIN saved.audio_movies USING(run,position)
-                        WHERE run=? AND position>=? AND position<?""", args)
+                        FROM saved.audio_fields f JOIN saved.audio_movies m USING(position)
+                        WHERE f.run=? AND m.run=? AND position>=? AND position<?""", (key, *args))
                 else:
                     db.execute(f"""
                     INSERT INTO movie

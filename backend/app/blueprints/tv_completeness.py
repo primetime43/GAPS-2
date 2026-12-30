@@ -1,5 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request, send_file
 
+from app.api_json import result_page
 from app.services import episode_pages, movie_store, orphans
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import CompletenessError, server_scope
@@ -41,7 +42,7 @@ def _paged(scope, args):
     if args.get('excluded') == 'true' and data.get('window') and not args.get('exlibrary') and not args.get('exyear'):
         data['window']['cleanup'] = orphans.listing('episodes/' + scope, args.get('exsearch', ''),
                                                    specials=args.get('exspecials') == 'true')
-    return jsonify(data)
+    return result_page(data)
 
 
 def _status_response(status):

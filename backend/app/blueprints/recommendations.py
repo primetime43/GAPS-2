@@ -4,6 +4,7 @@ from app.services import movie_pages, movie_store
 from flask import Blueprint, jsonify, request, current_app, send_file
 from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
+from app.api_json import result_page
 
 recommendations_bp = Blueprint('recommendations', __name__)
 
@@ -73,7 +74,7 @@ def movie_results():
         response = send_file(result, download_name='gaps.' + data['format'], as_attachment=True)
         response.cache_control.no_store = True
         return response
-    return jsonify(result)
+    return result_page(result)
 
 
 @recommendations_bp.route('/similar', methods=['GET'])

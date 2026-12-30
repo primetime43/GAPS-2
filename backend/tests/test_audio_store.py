@@ -21,6 +21,26 @@ from app.services.media_servers import server_scope
 
 
 class MovieSnapshotTests(TestCase):
+    def test_retiring_legacy_fields_keeps_compact_generation(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('PRAGMA foreign_keys=ON')
+        db.executescript(audio_store._SCHEMA)
+        for run in ('old', 'new'):
+            db.execute("INSERT INTO audio_runs VALUES (?,'scope','profile',NULL)", (run,))
+            snap = audio_store.Snapshot(db, run)
+            snap.append([(dict(id='same', title=run), '{}')])
+            if run == 'old':
+                db.execute("UPDATE audio_fields SET run='old'")
+                db.execute('DELETE FROM audio_field_runs')
+        self.assertEqual(audio_store._field_key(db, 'old'), 'old')
+        self.assertIsInstance(snap.field_key, int)
+        audio_store._discard(db, ('old',))
+        self.assertEqual(db.execute('SELECT run FROM audio_fields').fetchall(), [(snap.field_key,)])
+        audio_store._discard(db, ('new',))
+        for table in ('audio_fields', 'audio_field_runs'):
+            self.assertIsNone(db.execute(f'SELECT 1 FROM {table}').fetchone())
+
     def test_field_batches_keep_positions_and_rollback_on_duplicate(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)

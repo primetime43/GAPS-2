@@ -5,6 +5,7 @@ from tempfile import SpooledTemporaryFile
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.wsgi import wrap_file
 
+from app.api_json import result_page
 from app.services import audio_pages, orphans, exclusion_store
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
 from app.services.audio_store import BATCH_SIZE
@@ -148,7 +149,7 @@ def results_page(profile_id, tv):
                             'library', 'available', 'missing', 'missingPreferred', 'monolingual',
                             'multilingualWithoutPreferred', 'unknown', 'inconsistent'))):
                     result['cleanup'] = orphans.listing(exclusion_store.audio_key(profile), f['query'])
-            return jsonify(result)
+        return result_page(result)
     except (sqlite3.Error, OSError, ValueError) as exc:
         service.snapshot_profile(scope, profile_id, token)
         raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from exc
