@@ -167,6 +167,37 @@ class MovieSnapshotTests(TestCase):
     def profile(self):
         return config_store.get(PROFILES_KEY)[self.pid]
 
+    def test_pollers_wait_for_cleanup_without_blocking_other_profiles(self):
+        previous = self.scan()['lastRun']
+        other = self.service.save('jellyfin', self.active, dict(self.settings, name='Other'))['id']
+        entered, release = Event(), Event()
+        purge = audio_store.purge
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            purge(*args, **kwargs)
+
+        with patch.object(audio_store, 'purge', delayed), ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(self.service.start, 'jellyfin', self.active, self.pid, scheduled=True)
+            try:
+                self.assertTrue(entered.wait(5))
+                summary = self.client.get(self.url + '&summary=true').json
+                self.assertEqual(summary['lastRun'], previous)
+                self.assertIsNotNone(summary['progress'])
+                self.assertNotIn('previousRun', summary['progress'])
+                self.assertIsNone(self.service.status(self.scope, other, summary=True)['progress'])
+                with self.assertRaises(AudioAnalysisError):
+                    self.service.start('jellyfin', self.active, self.pid)
+                self.service.cancel(self.scope, self.pid)
+            finally:
+                release.set()
+            worker.result(timeout=5)
+        final = self.client.get(self.url + '&summary=true').json
+        self.assertIsNone(final['progress'])
+        self.assertNotEqual(final['lastRun'], previous)
+        self.assertEqual(final['lastRun']['status'], 'completed')
+
     def test_large_cleanup_and_duplicate_membership_rollback(self):
         with audio_store.build(self.scope, self.pid) as old:
             old.append([({'id': str(i), 'title': 'a'}, '{}') for i in range(2101)])

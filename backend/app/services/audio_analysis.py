@@ -332,9 +332,11 @@ class AudioAnalysisService:
             progress = self._running.get(profile_id)
             error = self._errors.get(profile_id)
             status = {'progress': {key: value for key, value in progress.items()
-                                   if key not in ('startedAt', 'committed')} if progress else None,
+                                   if key not in ('startedAt', 'committed', 'previousRun')} if progress else None,
                       'error': str(error) if error else None, 'errorKey': error.key if error else None,
-                      'lastRun': profile.get('lastRun')}
+                      # Pollers use completedAt as well as progress to request a fresh page.
+                      # Publish the completion signal only after the writer is finished.
+                      'lastRun': progress.get('previousRun') if summary and progress else profile.get('lastRun')}
             if not summary:
                 if profile.get('snapshot'):
                     try:
@@ -393,7 +395,7 @@ class AudioAnalysisService:
                 'startedAt': None, 'processed': 0,
                 'total': len(settings['libraries']), 'library': '', 'itemsProcessed': 0,
                 'libraryItemsProcessed': 0, 'libraryItemsTotal': None, 'cancelling': False,
-                'phase': 'queued',
+                'phase': 'queued', 'previousRun': profile.get('lastRun'),
             }
             self._errors.pop(profile_id, None)
             if self._worker_running:
@@ -600,9 +602,16 @@ class AudioAnalysisService:
                     except (OSError, AudioAnalysisError):
                         logger.warning('Could not store audio scan outcome.')
                     finally:
-                        self._running.pop(profile_id, None)
+                        if not recorded:
+                            self._running.pop(profile_id, None)
             if recorded:
-                audio_store.purge(scope, profile_id, keep=snapshot_id)
+                # Deleting the previous generation can take an exclusive SQLite
+                # lock. Keep this profile busy, never the service-wide lock.
+                try:
+                    audio_store.purge(scope, profile_id, keep=snapshot_id)
+                finally:
+                    with self._lock:
+                        self._running.pop(profile_id, None)
 
     @staticmethod
     def _same_server(media, source, scope):
