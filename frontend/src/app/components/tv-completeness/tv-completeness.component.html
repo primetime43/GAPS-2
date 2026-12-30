@@ -12,48 +12,39 @@
   @let showCount = window?.total ?? displayedShows.length;
   <app-missing-tabs active="episodes"></app-missing-tabs>
 
-  <app-discovery-header section="intro" idPrefix="episode-scan" mediaType="tv"
+  <app-discovery-header section="intro" class="scan-header" idPrefix="episode-scan" mediaType="tv"
     title="tvCompleteness.findMissingTvEpisodes"
     description="tvCompleteness.findMissingTvEpisodesDescription"
     [showLibraries]="!!server" [libraries]="libraries" [selectedLibraries]="selected"
     [serverName]="server?.server || ''" libraryLabel="discovery.librariesToCheck"
     [librariesDisabled]="loading || scanning || saving" (libraryToggle)="toggleLibrary($event)">
-    <div library-actions class="scan-actions d-flex flex-wrap align-items-center gap-2">
-      <button type="button" class="btn btn-primary" (click)="scan()"
-        [disabled]="loading || scanning || saving || !selected.length">
-        {{ (scanning ? 'tvCompleteness.scanning' : 'tvCompleteness.scanForGaps') | translate }}
-      </button>
-      <button type="button" class="btn btn-outline-light" (click)="refresh()"
-        [disabled]="loading || scanning || saving">{{ 'tvCompleteness.refreshResults' | translate }}</button>
-    </div>
-    <div library-details class="scan-details d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <div class="text-muted small" role="status">
-        @if (scanning || loading) {
-          <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
-          {{ (scanning ? 'tvCompleteness.checkingEpisodeAvailabilityAgainstTmdb' : 'tvCompleteness.loadingEpisodeScans') | translate }}
-        } @else if (result) {
-          {{ 'tvCompleteness.lastChecked' | translate }} {{ result.completedAt | date:'medium':undefined:i18n.language }} · {{ result.libraries.join(', ') }}
-        } @else {
+    <app-scan-action library-actions class="scan-actions" [disabled]="loading || saving || !selected.length"
+      [running]="scanning" [stopDisabled]="!status?.runId" [stopping]="stopping"
+      (start)="scan()" (stop)="stopScan()" />
+    <app-scan-panel library-details class="scan-details" [running]="scanning" [refreshing]="loading"
+      [refreshDisabled]="saving || loadingPage || !!pendingAction" (refresh)="refresh()"
+      [phase]="(status?.progress?.total ? 'scan.episodes' : 'scan.loading') | translate"
+      [processed]="status?.progress?.processed" [total]="status?.progress?.total"
+      [unit]="'tvCompleteness.showsChecked' | translate">
+      <div scan-info>
+        @if (status?.progress?.currentShow; as current) { TMDB · {{ current }} }
+        @else { {{ 'tvCompleteness.checkingEpisodeAvailabilityAgainstTmdb' | translate }} }
+      </div>
+      <div scan-last role="status">
+        @if (previousAt) {
+          {{ (scanning ? 'scan.previous' : 'tvCompleteness.lastChecked') | translate }}
+          {{ previousAt | date:'medium':undefined:i18n.language }}
+          @if (!scanning && result) { · {{ result.libraries.join(', ') }} }
+        } @else if (loading) {
+          {{ 'tvCompleteness.loadingEpisodeScans' | translate }}
+        } @else if (!scanning) {
           {{ (selected.length ? 'tvCompleteness.readyToCheckTheSelectedLibraries' : 'tvCompleteness.chooseYourLibrariesAbove') | translate }}
         }
       </div>
-      @if (scanning && status?.progress; as progress) {
-        <div class="scan-progress mt-3" aria-live="polite">
-          <app-scan-progress-bar [label]="'tvCompleteness.scanProgress' | translate"
-            [processed]="progress.processed" [total]="progress.total" />
-          <p class="text-muted small mt-2 mb-0">
-            @if (progress.total) {
-              {{ progress.processed | number }} / {{ progress.total | number }} {{ 'tvCompleteness.showsChecked' | translate }}
-            } @else {
-              {{ 'tvCompleteness.loadingSelectedTvLibraries' | translate }}
-            }
-            <span *ngIf="progress.currentShow"> · {{ progress.currentShow }}</span>
-          </p>
-        </div>
-      }
-      <a class="activeLink small" routerLink="/settings/schedule">{{ 'tvCompleteness.scheduleScans' | translate }}</a>
-    </div>
+      <a scan-options class="activeLink small" routerLink="/settings/schedule">{{ 'tvCompleteness.scheduleScans' | translate }}</a>
+    </app-scan-panel>
   </app-discovery-header>
+  @if (stopped) { <p class="text-muted" role="status">{{ 'scan.stopped' | translate }}</p> }
 
   <p *ngIf="loading && !libraries.length" class="text-muted" role="status">{{ 'tvCompleteness.loadingEpisodeScans' | translate }}</p>
   <div *ngIf="!loading && !server" class="alert alert-info">

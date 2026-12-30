@@ -39,7 +39,7 @@ describe('TV completeness', () => {
 
   beforeEach(() => {
     localStorage.removeItem(includeSpecialsKey);
-    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion', 'details', 'seasonBatch']);
+    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'cancel', 'setExclusion', 'details', 'seasonBatch']);
     service.status.and.returnValue(of(status));
     TestBed.configureTestingModule({
       imports: [TvCompletenessComponent],
@@ -52,6 +52,46 @@ describe('TV completeness', () => {
       ],
     });
   });
+
+  it('stops only the observed run, waits for confirmation and reloads without starting', fakeAsync(() => {
+    const active = { ...status, runId: 'live', scanning: true, manual: true, result: null };
+    service.status.and.returnValues(of(active), of({ ...active, cancelling: true }),
+      of({ ...status, cancelledRunId: 'live' }), of(status));
+    service.cancel.and.returnValue(of({ cancelled: true }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.stopScan();
+    fixture.componentInstance.stopScan();
+    expect(service.cancel).toHaveBeenCalledOnceWith('jellyfin', 'live');
+    tick(2000);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.refresh')).toBeNull();
+    tick(2000);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Scan stopped');
+    fixture.nativeElement.querySelector('.refresh').click();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(4);
+    expect(service.scan).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('allows another stop after a network error without losing progress', fakeAsync(() => {
+    service.status.and.returnValue(of({ ...status, scanning: true, runId: 'one' }));
+    service.cancel.and.returnValue(throwError(() => ({ status: 503 })));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.stopScan();
+    expect(fixture.componentInstance.error).toContain('Could not cancel');
+    tick(2000);
+    expect(fixture.componentInstance.scanning).toBeTrue();
+    fixture.componentInstance.stopScan();
+    expect(service.cancel).toHaveBeenCalledTimes(2);
+    fixture.destroy();
+  }));
 
   it('batches expansion and cancels outstanding batches when collapsed', () => {
     const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;

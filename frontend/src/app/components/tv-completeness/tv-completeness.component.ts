@@ -5,7 +5,7 @@ import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Subscription, catchError, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, throwError, timer } from 'rxjs';
+import { Subscription, catchError, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, throwError, timeout, timer } from 'rxjs';
 import { I18nService } from '../../services/i18n.service';
 import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -18,7 +18,7 @@ import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
-import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
+import { ScanActionComponent, ScanPanelComponent } from '../scan-panel/scan-panel.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
@@ -38,7 +38,7 @@ interface EpisodeTableShow extends IncompleteShow {
   selector: 'app-tv-completeness',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent,
-    MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe, ScanProgressBarComponent],
+    MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe, ScanActionComponent, ScanPanelComponent],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })
@@ -52,6 +52,11 @@ export class TvCompletenessComponent implements OnInit {
   status: CompletenessStatus | null = null;
   loading = true;
   scanning = false;
+  protected previousAt?: string;
+  protected stopping = false;
+  protected stopped = false;
+  private stoppingRun?: string;
+  private monitor?: Subscription;
   protected manualScan = false;
   saving = false;
   error = '';
@@ -581,6 +586,7 @@ export class TvCompletenessComponent implements OnInit {
     if (!this.server || this.loading || this.scanning || this.saving || !this.selected.length) return;
     const server = this.server;
     this.error = '';
+    this.stopped = false;
     this.scanning = true;
     this.suspendResults();
     this.completeness.scan(server.source, [...this.selected]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -589,8 +595,28 @@ export class TvCompletenessComponent implements OnInit {
     });
   }
 
+  stopScan(): void {
+    const runId = this.status?.runId;
+    if (!this.server || !runId || !this.scanning || this.stopping) return;
+    this.stoppingRun = runId;
+    this.stopping = true;
+    this.error = '';
+    this.completeness.cancel(this.server.source, runId).pipe(
+      timeout(15000), takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: error => {
+        if (this.status?.runId !== runId || !this.scanning) return;
+        // A 409 means this run is no longer cancellable. The monitor will reconcile it.
+        if (error.status === 409) return;
+        this.stoppingRun = undefined;
+        this.stopping = false;
+        this.error = this.i18n.translate('scanControls.cancelFailed');
+      },
+    });
+  }
+
   refresh(): void {
-    if (!this.server || this.loading || this.scanning || this.saving) return;
+    if (!this.server || this.loading || this.scanning || this.saving || this.loadingPage || this.pendingAction) return;
     this.error = '';
     this.loading = true;
     this.watchStatus(this.server);
@@ -662,7 +688,8 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   private watchStatus(server: ActiveServer): void {
-    timer(0, 2000).pipe(
+    this.monitor?.unsubscribe();
+    this.monitor = timer(0, 2000).pipe(
       exhaustMap(() => {
         const params = this.parameters(false);
         return this.completeness.status(server.source, { ...params, monitor: true }).pipe(
@@ -677,6 +704,10 @@ export class TvCompletenessComponent implements OnInit {
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: ({ status, params }) => {
+        this.stopped = !!status.cancelledRunId && status.cancelledRunId === this.status?.runId;
+        if (!status.scanning || status.runId !== this.stoppingRun) this.stoppingRun = undefined;
+        this.stopping = !!status.cancelling || !!this.stoppingRun;
+        if (this.error === this.i18n.translate('scanControls.cancelFailed') && !status.scanning) this.error = '';
         if (status.scanning && status.manual) {
           if (!this.manualScan) this.suspendResults();
           this.scanning = true;
@@ -686,7 +717,8 @@ export class TvCompletenessComponent implements OnInit {
         }
         if (status.window && status.scanning && this.status?.window?.snapshotId === status.window.snapshotId) {
           this.scanning = true;
-          this.status = { ...this.status, progress: status.progress, scanning: true };
+          this.status = { ...this.status, runId: status.runId, cancelling: status.cancelling,
+            progress: status.progress, scanning: true };
           this.loading = false;
           return;
         }
@@ -711,6 +743,7 @@ export class TvCompletenessComponent implements OnInit {
     this.pageFailure = '';
     this.nextPage.state = 'idle';
     this.status = status;
+    this.previousAt = status.result?.completedAt;
     this.scanning = status.scanning;
     this.manualScan = false;
     this.loading = false;
@@ -778,6 +811,8 @@ export class TvCompletenessComponent implements OnInit {
   private reportError(error: { error?: { error?: string } }): void {
     this.error = error.error?.error || 'Could not reach the episode scan service. Try again.';
     this.scanning = false;
+    this.stopping = false;
+    this.stoppingRun = undefined;
     this.manualScan = false;
     this.loading = false;
     this.saving = false;

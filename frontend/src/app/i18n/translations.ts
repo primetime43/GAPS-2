@@ -14,6 +14,7 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'scan.previous': { en: 'Previous scan', fr: 'Analyse précédente' },
   'scan.last': { en: 'Last scan', fr: 'Dernière analyse' },
   'scan.loading': { en: 'Loading libraries…', fr: 'Chargement des bibliothèques…' },
+  'scan.episodes': { en: 'Checking episodes', fr: 'Vérification des épisodes' },
   'scan.audioDescription': { en: 'Check the audio languages of your movies and episodes.', fr: 'Vérifiez les langues des pistes audio de vos films et épisodes.' },
   'pagination.results': { en: 'Result pages', fr: 'Pages de résultats' },
   'pagination.controls': { en: 'Page navigation', fr: 'Navigation entre les pages' },
