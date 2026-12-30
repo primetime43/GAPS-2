@@ -516,7 +516,10 @@ class Projection:
             values = links(refs)
             for item, field, column in fields:
                 if type(item.get(field)) is int:
-                    item[field] = values[item[field]][column]
+                    value = values[item[field]][column]
+                    if not isinstance(value, str):
+                        raise sqlite3.DatabaseError('Invalid audio link reference')
+                    item[field] = value
 
     def _page(self, query, fetch):
         if 'group' in query:

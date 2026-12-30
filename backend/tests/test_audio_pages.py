@@ -254,6 +254,23 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual(tuple(db.execute('SELECT series_poster,series_url FROM movie WHERE pos=0').fetchone()),
                          (0, None))
 
+    def test_repeated_link_positions_are_local_to_each_batch_and_survive_filtering(self):
+        rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=1, episode=i,
+                      posterUrl='cover', seriesWebUrl='show', seasonWebUrl='season') for i in range(4)]
+        with audio_store.build('scope', 'p') as snap:
+            for batch in (rows[:2], rows[2:]):
+                snap.append([(row, json.dumps(row)) for row in batch])
+            snap.finish(dict(settings=dict(kind='tv'), codes=['en'], collectionWarning=False))
+            self.profile['snapshot'] = snap.run
+        with audio_store._connect('p') as db:
+            self.assertEqual(db.execute('SELECT poster FROM audio_fields ORDER BY position').fetchall(),
+                             [('cover',), (0,), ('cover',), (2,)])
+        self.query['snapshotId'] = audio_pages.generation(self.profile)
+        self.filters.update(grouped=True, query='0003')
+        group = self.episodes()['groups'][0]
+        self.assertEqual((group['posterUrl'], group['webUrl'], group['seasons'][0]['webUrl']),
+                         ('cover', 'show', 'season'))
+
     def test_series_diagnostics_and_bounded_seasons(self):
         rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
                       seriesWebUrl='show', seasonWebUrl='specials') for i in range(125)]

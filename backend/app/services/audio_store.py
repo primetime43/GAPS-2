@@ -332,7 +332,7 @@ class Snapshot:
             db.execute('INSERT OR IGNORE INTO audio_field_runs(run) VALUES (?)', (run,))
             self.field_key = _field_key(db, run)
 
-    def _fields(self, pos, row):
+    def _fields(self, pos, row, links):
         codes = ','.join(row.get('languages', ()))
         versions = row.get('versions')
         signature = codes
@@ -340,12 +340,25 @@ class Snapshot:
         if versions:
             signature = '|'.join(sorted({','.join(v['languages']) for v in versions}))
             count = max(len(v['languages']) for v in versions)
+        poster = None
+        show_url, season_url = row.get('seriesWebUrl'), row.get('seasonWebUrl')
+        if row.get('seriesId'):
+            # The untyped fields accept either a literal URL (also all older
+            # snapshots) or the first position for that exact column and URL.
+            # References never chain, cross a batch or leave this generation.
+            def link(column):
+                url = row.get(column)
+                if not url:
+                    return url
+                first = links.setdefault((column, url), pos)
+                return url if first == pos else first
+
+            poster, show_url, season_url = link('posterUrl'), link('seriesWebUrl'), link('seasonWebUrl')
         return (self.field_key, pos, row.get('library'), row.get('year'), row.get('status'),
                 ',' + codes + ',', row.get('unknown') is not None, row.get('missingPreferred'),
                 count, signature, 'show/' + str(row['seriesId']) if row.get('seriesId') else None,
                 row.get('seriesTitle') or '', row.get('season'), row.get('episode'),
-                row.get('posterUrl') if row.get('seriesId') else None,
-                row.get('seriesWebUrl'), row.get('seasonWebUrl'))
+                poster, show_url, season_url)
 
     def append(self, rows, library_index=0):
         started = time.perf_counter()
@@ -370,8 +383,9 @@ class Snapshot:
             fields = time.perf_counter()
             # One sqlite3_step per chunk instead of yielding to competing scan
             # threads on every row. 50 * 17 stays below 999 bind parameters.
+            links = {}
             movie_store.insert_batches(self.db, 'INSERT INTO audio_fields',
-                                       (self._fields(self.count + i, row)
+                                       (self._fields(self.count + i, row, links)
                                         for i, (row, _) in enumerate(rows)), 50)
             self._field_time += time.perf_counter() - fields
             # Plex collections are inline. Series and season labels follow the
@@ -638,9 +652,10 @@ def populate_projection(db, profile):
         # A long Plex URL can repeat thousands of times. Preserve nulls and
         # the exact source position selected by each independent first match.
         tv_fields = """, series, series_title, series || '/season/' || coalesce(season,'unknown'),
-                       season, number, CASE WHEN poster IS NOT NULL THEN position END,
-                       CASE WHEN series_url IS NOT NULL THEN position END,
-                       CASE WHEN season_url IS NOT NULL THEN position END""" if tv else ''
+                       season, number,
+                       CASE typeof(poster) WHEN 'text' THEN position ELSE poster END,
+                       CASE typeof(series_url) WHEN 'text' THEN position ELSE series_url END,
+                       CASE typeof(season_url) WHEN 'text' THEN position ELSE season_url END""" if tv else ''
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
             args = (run, start, start + BATCH_SIZE)
             with db:
