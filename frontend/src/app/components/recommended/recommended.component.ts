@@ -1932,6 +1932,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private movieRequest?: Subscription;
   protected moviePage = 0;
   protected fetchingMovies = false;
+  protected moviePageFailure = '';
   private refreshingMovie = false;
   private pendingMovie?: object;
 
@@ -1943,6 +1944,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   private useMovie(snapshot?: MovieSnapshot, savedId = ''): void {
     this.movieRequest?.unsubscribe();
+    this.moviePageFailure = '';
     this.seriesOptionsLoaded = false;
     this.movie = snapshot?.snapshotId ? snapshot : undefined;
     this.savedMovieId = savedId;
@@ -1998,6 +2000,8 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     ).subscribe({
       next: result => {
         this.refreshingMovie = false;
+        if (this.moviePageFailure === this.errorMessage) this.errorMessage = '';
+        this.moviePageFailure = '';
         this.movieLibraries = result.libraries;
         this.movieGenres = result.genres;
         if (result.seriesGroups && result.seriesYears) {
@@ -2055,7 +2059,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           }
         } else if (ratings) {
           this.imdbRatings.error = 'Could not load IMDb ratings. You can still open titles on IMDb.';
-        } else this.errorMessage = this.i18n.translate('recommended.collectionError');
+        } else {
+          this.moviePageFailure = this.i18n.translate('recommended.collectionError');
+          this.errorMessage = this.moviePageFailure;
+        }
       },
     });
   }

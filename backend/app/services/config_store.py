@@ -605,7 +605,7 @@ def _relocate_scans(root):
 def compress_archives():
     if (Path(_DATA_DIR) / 'history').is_dir():
         threading.Thread(target=movie_store.compress_existing, args=(_DATA_DIR, _SIDECAR_LOCK),
-                         name='history-compression', daemon=True).start()
+                         name='gaps-history-compression', daemon=True).start()
 
 
 def recover_scans():

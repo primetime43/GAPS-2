@@ -2013,6 +2013,29 @@ describe('RecommendedComponent', () => {
       jasmine.objectContaining({ seriesYear: '2000', seriesProvider: 'tvdb', options: false }));
   });
 
+  it('keeps the previous cards on a failed append and clears its alert on successful retry', () => {
+    const page = (n: number) => ({
+      page: n, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0, groups: [],
+    } as any);
+    recommendationService.moviePage.and.returnValues(of(page(1)), throwError(() => ({ status: 503 })), of(page(2)));
+    component.resultView = 'cards';
+    component.showImdbRatings = false;
+    recommendationService.getGapsForMovie.and.returnValue(of({ snapshotId: 's', resultSize: 61, gaps: [] }));
+    component.selectItem({ name: 'Movie', tmdbId: 3 } as any);
+    component.loadMore();
+    expect(component.errorMessage).toBeTruthy();
+    expect(component.hasMoreToRender).toBeTrue();
+    component.loadMore();
+    expect(component.errorMessage).toBe('');
+    expect(component.hasMoreToRender).toBeFalse();
+    const calls = recommendationService.moviePage.calls;
+    expect(calls.count()).toBe(3);
+    for (const index of [1, 2]) {
+      expect(calls.argsFor(index)[0]).toEqual(jasmine.objectContaining({ page: 2 }));
+    }
+  });
+
   it('discards late pages and keeps a split card stack together', () => {
     const late = new Subject<any>();
     const page = (n: number) => ({

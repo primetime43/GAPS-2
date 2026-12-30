@@ -108,7 +108,7 @@ class ImdbService:
                 return False
             self._building = True
             self._last_error = None
-        threading.Thread(target=self._build_safe, daemon=True).start()
+        threading.Thread(target=self._build_safe, name='gaps-imdb', daemon=True).start()
         return True
 
     def _build_safe(self) -> None:

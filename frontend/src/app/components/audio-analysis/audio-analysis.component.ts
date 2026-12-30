@@ -214,6 +214,7 @@ export class AudioAnalysisComponent {
   showFilters = false;
   error = '';
   private snapshotId?: string;
+  protected refreshingSnapshot = false;
   private pageRequest?: Subscription;
   private statusRequest?: Subscription;
   private scopes: AudioScopes = {};
@@ -224,17 +225,15 @@ export class AudioAnalysisComponent {
 
   cleanOrphans(version: string): void {
     if (!this.server || !this.snapshotId || this.busy || this.inFlight) return;
-    this.busy = true;
+    this.beginSnapshotRefresh();
     const id = this.id;
     this.api.cleanOrphans(this.server.source, id, version, this.filters.query, this.snapshotId)
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: () => {
-          this.busy = false;
           if (id === this.id) this.fetchStatus(id);
         },
         error: () => {
-          this.busy = false;
-          if (id === this.id) this.error = 'cleanup.changed';
+          if (id === this.id) this.fetchStatus(id, false, 'cleanup.changed');
         },
       });
   }
@@ -264,10 +263,30 @@ export class AudioAnalysisComponent {
     this.inFlight = false;
   }
 
-  private pageError(error: { error?: { errorKey?: string } }): void {
+  // Exclusions change the page token. Accept view changes during the write
+  // and query only the latest view when the replacement token arrives.
+  private beginSnapshotRefresh(): void {
+    this.cancelPage();
+    this.statusRequest?.unsubscribe();
+    this.polling?.unsubscribe();
+    this.busy = true;
+    this.refreshingSnapshot = true;
+    this.inFlight = true;
+  }
+
+  private endSnapshotRefresh(): void {
+    if (!this.refreshingSnapshot) return;
+    this.refreshingSnapshot = false;
+    this.busy = false;
     this.inFlight = false;
+  }
+
+  private pageError(error: { error?: { errorKey?: string } }, child?: AudioGroup | AudioSeason): void {
+    if (child) this.fetching.delete(child);
+    else this.inFlight = false;
     if (error.error?.errorKey === 'audio.error.exclusionMissing') {
       this.pendingCollection = null;
+      this.beginSnapshotRefresh();
       this.fetchStatus(this.id);
     } else {
       this.error = error.error?.errorKey || 'audio.error.request';
@@ -275,7 +294,7 @@ export class AudioAnalysisComponent {
   }
 
   private loadPage(append = false): void {
-    if (!this.server || !this.snapshotId || (append && this.inFlight)) return;
+    if (!this.server || !this.snapshotId || this.refreshingSnapshot || (append && this.inFlight)) return;
     const view = this.view;
     if (!append) this.cancelPage();
     this.inFlight = true;
@@ -326,7 +345,8 @@ export class AudioAnalysisComponent {
 
   moreTv(group: AudioGroup, season?: AudioSeason): void {
     const target = season ?? group;
-    if (!this.server || !this.snapshotId || !this.grouped || this.fetching.has(target)) return;
+    if (!this.server || !this.snapshotId || this.refreshingSnapshot || !this.grouped || this.fetching.has(target)) return;
+    this.error = '';
     this.fetching.add(target);
     const cursor = season ? { season: season.number, offset: season.rows.length } : { offset: group.seasons.length };
     this.childRequests.add(this.api.resultsPage<{ rows: AudioItem[]; seasons: AudioSeason[]; scopes: AudioScopes }>(
@@ -341,7 +361,7 @@ export class AudioAnalysisComponent {
           this.restoreSeasons(group);
         }
       },
-      error: error => this.pageError(error),
+      error: error => this.pageError(error, target),
     }));
   }
 
@@ -352,7 +372,8 @@ export class AudioAnalysisComponent {
   }
 
   moreChildren(group: AudioGroup): void {
-    if (!this.server || !this.needsChildren(group)) return;
+    if (!this.server || this.refreshingSnapshot || !this.needsChildren(group)) return;
+    this.error = '';
     const items = this.collectionItems(group);
     const complete = this.completeCollections.has(group.key);
     this.fetching.add(group);
@@ -364,7 +385,7 @@ export class AudioAnalysisComponent {
         this.fetching.delete(group);
         items.push(...data.rows);
       },
-      error: error => this.pageError(error),
+      error: error => this.pageError(error, group),
     }));
   }
 
@@ -530,6 +551,7 @@ export class AudioAnalysisComponent {
   }
 
   select(id: string): void {
+    this.endSnapshotRefresh();
     this.cancelPage();
     this.cleanup = undefined;
     this.snapshotId = undefined;
@@ -738,23 +760,26 @@ export class AudioAnalysisComponent {
   private applyExclusion(key: string, excluded: boolean): void {
     if (!this.server || this.busy) return;
     const id = this.id;
-    this.busy = true;
+    if (this.snapshotId) this.beginSnapshotRefresh();
+    else this.busy = true;
     this.error = '';
     const update = this.snapshotId
       ? this.api.exclude(this.server.source, id, key, excluded, this.snapshotId)
       : this.api.exclude(this.server.source, id, key, excluded);
     update.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: exclusions => {
-        this.busy = false;
         if (this.id !== id) return;
         if (this.snapshotId) return this.fetchStatus(id);
+        this.busy = false;
         this.exclusions = exclusions;
         this.refreshExclusions();
         this.rebuild();
       },
       error: error => {
-        this.busy = false;
-        if (this.id === id) this.snapshotId ? this.pageError(error) : this.report(error);
+        if (this.id !== id) return;
+        if (!this.snapshotId) return this.report(error);
+        const key = error.error?.errorKey || 'audio.error.request';
+        this.fetchStatus(id, false, key === 'audio.error.exclusionMissing' ? '' : key);
       },
     });
   }
@@ -812,6 +837,7 @@ export class AudioAnalysisComponent {
   }
 
   async exportResults(format: ExportFormat): Promise<void> {
+    if (this.refreshingSnapshot) return;
     const scanned = this.result;
     if (!scanned || !this.results.count) return;
     if (this.snapshotId) return this.downloadResults(format);
@@ -967,17 +993,25 @@ export class AudioAnalysisComponent {
     return details.join(' · ');
   }
 
-  private fetchStatus(id: string, restoreDraft = false): void {
+  private fetchStatus(id: string, restoreDraft = false, editError = ''): void {
     if (!this.server) return;
     this.statusRequest?.unsubscribe();
     this.statusRequest = this.api.status(this.server.source, id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: state => {
         if (this.id !== id) return;
+        this.endSnapshotRefresh();
         this.receive(state);
+        if (editError) this.error = editError;
         if (restoreDraft) this.draft = this.newSettings(state.profile);
         this.watchProgress(id, !!state.progress);
       },
-      error: error => { if (this.id === id) this.report(error); },
+      error: error => {
+        if (this.id !== id) return;
+        const refresh = this.refreshingSnapshot;
+        this.endSnapshotRefresh();
+        this.report(error);
+        if (refresh) this.watchProgress(id, false);
+      },
     });
   }
 

@@ -402,7 +402,7 @@ class AudioAnalysisService:
             self._worker_running = True
             if not scheduled:
                 try:
-                    threading.Thread(target=self._drain, args=(job,), daemon=True).start()
+                    threading.Thread(target=self._drain, args=(job,), name='gaps-audio', daemon=True).start()
                 except RuntimeError:
                     self._worker_running = False
                     self._running.pop(profile_id, None)

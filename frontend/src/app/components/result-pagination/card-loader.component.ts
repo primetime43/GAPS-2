@@ -15,6 +15,7 @@ export const CARD_BATCH_SIZE = 60;
 })
 export class CardLoaderComponent implements AfterViewInit, OnDestroy {
   readonly page = input(0);
+  readonly automatic = input(true);
   readonly more = output<void>();
   private readonly host = inject(ElementRef<HTMLElement>);
   private readonly zone = inject(NgZone);
@@ -28,7 +29,7 @@ export class CardLoaderComponent implements AfterViewInit, OnDestroy {
       // WebKit can coalesce the exit and re-entry of a sentinel moved by
       // the previous response. Check only a real scroll to the document end.
       const doc = document.documentElement;
-      if (window.scrollY + window.innerHeight < doc.scrollHeight - 2) return;
+      if (!this.automatic() || window.scrollY + window.innerHeight < doc.scrollHeight - 2) return;
       const rect = this.host.nativeElement.getBoundingClientRect();
       if (rect.height && rect.top < window.innerHeight && rect.bottom > 0) {
         this.zone.run(() => this.more.emit());
@@ -42,7 +43,7 @@ export class CardLoaderComponent implements AfterViewInit, OnDestroy {
     }
     if (typeof IntersectionObserver === 'undefined') return;
     this.observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
+      if (this.automatic() && entries.some(entry => entry.isIntersecting)) {
         this.zone.run(() => this.more.emit());
       }
     }, { rootMargin: '600px' });

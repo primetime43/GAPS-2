@@ -42,6 +42,17 @@ describe('CardLoaderComponent server pages', () => {
     expect(frame).not.toHaveBeenCalled();
   });
 
+  it('lets a failed page wait for an explicit retry even at the document end', () => {
+    const { fixture, frame, more } = loader(1);
+    fixture.componentRef.setInput('automatic', false);
+    fixture.detectChanges();
+    window.dispatchEvent(new Event('scroll'));
+    frame.calls.mostRecent().args[0](0);
+    expect(more).not.toHaveBeenCalled();
+    fixture.componentInstance.more.emit();
+    expect(more).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves local and nested loaders on the observer path', () => {
     const { box } = loader(0);
     window.dispatchEvent(new Event('scroll'));

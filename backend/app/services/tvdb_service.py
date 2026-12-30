@@ -964,6 +964,7 @@ class TvdbService:
         thread = threading.Thread(
             target=copy_context().run,
             args=(self._run_scan, owned_shows, owned_series_ids, show_existing, libraries, generation),
+            name='gaps-tv-tvdb',
             daemon=True,
         )
         thread.start()

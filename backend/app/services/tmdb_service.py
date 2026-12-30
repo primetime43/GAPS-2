@@ -870,6 +870,7 @@ class TmdbService:
         thread = threading.Thread(
             target=copy_context().run,
             args=(self._run_scan, api_key, owned_movies, owned_tmdb_ids, show_existing, libraries, generation, prior),
+            name='gaps-movies',
             daemon=True,
         )
         thread.start()
@@ -1146,6 +1147,7 @@ class TmdbService:
         threading.Thread(
             target=copy_context().run,
             args=(self._run_tv_scan, owned_shows, owned_tmdb_ids, show_existing, libraries, generation),
+            name='gaps-tv-tmdb',
             daemon=True,
         ).start()
 

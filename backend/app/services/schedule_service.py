@@ -97,6 +97,10 @@ class ScheduleService:
         self._scheduler.start()
         self._app = None  # Set after app init
 
+    def shutdown(self):
+        if self._scheduler.running:
+            self._scheduler.shutdown(wait=True)
+
     def init_app(self, app):
         """Store app reference and restore saved schedules."""
         self._app = app

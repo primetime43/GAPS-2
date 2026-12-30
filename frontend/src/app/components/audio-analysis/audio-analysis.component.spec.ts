@@ -523,6 +523,65 @@ describe('Audio Languages TV results', () => {
 
 for (const kind of ['movie', 'tv']) {
   describe('Audio ' + kind + ' server pages', () => {
+    it('uses the latest view and fresh snapshot after an exclusion or cleanup, including failed writes', () => {
+      const profile = { id: 'pending', name: 'Pending', kind, libraries: ['Library'], schedule: null,
+        minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };
+      const state = (snapshotId: string) => ({ profile, snapshotId, result: { settings: profile, rows: [] } });
+      const update = new Subject<unknown>();
+      const refresh = new Subject<unknown>();
+      const cleanup = new Subject<unknown>();
+      const api = {
+        profiles: () => of({ profiles: [profile], languages: [] }),
+        status: jasmine.createSpy().and.returnValues(of(state('old')), refresh, of(state('new'))),
+        exclude: () => update,
+        cleanOrphans: () => cleanup,
+        resultsPage: jasmine.createSpy().and.returnValue(of({
+          groups: [], codes: [], page: 1, total: 130, count: 132, scopes: {},
+        })),
+      };
+      TestBed.configureTestingModule({
+        imports: [AudioAnalysisComponent],
+        providers: [
+          provideRouter([]),
+          { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Pending', libraries: [] }) } },
+          { provide: AudioAnalysisService, useValue: api },
+          { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        ],
+      });
+      const fixture = TestBed.createComponent(AudioAnalysisComponent);
+      const c = fixture.componentInstance;
+      try {
+        c.pendingCollection = { key: 'item/1', exclude: true, message: 'Confirm' };
+        c.confirmCollection();
+        c.setGrouped(false);
+        c.showExclusions = true;
+        update.next({});
+        c.filters.query = 'Summer';
+        c.changeFilters();
+        c.loadMoreCards();
+        expect(c.busy).toBeTrue();
+        expect(api.resultsPage).toHaveBeenCalledTimes(1);
+        refresh.next(state('new'));
+        expect(c.busy).toBeFalse();
+        expect(api.resultsPage).toHaveBeenCalledTimes(2);
+        expect(api.resultsPage.calls.mostRecent().args[2]).toEqual(jasmine.objectContaining({
+          snapshotId: 'new', excluded: true, filters: jasmine.objectContaining({ query: 'Summer' }),
+        }));
+        c.cleanOrphans('revision');
+        c.showExclusions = false;
+        expect(api.resultsPage).toHaveBeenCalledTimes(2);
+        cleanup.error({ status: 409 });
+        expect(c.busy).toBeFalse();
+        expect(c.error).toBe('cleanup.changed');
+        expect(api.resultsPage).toHaveBeenCalledTimes(3);
+        expect(api.resultsPage.calls.mostRecent().args[2].excluded).toBeFalse();
+      } finally {
+        fixture.destroy();
+        localStorage.removeItem('gaps2.audio-profile.["plex","Pending"]');
+        localStorage.removeItem('gaps2.audio-filters.pending');
+      }
+    });
+
     it('discards late filters, keeps independent pages and prevents duplicate card requests', () => {
       const profile = { id: 'paged', name: 'Movies', kind, libraries: ['Movies'], schedule: null,
         minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };

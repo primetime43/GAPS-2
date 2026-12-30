@@ -142,7 +142,8 @@ class TvCompletenessService:
     def start(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
         self._begin(scope)
-        worker = threading.Thread(target=self._run, args=(source, scope, media, active, libraries), daemon=True)
+        worker = threading.Thread(target=self._run, args=(source, scope, media, active, libraries),
+                                  name='gaps-episodes', daemon=True)
         try:
             worker.start()
         except RuntimeError:

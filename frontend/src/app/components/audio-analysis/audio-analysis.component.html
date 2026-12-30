@@ -279,7 +279,7 @@
               <ng-container [ngTemplateOutlet]="resultTabs"></ng-container>
               <div class="dropdown">
                 <button type="button" class="btn btn-sm btn-outline-info dropdown-toggle" data-bs-toggle="dropdown"
-                        aria-expanded="false" [disabled]="!results.count">{{ 'actors.export' | translate }}</button>
+                        aria-expanded="false" [disabled]="!results.count || refreshingSnapshot">{{ 'actors.export' | translate }}</button>
                 <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
                   <li><button type="button" class="dropdown-item" (click)="exportResults('csv')">{{ 'actors.exportAsCsv' | translate }}</button></li>
                   <li><button type="button" class="dropdown-item" (click)="exportResults('xlsx')">{{ 'actors.exportAsExcel' | translate }}</button></li>
@@ -861,13 +861,13 @@
                   <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item, episode: true }"></ng-container>
                 }
                 @if (season.rows.length < season.count && !fetching.has(season)) {
-                  <tr><td colspan="5"><app-card-loader (more)="moreTv(group, season)"></app-card-loader></td></tr>
+                  <tr><td colspan="5"><app-card-loader [automatic]="!error && !refreshingSnapshot" (more)="moreTv(group, season)"></app-card-loader></td></tr>
                 }
               }
             </tbody>
           }
           @if (moreSeasons(group)) {
-            <tbody><tr><td colspan="5"><app-card-loader (more)="moreTv(group)"></app-card-loader></td></tr></tbody>
+            <tbody><tr><td colspan="5"><app-card-loader [automatic]="!error && !refreshingSnapshot" (more)="moreTv(group)"></app-card-loader></td></tr></tbody>
           }
         </ng-template>
 
@@ -884,7 +884,7 @@
                 }
                 <ng-container [ngTemplateOutlet]="collectionItemsView" [ngTemplateOutletContext]="{ $implicit: collectionItems(group) }"></ng-container>
                 @if (needsChildren(group)) {
-                  <app-card-loader class="audio-more" (more)="moreChildren(group)"></app-card-loader>
+                  <app-card-loader [automatic]="!error && !refreshingSnapshot" class="audio-more" (more)="moreChildren(group)"></app-card-loader>
                 }
               } @else {
                 <table class="table table-dark mb-0 audio-table audio-child-table audio-shows">
@@ -976,7 +976,7 @@
                         <ng-container [ngTemplateOutlet]="itemTableRow" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
                       }
                       @if (needsChildren(group)) {
-                        <tr><td class="border-0 p-0" colspan="5"><app-card-loader class="audio-more" (more)="moreChildren(group)"></app-card-loader></td></tr>
+                        <tr><td class="border-0 p-0" colspan="5"><app-card-loader [automatic]="!error && !refreshingSnapshot" class="audio-more" (more)="moreChildren(group)"></app-card-loader></td></tr>
                       }
                     }
                   }
@@ -1037,7 +1037,7 @@
         @if (display === 'table') {
           <div class="audio-result-summary mt-3 justify-content-end"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
         } @else if (hasMoreCards) {
-          <app-card-loader (more)="loadMoreCards()"></app-card-loader>
+          <app-card-loader [automatic]="!error && !refreshingSnapshot" (more)="loadMoreCards()"></app-card-loader>
         }
         </ng-template>
       </section>

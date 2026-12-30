@@ -137,6 +137,30 @@ describe('TV completeness', () => {
     fixture.destroy();
   }));
 
+  it('keeps an expired page retry cancellable and clears a failed read after recovery', fakeAsync(() => {
+    const window = {
+      snapshotId: 'old', shows: [], years: [], excludedYears: [], exclusionCount: 0,
+      exclusionLibraries: [], issueCount: 0, counts: { missing: 0, owned: 0, all: 0 }, total: 0, page: 1,
+    };
+    const retry = new Subject<CompletenessStatus>();
+    service.status.and.returnValues(of({ ...status, window }), throwError(() => ({ status: 409 })),
+      retry, throwError(() => ({ status: 503 })), of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const c = fixture.componentInstance;
+    c.page = 2;
+    expect(retry.observed).toBeTrue();
+    c.loadMoreCards();
+    expect(service.status).toHaveBeenCalledTimes(3);
+    c.page = 1;
+    expect(retry.observed).toBeFalse();
+    expect(c.error).toBeTruthy();
+    c.page = 1;
+    expect(c.error).toBe('');
+    fixture.destroy();
+  }));
+
   it('clamps the server page, retries an expired snapshot and discards a late filter', fakeAsync(() => {
     const window = {
       snapshotId: 'old', shows: [], years: [], excludedYears: [], exclusionCount: 0,

@@ -5,7 +5,7 @@ import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Subscription, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, timer } from 'rxjs';
+import { Subscription, catchError, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, throwError, timer } from 'rxjs';
 import { I18nService } from '../../services/i18n.service';
 import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -57,6 +57,7 @@ export class TvCompletenessComponent implements OnInit {
   private reading?: Subscription;
   private details = new Subscription();
   protected loadingPage = false;
+  private pageFailure = '';
 
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;
@@ -79,7 +80,14 @@ export class TvCompletenessComponent implements OnInit {
     const params = this.parameters(!retry);
     if (append) params['page'] = previous.page + 1;
     this.loadingPage = true;
-    this.reading = this.completeness.status(this.server.source, params).pipe(
+    const source = this.server.source;
+    this.reading = this.completeness.status(source, params).pipe(
+      // Keep the replacement request under the same cancellation and loading state.
+      catchError(error => {
+        if (error.status !== 409 || retry) return throwError(() => error);
+        append = false;
+        return this.completeness.status(source, this.parameters(false));
+      }),
       takeUntilDestroyed(this.destroyRef), finalize(() => this.loadingPage = false),
     ).subscribe({
       next: status => {
@@ -89,8 +97,8 @@ export class TvCompletenessComponent implements OnInit {
         this.applyStatus(status);
       },
       error: error => {
-        if (error.status === 409 && !retry) this.readPage(false, true);
-        else this.reportError(error);
+        this.reportError(error);
+        this.pageFailure = this.error;
       },
     });
   }
@@ -662,6 +670,8 @@ export class TvCompletenessComponent implements OnInit {
   }
 
   private applyStatus(status: CompletenessStatus): void {
+    if (this.error === this.pageFailure) this.error = '';
+    this.pageFailure = '';
     this.status = status;
     this.scanning = status.scanning;
     this.loading = false;
