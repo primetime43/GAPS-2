@@ -1,4 +1,5 @@
 import csv
+import gzip
 import io
 import json
 import tempfile
@@ -84,6 +85,28 @@ class MoviePagesTest(unittest.TestCase):
         response = self.client.post('/p/episodes', json=dict(self.query, **args))
         self.assertEqual(response.status_code, 200, response.data[:200])
         return response.json
+
+    def test_compressed_inline_page_matches_legacy_and_compact_keys(self):
+        self.publish([movie(i, (), seriesId='s', seriesTitle='Saga', season=1, episode=i)
+                      for i in range(1, 101)], kind='tv')
+        self.filters['grouped'] = True
+        query = dict(self.query, inline=True)
+        expected = self.client.post('/p/episodes', json=query)
+        self.assertEqual(expected.status_code, 200)
+        group = expected.json['groups'][0]
+        first = group['seasons'][0]['rows']
+        self.assertEqual(len(first), 60)
+        rest = self.episodes(group=group['key'], season=1, offset=len(first))['rows']
+        self.assertEqual([row['id'] for row in first + rest], [str(i) for i in range(1, 101)])
+        for legacy in (False, True):
+            if legacy:
+                with audio_store._connect('p') as db, db:
+                    db.execute('UPDATE audio_fields SET run=?', (self.profile['snapshot'],))
+                    db.execute('DROP TABLE audio_field_runs')
+            audio_pages.projection.cache_clear()
+            response = self.client.post('/p/episodes', json=query, headers={'Accept-Encoding': 'gzip'})
+            self.assertEqual(response.headers['Content-Encoding'], 'gzip')
+            self.assertEqual(gzip.decompress(response.data), expected.data)
 
     def test_series_diagnostics_and_bounded_seasons(self):
         rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
