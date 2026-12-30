@@ -3,6 +3,7 @@ import errno
 import logging
 import sqlite3
 import time
+from contextlib import contextmanager
 from functools import wraps
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,19 @@ def sqlite_code(error):
             return getattr(error, 'sqlite_errorcode', 0) & 255
         error = error.__cause__
     return None
+
+
+@contextmanager
+def use_projection(index):
+    """A failed write to a disposable index can leave it unusable (e.g. SQLITE_FULL)."""
+    with index.lock:
+        try:
+            yield
+        except (sqlite3.Error, OSError) as exc:
+            if index.db is not None and category(exc) != 'busy':
+                index.db.close()
+                index.db = None
+            raise
 
 
 def retry_read(read):

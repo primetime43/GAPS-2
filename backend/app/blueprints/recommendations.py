@@ -64,11 +64,12 @@ def get_gaps_for_movie():
 
 @recommendations_bp.route('/results', methods=['POST'])
 @result_errors
-@retry_read
 def movie_results():
     data = request.get_json(silent=True)
     try:
-        result = movie_pages.query(current_app, data)
+        # This endpoint also applies bulk exclusion changes. Never replay a write.
+        query = movie_pages.query if isinstance(data, dict) and data.get('action') else _read_results
+        result = query(current_app, data)
     except ValueError:
         return result_error('filters')
     except movie_pages.Expired:
@@ -78,6 +79,11 @@ def movie_results():
         response.cache_control.no_store = True
         return response
     return result_page(result)
+
+
+@retry_read
+def _read_results(app, data):
+    return movie_pages.query(app, data)
 
 
 @recommendations_bp.route('/similar', methods=['GET'])

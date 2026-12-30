@@ -152,7 +152,24 @@ class MoviePagesTest(unittest.TestCase):
             page = self.page()
             self.assertEqual(page['total'], count)
             self.assertEqual(page['groups'][0]['title'], f'{cycle}-000')
-            self.assertLessEqual(audio_pages.projection.cache_info().currsize, 2)
+            self.assertEqual(len(audio_pages.projection.entries), 1)
+
+    def test_retirement_keeps_active_readers_and_full_disk_does_not_poison_next_page(self):
+        self.publish([movie(1)])
+        self.page()
+        old = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        self.publish([movie(2)])
+        self.page()
+        self.assertEqual(old.db.execute('SELECT item FROM movie').fetchone()[0], 'item/1')
+        current = audio_pages.projection('scope', 'p', self.profile['snapshot'])
+        full = sqlite3.OperationalError('full')
+        full.sqlite_errorcode = sqlite3.SQLITE_FULL
+        with patch.object(current, '_rank', side_effect=full):
+            error = self.client.post('/p/movies', json=dict(self.query, direction='desc'))
+        self.assertEqual(error.status_code, 507)
+        self.assertIsNone(current.db)
+        self.assertEqual(self.page()['total'], 1)
+        self.assertEqual(current.db.execute('SELECT item FROM movie').fetchone()[0], 'item/2')
 
     def test_french_and_english_title_order_across_page_boundaries(self):
         punctuation = ['A Film', 'A_Film', 'A-Film', 'A.Film', "A'Film"]

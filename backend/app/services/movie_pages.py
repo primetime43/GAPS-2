@@ -12,6 +12,7 @@ from functools import lru_cache
 from app.services import config_store, history_export, movie_store, scan_history
 from app.services.audio_pages import sort_key
 from app.services.media_servers import scan_scope
+from app.services.storage_errors import use_projection
 
 _indexes = OrderedDict()
 _registry = threading.Lock()
@@ -79,7 +80,9 @@ def query(app, q):
         if index is None or index.series != q.get('seriesProvider'):
             raise Expired
         _indexes.move_to_end(index.key)
-    with index.lock:
+    with use_projection(index):
+        if index.db is None:
+            raise Expired
         source = index.check(app)
         if index.series:
             q = dict(q, imdb=False, minRating=0, minVotes=0, genre=None, future=False,
@@ -153,6 +156,8 @@ class ResultIndex:
         return aired, filter_year
 
     def build(self, rows, hydrate, scanned):
+        self.rated = False
+        self.selection = None
         db = movie_store.workspace()
         db.row_factory = sqlite3.Row
         # Reacquire the immutable rows via check() for each request. Keeping a

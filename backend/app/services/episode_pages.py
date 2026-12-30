@@ -10,6 +10,7 @@ from contextlib import closing, nullcontext
 
 from app.services import history_export, movie_store, orphans
 from app.services.audio_pages import sort_key
+from app.services.storage_errors import use_projection
 
 
 class Expired(Exception):
@@ -82,7 +83,7 @@ class Pages:
             if len(self.indexes) > 4:
                 self.indexes.popitem(last=False)
         # No publication lock during projection, paging or file creation.
-        with index.lock:
+        with use_projection(index):
             if index.db is None:
                 index.absent = orphans.marks('episodes/' + scope) if rules else {}
                 index.build(result, rules)

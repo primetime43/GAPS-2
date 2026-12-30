@@ -133,7 +133,7 @@ def results_page(profile_id, tv):
     profile = service.snapshot_profile(scope, profile_id, token)
     index = audio_pages.projection(scope, profile_id, profile['snapshot'])
     try:
-        with index.lock:
+        with storage_errors.use_projection(index):
             index.initialize(profile)
             if index.tv != tv:
                 raise AudioAnalysisError('Invalid media type.', 'filters')

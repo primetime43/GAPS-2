@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 import unicodedata
+from collections import OrderedDict
 from functools import lru_cache
 from itertools import islice
 
@@ -110,6 +111,7 @@ class Projection:
     def initialize(self, profile):
         if self.db is not None:
             return
+        self.selection = None
         db = sqlite3.connect('', check_same_thread=False, uri=True)
         db.row_factory = sqlite3.Row
         db.create_function('ordering', 1, lru_cache(maxsize=256)(sort_key))
@@ -577,10 +579,36 @@ class Projection:
                     yield self.item(item, excluded)
 
 
-@lru_cache(maxsize=2)
-def projection(scope, profile_id, snapshot):
-    # No persistent sidecar. SQLite removes the private file on connection close.
-    return Projection()
+class ProjectionCache:
+    """Hold only the current generation per profile. Active readers own a reference."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entries = OrderedDict()
+
+    def __call__(self, scope, profile_id, snapshot):
+        key = (scope, profile_id)
+        with self.lock:
+            previous = self.entries.get(key)
+            if not previous or previous[0] != snapshot:
+                self.entries[key] = (snapshot, Projection())
+            self.entries.move_to_end(key)
+            if len(self.entries) > 2:
+                self.entries.popitem(last=False)
+            return self.entries[key][1]
+
+    def retire(self, scope, profile_id, keep=None):
+        key = (scope, profile_id)
+        with self.lock:
+            current = self.entries.get(key)
+            if current and current[0] != keep:
+                del self.entries[key]
+
+    def cache_clear(self):
+        with self.lock:
+            self.entries.clear()
+
+
+projection = ProjectionCache()
 
 
 def export_file(index, query):

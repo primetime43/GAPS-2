@@ -303,6 +303,7 @@ class AudioAnalysisService:
             return self._public(updated)
 
     def delete(self, scope, profile_id):
+        from app.services.audio_pages import projection
         with self._lock:
             profiles = self._profiles()
             profile = self._profile(profiles, scope, profile_id)
@@ -313,6 +314,7 @@ class AudioAnalysisService:
             self.app.schedule_service.set_audio_schedule({'id': profile_id, 'schedule': None})
             config_store.remove(result_key(profile_id))
             self._errors.pop(profile_id, None)
+        projection.retire(scope, profile_id)
         audio_store.remove_profile(scope, profile_id)
 
     @staticmethod
@@ -624,6 +626,8 @@ class AudioAnalysisService:
                 # Deleting the previous generation can take an exclusive SQLite
                 # lock. Keep this profile busy, never the service-wide lock.
                 try:
+                    from app.services.audio_pages import projection
+                    projection.retire(scope, profile_id, keep=snapshot_id)
                     audio_store.purge(scope, profile_id, keep=snapshot_id)
                 finally:
                     with self._lock:
