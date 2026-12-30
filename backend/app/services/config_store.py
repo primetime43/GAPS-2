@@ -628,7 +628,8 @@ def recover_scans():
     with _SIDECAR_LOCK:
         published = set()
         for section in ('results', 'history'):
-            published.update(Catalog(root, section).verify() or {})
+            published.update(Catalog(root, section).verify(startup=True) or {})
+        Catalog(root, 'audio').verify(startup=True)
         movie_store.recover_first_publications(root, _scan_document, published)
         _relocate_scans(root)
         for path in root.glob('*.json.tmp'):

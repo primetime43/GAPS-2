@@ -42,7 +42,11 @@ class Catalog:
     @staticmethod
     def _connect(path):
         db = sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True, timeout=3)
-        db.execute('PRAGMA cache_size=-256')
+        try:
+            db.execute('PRAGMA cache_size=-256')
+        except sqlite3.Error:
+            db.close()
+            raise
         return db
 
     def _read(self, path, key, verify):
@@ -57,38 +61,50 @@ class Catalog:
                     raise OSError('Unsupported metadata version')
                 if verify and db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
                     raise DamagedCatalog(path.name)
+                if verify and not {'identity', 'documents'} <= {
+                    row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }:
+                    raise DamagedCatalog(path.name)
                 if db.execute('SELECT section FROM identity').fetchall() != [(self.section,)]:
                     raise DamagedCatalog(path.name)
                 sql = 'SELECT name, data, digest FROM documents'
                 rows = db.execute(sql) if key is None else db.execute(sql + ' WHERE name=?', (key,))
                 result = {}
                 for name, value, digest in rows:
-                    if not isinstance(value, str) or _digest(name, value) != digest:
+                    if not isinstance(name, str) or not isinstance(value, str) or _digest(name, value) != digest:
                         raise DamagedCatalog(path.name)
                     result[name] = json.loads(value)
                 return result
+        except (json.JSONDecodeError, UnicodeError) as exc:
+            raise DamagedCatalog(path.name) from exc
         except sqlite3.Error as exc:
             if (getattr(exc, 'sqlite_errorcode', 0) & 255) in (11, 26):
                 raise DamagedCatalog(path.name) from exc
             raise OSError('Unable to read metadata') from exc
 
+    @staticmethod
+    def _isolate(target):
+        suffix = '.' + uuid4().hex + '.damaged'
+        for ext in ('-journal', '-wal', '-shm', ''):
+            part = Path(str(target) + ext)
+            if part.exists():
+                part.rename(Path(str(target) + suffix + ext))
+
     def _restore(self, source, target):
         # Only copy a verified peer. Keep damaged bytes for diagnosis.
         temp = target.with_suffix('.restoring')
-        if temp.is_symlink():
-            raise OSError('Unexpected metadata restore link')
-        temp.unlink(missing_ok=True)
+        for ext in ('-journal', '-wal', '-shm', ''):
+            part = Path(str(temp) + ext)
+            if part.is_symlink():
+                raise OSError('Unexpected metadata restore link')
+            part.unlink(missing_ok=True)
         os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         try:
             with closing(self._connect(source)) as src, closing(self._connect(temp)) as dst:
                 src.backup(dst)
             if self._read(temp, None, True) != self._read(source, None, True):
                 raise DamagedCatalog(target.name)
-            suffix = '.' + uuid4().hex + '.damaged'
-            for ext in ('-journal', '-wal', '-shm', ''):
-                part = Path(str(target) + ext)
-                if part.exists():
-                    part.rename(Path(str(target) + suffix + ext))
+            self._isolate(target)
             os.replace(temp, target)
             logger.warning('Restored %s from its verified peer', target.name)
         except sqlite3.Error as exc:
@@ -96,7 +112,7 @@ class Catalog:
         finally:
             temp.unlink(missing_ok=True)
 
-    def verify(self):
+    def verify(self, *, startup=False):
         self._check_paths()
         copies = []
         damaged = False
@@ -109,7 +125,13 @@ class Catalog:
         first, second = copies
         if first is None and second is None:
             if damaged:
-                raise DamagedCatalog('No valid copy of ' + self.section)
+                if not startup:
+                    raise DamagedCatalog('No valid copy of ' + self.section)
+                # Only before starting workers. Never do this for a lock, I/O
+                # error, newer schema or conflicting but readable copies.
+                self._isolate(self.primary)
+                self._isolate(self.mirror)
+                logger.error('No valid %s catalog. Isolated damaged files. Restore from backup.', self.section)
             return None
         if first is None:
             self._restore(self.mirror, self.primary)
@@ -136,7 +158,7 @@ class Catalog:
     def write(self, documents, *, replace=False):
         self._check_paths()
         self.primary.parent.mkdir(mode=0o700, exist_ok=True)
-        if self.primary.exists() != self.mirror.exists():
+        if self.primary.exists() or self.mirror.exists():
             self.verify()
         encoded = []
         for name, value in documents.items():
