@@ -87,7 +87,8 @@ interface CompletedScan {
 
 interface UnifiedProgress {
   label: string;        // main status line ("Checking your shows... 120 / 658")
-  percent: number;      // 0–100 for the current phase
+  processed: number;
+  total: number;
   currentLabel: string; // sub-line ("Checking: <title>")
   groupsFound: number;
   groupsLabel: string;  // "collections found" | "franchises found"
@@ -1200,7 +1201,6 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private normalizeProgress(p: any): UnifiedProgress {
     const processed = p.processed || 0;
     const total = p.total || 0;
-    const percent = total ? (processed / total * 100) : 0;
 
     if (this.mediaType === 'tv') {
       const phase = p.phase || 'shows';
@@ -1211,7 +1211,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           : this.i18n.translate('recommended.checkingShows');
       return {
         label: `${phaseLabel}... ${processed} / ${total}`,
-        percent,
+        processed, total,
         currentLabel: phase === 'shows' ? (p.current_show || '') : '',
         groupsFound: p.franchises_found || 0,
         groupsLabel: this.i18n.translate(this.tvProvider === 'tmdb'
@@ -1222,7 +1222,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     return {
       label: `${this.i18n.translate('recommended.scanningMovies')}... ${processed} / ${total}`,
-      percent,
+      processed, total,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,
       groupsLabel: this.i18n.translate('recommended.collectionsFound'),

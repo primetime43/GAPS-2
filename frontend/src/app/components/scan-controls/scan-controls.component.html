@@ -41,14 +41,11 @@
         </div>
         <p *ngIf="scan.progress?.libraries?.length" class="scan-help">{{ scan.progress?.libraries?.join(', ') }}</p>
         <ng-container *ngIf="scan.progress?.status === 'scanning' && !scan.starting">
-          <div class="progress" role="progressbar"
-               [attr.aria-label]="'scanControls.progress' | translate:{ media: (scan.label | translate), phase: (phase(scan) | translate) }"
-               aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="scan.progress?.total ? percent(scan) : null">
-            <div class="progress-bar" [class.progress-bar-striped]="!scan.progress?.total"
-                 [style.width.%]="scan.progress?.total ? percent(scan) : 100"></div>
-          </div>
+          <app-scan-progress-bar #bar
+            [label]="'scanControls.progress' | translate:{ media: (scan.label | translate), phase: (phase(scan) | translate) }"
+            [processed]="scan.progress?.processed" [total]="scan.progress?.total" />
           <p class="scan-help mt-2" *ngIf="scan.progress?.total">
-            {{ scan.progress?.processed }} / {{ scan.progress?.total }} ({{ percent(scan) }}%)
+            {{ scan.progress?.processed }} / {{ scan.progress?.total }} ({{ bar.roundedPercent() }}%)
           </p>
           <p class="current-title">{{ scan.progress?.current_movie || scan.progress?.current_show }}</p>
         </ng-container>

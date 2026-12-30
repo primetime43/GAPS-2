@@ -557,7 +557,17 @@ for (const kind of ['movie', 'tv']) {
         c.select(profile.id);
         fixture.detectChanges();
         expect(results()).toBeNull();
-        expect(fixture.nativeElement.querySelector('.audio-scan-progress')).toBeTruthy();
+        const bar = fixture.nativeElement.querySelector('.audio-scan-progress [role="progressbar"]');
+        expect(bar.hasAttribute('aria-valuenow')).toBeFalse();
+        c.progress = {
+          trigger: 'manual', phase: 'library', library: 'Library', processed: 1, total: 2,
+          itemsProcessed: 1040, libraryItemsProcessed: 40, libraryItemsTotal: 100, cancelling: false,
+        };
+        fixture.detectChanges();
+        expect(bar.getAttribute('aria-valuenow')).toBe('40');
+        c.progress = { ...c.progress, phase: 'collections' };
+        fixture.detectChanges();
+        expect(bar.hasAttribute('aria-valuenow')).toBeFalse();
         expect(api.resultsPage).toHaveBeenCalledTimes(1);
         tick(500);
         fixture.detectChanges();

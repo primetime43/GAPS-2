@@ -18,6 +18,7 @@ import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
+import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import {
@@ -36,7 +37,8 @@ interface EpisodeTableShow extends IncompleteShow {
   host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-tv-completeness',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, DiscoveryHeaderComponent,
+    MissingTabsComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, TranslatePipe, ScanProgressBarComponent],
   templateUrl: './tv-completeness.component.html',
   styleUrl: './tv-completeness.component.scss',
 })

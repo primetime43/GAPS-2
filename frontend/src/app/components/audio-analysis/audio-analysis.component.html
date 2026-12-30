@@ -247,9 +247,9 @@
                 }
               </p>
             }
-            <progress class="w-100" [attr.max]="scan.libraryItemsTotal || null"
-                      [attr.value]="scan.phase === 'library' && scan.libraryItemsTotal ? scan.libraryItemsProcessed : null"
-                      [attr.aria-label]="'audio.itemsScanned' | translate"></progress>
+            <app-scan-progress-bar [label]="'audio.itemsScanned' | translate"
+              [processed]="scan.libraryItemsProcessed"
+              [total]="scan.phase === 'library' ? scan.libraryItemsTotal : null" />
           </div>
           <button type="button" class="btn btn-outline-light btn-sm" [disabled]="busy || scan.cancelling"
                   (click)="cancelScan()">{{ 'audio.cancelScan' | translate }}</button>

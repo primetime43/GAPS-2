@@ -225,9 +225,8 @@
             <span>{{ scanProgress.label }}</span>
             <span>{{ scanProgress.groupsFound }} {{ scanProgress.groupsLabel }}</span>
           </div>
-          <div class="progress-bar-track">
-            <div class="progress-bar-fill" [style.width.%]="scanProgress.percent"></div>
-          </div>
+          <app-scan-progress-bar [label]="scanProgress.label"
+            [processed]="scanProgress.processed" [total]="scanProgress.total" />
           <p class="text-muted mt-2 current-movie" *ngIf="scanProgress.currentLabel">
             {{ 'recommended.checkingTitle' | translate }} {{ scanProgress.currentLabel }}
           </p>

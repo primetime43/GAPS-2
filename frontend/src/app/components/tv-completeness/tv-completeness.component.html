@@ -39,11 +39,8 @@
       </div>
       @if (scanning && status?.progress; as progress) {
         <div class="scan-progress mt-3" aria-live="polite">
-          <div class="progress" role="progressbar" [attr.aria-label]="'tvCompleteness.scanProgress' | translate" aria-valuemin="0" aria-valuemax="100"
-            [attr.aria-valuenow]="progress.total ? (progress.processed / progress.total * 100 | number:'1.0-0') : null">
-            <div class="progress-bar" [class.progress-bar-striped]="!progress.total"
-              [style.width.%]="progress.total ? progress.processed / progress.total * 100 : 100"></div>
-          </div>
+          <app-scan-progress-bar [label]="'tvCompleteness.scanProgress' | translate"
+            [processed]="progress.processed" [total]="progress.total" />
           <p class="text-muted small mt-2 mb-0">
             @if (progress.total) {
               {{ progress.processed | number }} / {{ progress.total | number }} {{ 'tvCompleteness.showsChecked' | translate }}

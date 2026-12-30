@@ -1,6 +1,7 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent } from '../result-pagination/card-loader.component';
+import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
@@ -110,7 +111,7 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent,
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, ScanProgressBarComponent,
         HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
@@ -2484,7 +2485,8 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     tick();
     expect(component.loadingGaps).toBeTrue();
-    expect(component.scanProgress?.percent).toBe(50);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50');
     expect(recommendationService.startScan).not.toHaveBeenCalled();
     expect(recommendationService.cancelScan).not.toHaveBeenCalled();
     fixture.destroy();
