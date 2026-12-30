@@ -166,6 +166,96 @@ class EpisodeStorageTests(unittest.TestCase):
         self.assertEqual(reopened.status(scope)['result']['libraries'], ['second'])
         self.assertFalse(path.exists())
 
+    def test_stop_during_inventory_preserves_saved_sqlite_and_only_targets_the_observed_run(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['previous'])[1])
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.register_blueprint(tv_completeness_bp, url_prefix='/episodes')
+        client = app.test_client()
+        cancel = '/episodes/scan/cancel?source=jellyfin'
+        self.assertEqual(client.post(cancel, json={}).status_code, 400)
+        self.assertEqual(client.post(cancel, json={'runId': 'stale'}).status_code, 409)
+        started, release = threading.Event(), threading.Event()
+
+        workers = []
+
+        def page(library, *, sink):
+            workers.append(threading.current_thread())
+            started.set()
+            self.assertTrue(release.wait(10))
+            sink.items([])
+            self.fail('unexpected next page')
+
+        media.get_library_episodes.side_effect = page
+        with patch('app.services.tv_completeness.orphans.publish') as publish:
+            self.assertEqual(client.post('/episodes/scan?source=jellyfin', json={'libraries': ['A']}).status_code, 202)
+            try:
+                self.assertTrue(started.wait(10))
+                progress = client.get('/episodes?source=jellyfin&paged=true&monitor=true').json
+                token = progress['runId']
+                self.assertEqual(client.post(cancel, json={'runId': 'old'}).status_code, 409)
+                self.assertFalse(self.service.cancel('other', token))
+                self.assertEqual(client.post(cancel, json={'runId': token}).status_code, 202)
+                self.assertTrue(self.service.manual_progress(scope)['cancelling'])
+            finally:
+                release.set()
+                for worker in workers:
+                    worker.join(10)
+                    self.assertFalse(worker.is_alive())
+            publish.assert_not_called()
+        status = self.service.status(scope)
+        self.assertFalse(status['scanning'])
+        self.assertIsNone(status['error'])
+        self.assertEqual(status['cancelledRunId'], token)
+        self.assertEqual(status['result']['libraries'], ['previous'])
+        self.assertEqual(client.post(cancel, json={'runId': token}).status_code, 409)
+        media.get_library_episodes.side_effect = None
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['new'])[1])
+        self.assertNotIn('cancelledRunId', self.service.status(scope))
+
+    def test_cancel_scheduled_between_seasons_skips_email_and_publication(self):
+        media, active, scope = self.media('B')
+        self.tmdb.get_tv_scan_metadata.return_value['seasons'] = [1, 2, 3]
+
+        def season(key, number):
+            self.assertTrue(self.service.cancel(scope, self.service.status(scope)['runId']))
+            return []
+
+        self.tmdb.get_tv_season_episodes.side_effect = season
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.notification_service = Mock()
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = app
+        with patch.object(scheduler, '_record_last_run') as record:
+            scheduler._run_episode_scan(['TV'], 'jellyfin')
+        self.tmdb.get_tv_season_episodes.assert_called_once_with(42, 1)
+        self.assertEqual(record.call_args.kwargs['status'], 'skipped')
+        app.notification_service.email_tv_completeness.assert_not_called()
+        self.assertIsNone(self.service.status(scope)['result'])
+
+    def test_late_cancel_cannot_publish_or_clear_exclusions(self):
+        media, active, scope = self.media('C')
+        with patch('app.services.tv_completeness.threading.Thread') as thread:
+            self.service.start('jellyfin', media, active, ['TV'])
+        job = thread.call_args.kwargs
+        token = self.service.manual_progress(scope)['runId']
+
+        def switch():
+            self.assertTrue(self.service.cancel(scope, token))
+            return active
+
+        media.get_active_server.side_effect = switch
+        with patch.object(self.service, '_scan', return_value={'_absent': {'42'}}), \
+                patch.object(config_store, 'put') as put, patch('app.services.tv_completeness.orphans.publish') as publish:
+            job['target'](*job['args'])
+            publish.assert_not_called()
+            put.assert_not_called()
+        self.assertEqual(self.service.status(scope)['cancelledRunId'], token)
+
     def test_streamed_exclusions_are_reversible_after_restart(self):
         media, active, scope = self.media('A')
         self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])

@@ -1,5 +1,6 @@
 import logging
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -120,13 +121,29 @@ def _exclusion_details(result, exclusions):
     return details
 
 
+class _Cancelled(Exception):
+    pass
+
+
+class _EpisodeRun:
+    def __init__(self, manual):
+        self.id = uuid.uuid4().hex
+        self.manual = manual
+        self.stop = threading.Event()
+        self.finishing = False
+
+    def check(self):
+        if self.stop.is_set():
+            raise _Cancelled()
+
+
 class TvCompletenessService:
     def __init__(self, tmdb):
         self._tmdb = tmdb
         self._lock = threading.Lock()
         self.pages = episode_pages.Pages()
-        self._running = set()
-        self._manual = set()
+        self._running = {}
+        self._cancelled = {}
         self._errors = {}
         self._progress = {}
 
@@ -136,9 +153,8 @@ class TvCompletenessService:
         with self._lock:
             if scope in self._running:
                 raise CompletenessError('An episode scan is already running for this server.')
-            self._running.add(scope)
-            if manual:
-                self._manual.add(scope)
+            self._running[scope] = _EpisodeRun(manual)
+            self._cancelled.pop(scope, None)
             self._errors.pop(scope, None)
             self._progress[scope] = {'processed': 0, 'total': 0, 'currentShow': ''}
 
@@ -151,32 +167,50 @@ class TvCompletenessService:
             worker.start()
         except RuntimeError:
             with self._lock:
-                self._running.discard(scope)
-                self._manual.discard(scope)
+                self._running.pop(scope, None)
             raise
 
     def run_scheduled(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
         self._begin(scope)
-        return self._run(source, scope, media, active, libraries)
+        result, error = self._run(source, scope, media, active, libraries)
+        if result is None and error is None:
+            # The scheduler records a skipped run and sends no success notification.
+            raise CompletenessError('Episode scan cancelled.')
+        return result, error
+
+    def cancel(self, scope, run_id):
+        # A delayed request from another tab must never stop a subsequent scan.
+        with self._lock:
+            run = self._running.get(scope)
+            if not run or run.id != run_id or run.finishing:
+                return False
+            run.stop.set()
+            return True
+
+    def _status_locked(self, scope):
+        run = self._running.get(scope)
+        status = dict(scanning=bool(run), error=self._errors.get(scope),
+                      progress=self._progress.get(scope))
+        if run:
+            status.update(runId=run.id, cancelling=run.stop.is_set())
+        elif scope in self._cancelled:
+            status['cancelledRunId'] = self._cancelled[scope]
+        return status
 
     def manual_progress(self, scope):
         # A manual scan replaces the page with progress. Don't load saved
         # results, indexes or exclusions just to poll the running job.
         with self._lock:
-            if scope in self._manual:
-                return dict(scanning=True, manual=True, progress=dict(self._progress[scope]),
-                            result=None, exclusions=[], error=None)
+            run = self._running.get(scope)
+            if run and run.manual:
+                return dict(self._status_locked(scope), manual=True, result=None, exclusions=[])
 
     def snapshot(self, scope):
         with self._lock:
             exclusions = config_store.episode_rules(scope)
             result = _saved(scope)
-            status = {
-                'scanning': scope in self._running,
-                'error': self._errors.get(scope),
-                'progress': self._progress.get(scope),
-            }
+            status = self._status_locked(scope)
         return status, result, exclusions
 
     def status(self, scope):
@@ -214,21 +248,33 @@ class TvCompletenessService:
         return self.status(scope) if expected is None else None
 
     def _run(self, source, scope, media, active, libraries):
+        run = self._running[scope]
         try:
+            run.check()
             observation = orphans.begin('episodes/' + scope)
             result = self._scan(scope, media, active, libraries)
+            run.check()
             missing = result.pop('_absent', None)
             current = media.get_active_server()
             if not current or server_scope(source, current, media) != scope:
                 raise CompletenessError('The active media server changed during the scan.')
             with self._lock:
+                # The final cancellation check and publication share the same lock.
+                run.check()
+                run.finishing = True
                 exclusions = config_store.episode_rules(scope)
                 visible = visible_results(result, exclusions)
                 config_store.put(f'{RESULTS_KEY}_{scope}', result)
                 if observation and missing is not None:
                     orphans.publish(observation, result['completedAt'], libraries, missing)
                 return visible, None
+        except _Cancelled:
+            return None, None
         except Exception as error:
+            with self._lock:
+                if run.stop.is_set():
+                    return None, None
+                run.finishing = True
             # HTTP exception messages can include upstream URLs with credentials.
             message = str(error) if isinstance(error, CompletenessError) else 'Could not finish the episode scan. Check the media server and TMDB connections.'
             logger.warning('TV completeness scan failed (%s)', type(error).__name__)
@@ -237,22 +283,29 @@ class TvCompletenessService:
             return None, message
         finally:
             with self._lock:
-                self._running.discard(scope)
-                self._manual.discard(scope)
+                self._running.pop(scope, None)
+                if run.stop.is_set():
+                    self._cancelled[scope] = run.id
+                    self._progress.pop(scope, None)
 
     def _scan(self, scope, media, active, libraries):
         with closing(movie_store.workspace()) as db:
-            catalog = episode_store.Catalog(db)
+            check = self._running[scope].check
+            catalog = episode_store.Catalog(db, check=check)
             for library in libraries:
+                check()
                 inventory, error = media.get_show_inventory(library, refresh=True, cache_result=False)
+                check()
                 if error:
                     raise CompletenessError(f'Could not load shows in "{library}".')
                 _, error = media.get_library_episodes(library, sink=catalog)
+                check()
                 if error:
                     raise CompletenessError(f'Could not load episodes in "{library}".')
                 catalog.library(library, inventory['shows'], self._tmdb.resolve_tv_tmdb_id)
                 del inventory
             result = self._compare(scope, catalog, media, active, libraries)
+            check()
             rules = config_store.episode_rules(scope)
             if rules and not result['uncheckedCount'] and config_store.exclusion_token():
                 previous = {library['title'] for library in active.get('libraries', [])
@@ -264,6 +317,7 @@ class TvCompletenessService:
             return result
 
     def _compare(self, scope, catalog, media, active, libraries):
+        check = self._running[scope].check
         db = catalog.db
         today = date.today()
         total = db.execute('SELECT count(*) FROM titles').fetchone()[0]
@@ -274,10 +328,13 @@ class TvCompletenessService:
         with ThreadPoolExecutor(max_workers=5) as pool:
             # Keep provider concurrency but never queue the complete library.
             for keys in movie_store.batches(catalog.ids(), 16):
-                responses = list(pool.map(lambda key: self._aired_catalog(key, today), keys))
+                check()
+                responses = list(pool.map(lambda key: self._aired_catalog(key, today, check), keys))
+                check()
                 editions, ownership = catalog.page(keys)
                 with db:
                     for key, (metadata, failure, season) in zip(keys, responses):
+                        check()
                         processed += 1
                         records = editions[key]
                         name = records[0][1]
@@ -332,7 +389,8 @@ class TvCompletenessService:
             'shows': catalog.ordered(),
         }
 
-    def _aired_catalog(self, tmdb_id, today):
+    def _aired_catalog(self, tmdb_id, today, check):
+        check()
         season = None
         try:
             metadata = self._tmdb.get_tv_scan_metadata(tmdb_id)
@@ -340,6 +398,7 @@ class TvCompletenessService:
                 return None, TmdbEpisodeMetadataError('HTTP 404', 404), None
             seasons = {}
             for season in metadata['seasons']:
+                check()
                 episodes = self._tmdb.get_tv_season_episodes(tmdb_id, season)
                 seasons[season] = list(aired_episodes(episodes, today))
         except TmdbEpisodeMetadataError as error:

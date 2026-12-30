@@ -37,7 +37,8 @@ class Ownership:
 
 
 class Catalog:
-    def __init__(self, db):
+    def __init__(self, db, *, check=lambda: None):
+        self.check = check
         self.db = db
         db.executescript("""
             CREATE TABLE seen (id TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -63,6 +64,7 @@ class Catalog:
         self.pending_bytes = 0
 
     def items(self, page):
+        self.check()
         ids, ranges = [], []
         for item in page:
             if item.get('Id') is not None:
@@ -91,6 +93,7 @@ class Catalog:
         cached = self.db.execute('SELECT tmdb FROM resolved WHERE imdb=?', (imdb,)).fetchone()
         if cached:
             return cached[0]
+        self.check()
         key, _ = lookup(imdb_id=imdb)
         with self.db:
             self.db.execute('INSERT INTO resolved VALUES (?,?)', (imdb, key))
@@ -102,6 +105,7 @@ class Catalog:
     def library(self, name, shows, lookup):
         db = self.db
         for page in movie_store.batches(shows):
+            self.check()
             keys = [self.resolve(show, lookup) for show in page]
             seeds = []
             with db:

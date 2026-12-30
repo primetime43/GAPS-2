@@ -107,6 +107,17 @@ def start_scan():
     return jsonify(scanning=True), 202
 
 
+@tv_completeness_bp.post('/scan/cancel')
+def cancel_scan():
+    source, media, active = _connection()
+    body = request.get_json(silent=True)
+    run_id = body.get('runId') if isinstance(body, dict) else None
+    if not isinstance(run_id, str) or not run_id:
+        return jsonify(error='An episode scan ID is required.'), 400
+    accepted = current_app.tv_completeness_service.cancel(server_scope(source, active, media), run_id)
+    return jsonify(cancelled=accepted), 202 if accepted else 409
+
+
 @tv_completeness_bp.post('/orphans')
 def remove_orphans():
     source, media, active = _connection()
