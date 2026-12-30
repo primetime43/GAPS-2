@@ -1,4 +1,4 @@
-import { fakeAsync, flushMicrotasks, TestBed } from '@angular/core/testing';
+import { fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
@@ -523,6 +523,56 @@ describe('Audio Languages TV results', () => {
 
 for (const kind of ['movie', 'tv']) {
   describe('Audio ' + kind + ' server pages', () => {
+    it('suspends manual results even after reopening, then restores the saved page on cancellation', fakeAsync(() => {
+      const profile = { id: 'manual', name: 'Manual', kind, libraries: ['Library'], schedule: null,
+        minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };
+      const saved = { profile, snapshotId: 'old', result: { settings: profile, rows: [], completedAt: '2026-01-01T00:00:00Z' } };
+      const progress = { trigger: 'manual', phase: 'queued', total: 1, processed: 0 };
+      const api = {
+        profiles: () => of({ profiles: [profile], languages: [] }),
+        status: jasmine.createSpy().and.returnValues(of(saved), of({ ...saved, progress }), of(saved),
+          of({ ...saved, progress: { ...progress, trigger: 'scheduled' } })),
+        scan: () => of({}),
+        progress: () => of({ progress: null, lastRun: { status: 'cancelled' } }),
+        resultsPage: jasmine.createSpy().and.returnValue(of({ groups: [], codes: [], page: 1, total: 0 })),
+      };
+      TestBed.configureTestingModule({
+        imports: [AudioAnalysisComponent],
+        providers: [
+          provideRouter([]),
+          { provide: ActiveServerService, useValue: { getActive: () => of({ source: 'plex', server: 'Manual', libraries: [] }) } },
+          { provide: AudioAnalysisService, useValue: api },
+          { provide: PreferencesService, useValue: { load: () => of({ defaultLibrary: '' }) } },
+        ],
+      });
+      const fixture = TestBed.createComponent(AudioAnalysisComponent);
+      const c = fixture.componentInstance;
+      const results = () => fixture.nativeElement.querySelector('.has-audio-results');
+      try {
+        fixture.detectChanges();
+        expect(results()).toBeTruthy();
+        c.runSavedScan();
+        fixture.detectChanges();
+        expect(results()).toBeNull();
+        c.select(profile.id);
+        fixture.detectChanges();
+        expect(results()).toBeNull();
+        expect(fixture.nativeElement.querySelector('.audio-scan-progress')).toBeTruthy();
+        expect(api.resultsPage).toHaveBeenCalledTimes(1);
+        tick(500);
+        fixture.detectChanges();
+        expect(results()).toBeTruthy();
+        expect(api.resultsPage).toHaveBeenCalledTimes(2);
+        c.select(profile.id);
+        fixture.detectChanges();
+        expect(results()).toBeTruthy();
+        expect(api.resultsPage).toHaveBeenCalledTimes(3);
+      } finally {
+        fixture.destroy();
+        localStorage.removeItem('gaps2.audio-profile.["plex","Manual"]');
+      }
+    }));
+
     it('uses the latest view and fresh snapshot after an exclusion or cleanup, including failed writes', () => {
       const profile = { id: 'pending', name: 'Pending', kind, libraries: ['Library'], schedule: null,
         minimum: 1, multilingual: false, required: [], preferred: null, exclusions: {} };

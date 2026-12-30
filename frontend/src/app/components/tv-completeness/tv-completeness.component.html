@@ -64,7 +64,7 @@
   </div>
   <div *ngIf="error || status?.error" class="alert alert-danger mt-3" role="alert">{{ error || status?.error }}</div>
 
-  @if (status; as scanStatus) {
+  @if (!manualScan && status; as scanStatus) {
     @if (result || (window?.exclusionCount ?? scanStatus.exclusions.length)) {
       <section class="episode-results mt-4" aria-labelledby="episode-results-title" #resultsTop>
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">

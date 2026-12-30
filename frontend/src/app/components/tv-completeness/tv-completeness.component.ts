@@ -50,6 +50,7 @@ export class TvCompletenessComponent implements OnInit {
   status: CompletenessStatus | null = null;
   loading = true;
   scanning = false;
+  protected manualScan = false;
   saving = false;
   error = '';
   readonly i18n = inject(I18nService);
@@ -81,7 +82,7 @@ export class TvCompletenessComponent implements OnInit {
 
   private readPage(append = false, retry = false, typing = false): void {
     const previous = this.status?.window;
-    if (!this.server || !previous || this.saving || (append && this.loadingPage)) return;
+    if (!this.server || !previous || this.manualScan || this.saving || (append && this.loadingPage)) return;
     this.reading?.unsubscribe();
     const params = this.parameters(!retry);
     if (append) params['page'] = previous.page + 1;
@@ -566,11 +567,20 @@ export class TvCompletenessComponent implements OnInit {
     })).filter(row => row.episodes.length > 0).map(row => ({ ...row, count: row.episodes.length }));
   }
 
+  private suspendResults(): void {
+    this.manualScan = true;
+    this.reading?.unsubscribe();
+    this.batchReading?.unsubscribe();
+    this.details.unsubscribe();
+    this.details = new Subscription();
+  }
+
   scan(): void {
     if (!this.server || this.loading || this.scanning || this.saving || !this.selected.length) return;
     const server = this.server;
     this.error = '';
     this.scanning = true;
+    this.suspendResults();
     this.completeness.scan(server.source, [...this.selected]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => this.watchStatus(server),
       error: error => this.reportError(error),
@@ -653,7 +663,7 @@ export class TvCompletenessComponent implements OnInit {
     timer(0, 2000).pipe(
       exhaustMap(() => {
         const params = this.parameters(false);
-        return this.completeness.status(server.source, params).pipe(
+        return this.completeness.status(server.source, { ...params, monitor: true }).pipe(
           retry({ count: 1, delay: error => {
             if (error.status === 409) return timer(0);
             throw error;
@@ -665,6 +675,13 @@ export class TvCompletenessComponent implements OnInit {
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: ({ status, params }) => {
+        if (status.scanning && status.manual) {
+          if (!this.manualScan) this.suspendResults();
+          this.scanning = true;
+          this.status = status;
+          this.loading = false;
+          return;
+        }
         if (status.window && status.scanning && this.status?.window?.snapshotId === status.window.snapshotId) {
           this.scanning = true;
           this.status = { ...this.status, progress: status.progress, scanning: true };
@@ -693,6 +710,7 @@ export class TvCompletenessComponent implements OnInit {
     this.nextPage.state = 'idle';
     this.status = status;
     this.scanning = status.scanning;
+    this.manualScan = false;
     this.loading = false;
     this.saving = false;
     this.details.unsubscribe();
@@ -758,6 +776,7 @@ export class TvCompletenessComponent implements OnInit {
   private reportError(error: { error?: { error?: string } }): void {
     this.error = error.error?.error || 'Could not reach the episode scan service. Try again.';
     this.scanning = false;
+    this.manualScan = false;
     this.loading = false;
     this.saving = false;
   }

@@ -208,6 +208,9 @@ export class AudioAnalysisComponent {
   resultLanguages: AudioLanguage[] = [];
   display: AudioDisplay = 'table';
   progress: AudioProgress | null = null;
+  protected get manualScan(): boolean {
+    return this.progress?.trigger === 'manual';
+  }
   lastRun: AudioRun | null = null;
   readonly pageSize = 50;
   loading = true;
@@ -314,7 +317,7 @@ export class AudioAnalysisComponent {
   }
 
   protected loadPage(append = false, typing = false): void {
-    if (!this.server || !this.snapshotId || this.refreshingSnapshot || (append && this.inFlight)) return;
+    if (!this.server || !this.snapshotId || this.manualScan || this.refreshingSnapshot || (append && this.inFlight)) return;
     const view = this.view;
     if (!append) this.cancelPage();
     this.pageFailed = false;
@@ -718,9 +721,13 @@ export class AudioAnalysisComponent {
     this.error = '';
     this.api.scan(this.server.source, profile.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
+        if (this.id !== profile.id) return;
         this.busy = false;
         this.editing = false;
-        this.progress = { processed: 0, total: profile.libraries.length, library: '', itemsProcessed: 0,
+        this.statusRequest?.unsubscribe();
+        this.cancelPage();
+        this.clearScanResults();
+        this.progress = { trigger: 'manual', processed: 0, total: profile.libraries.length, library: '', itemsProcessed: 0,
           libraryItemsProcessed: 0, libraryItemsTotal: null, cancelling: false, phase: 'library' };
         this.watchProgress(profile.id, true);
       },
@@ -1046,6 +1053,18 @@ export class AudioAnalysisComponent {
     });
   }
 
+  private clearScanResults(): void {
+    this.snapshotId = undefined;
+    this.pendingCollection = null;
+    this.result = null;
+    for (const view of [this.scanView, this.excludedView]) {
+      view.total = 0;
+      view.results = this.emptyResults();
+      view.complete.clear();
+    }
+    this.firstPagePending = true;
+  }
+
   private receive(state: AudioStatus): void {
     this.cancelPage();
     if (this.snapshotId !== state.snapshotId) {
@@ -1066,6 +1085,7 @@ export class AudioAnalysisComponent {
     this.result = state.result;
     this.loading = false;
     this.profiles = this.profiles.map(profile => profile.id === state.profile.id ? state.profile : profile);
+    if (this.manualScan) return this.clearScanResults();
     for (const language of state.languageLabels ?? []) this.discoveredLanguages.set(language.code, language);
     const codes = new Set(state.result?.rows.flatMap(item => item.languages) ?? []);
     if (state.result) {
@@ -1086,8 +1106,10 @@ export class AudioAnalysisComponent {
     ).subscribe({
       next: state => {
         if (!state) return;
+        const wasManual = this.manualScan;
         this.progress = state.progress;
-        if (!!state.progress !== active || state.lastRun?.completedAt !== this.lastRun?.completedAt) {
+        if (wasManual && !this.manualScan) this.loading = true;
+        if (wasManual !== this.manualScan || !!state.progress !== active || state.lastRun?.completedAt !== this.lastRun?.completedAt) {
           this.polling?.unsubscribe();
           this.fetchStatus(id);
         }

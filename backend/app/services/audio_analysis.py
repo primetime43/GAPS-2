@@ -336,7 +336,7 @@ class AudioAnalysisService:
             return profile
 
     @retry_read
-    def status(self, scope, profile_id, summary=False, *, render_snapshot=None, paged=False):
+    def status(self, scope, profile_id, summary=False, *, render_snapshot=None, paged=False, monitor=False):
         with self._lock:
             profile = self._profile(self._profiles(), scope, profile_id)
             progress = self._running.get(profile_id)
@@ -348,6 +348,8 @@ class AudioAnalysisService:
                       # Publish the completion signal only after the writer is finished.
                       'lastRun': progress.get('previousRun') if summary and progress else profile.get('lastRun')}
             if not summary:
+                if monitor and paged and progress and progress.get('trigger') == 'manual':
+                    return dict(status, profile=self._public(profile), result=None)
                 if profile.get('snapshot'):
                     try:
                         with audio_store.read(profile) as (result, rows):
@@ -405,7 +407,7 @@ class AudioAnalysisService:
                 'startedAt': None, 'processed': 0,
                 'total': len(settings['libraries']), 'library': '', 'itemsProcessed': 0,
                 'libraryItemsProcessed': 0, 'libraryItemsTotal': None, 'cancelling': False,
-                'phase': 'queued', 'previousRun': profile.get('lastRun'),
+                'phase': 'queued', 'trigger': job[4], 'previousRun': profile.get('lastRun'),
             }
             self._errors.pop(profile_id, None)
             if self._worker_running:

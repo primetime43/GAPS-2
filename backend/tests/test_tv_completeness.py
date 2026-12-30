@@ -125,6 +125,7 @@ class EpisodeStorageTests(unittest.TestCase):
                 rendezvous.wait()
                 for media, active, scope in (first, second):
                     self.assertTrue(self.service.status(scope)['scanning'])
+                    self.assertIsNone(self.service.manual_progress(scope))
                     with self.assertRaises(CompletenessError):
                         self.service.start('jellyfin', media, active, ['TV'])
             finally:

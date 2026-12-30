@@ -66,6 +66,7 @@ export interface AudioItem extends AudioVersion {
 }
 
 export interface AudioProgress {
+  trigger?: 'manual' | 'scheduled';
   processed: number;
   total: number;
   library: string;
@@ -132,7 +133,7 @@ export class AudioAnalysisService {
   }
 
   status(source: MediaServerSource, id: string) {
-    return this.http.get<AudioStatus>(`${this.url}/${id}`, { params: { source, paged: true } });
+    return this.http.get<AudioStatus>(`${this.url}/${id}`, { params: { source, paged: true, monitor: true } });
   }
 
   cleanOrphans(source: MediaServerSource, id: string, version: string, search: string, snapshotId: string) {

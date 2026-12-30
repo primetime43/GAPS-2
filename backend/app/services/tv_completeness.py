@@ -126,22 +126,25 @@ class TvCompletenessService:
         self._lock = threading.Lock()
         self.pages = episode_pages.Pages()
         self._running = set()
+        self._manual = set()
         self._errors = {}
         self._progress = {}
 
-    def _begin(self, scope):
+    def _begin(self, scope, *, manual=False):
         if not self._tmdb.api_key:
             raise CompletenessError('Configure TMDB before scanning for missing episodes.')
         with self._lock:
             if scope in self._running:
                 raise CompletenessError('An episode scan is already running for this server.')
             self._running.add(scope)
+            if manual:
+                self._manual.add(scope)
             self._errors.pop(scope, None)
             self._progress[scope] = {'processed': 0, 'total': 0, 'currentShow': ''}
 
     def start(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
-        self._begin(scope)
+        self._begin(scope, manual=True)
         worker = threading.Thread(target=self._run, args=(source, scope, media, active, libraries),
                                   name='gaps-episodes', daemon=True)
         try:
@@ -149,12 +152,21 @@ class TvCompletenessService:
         except RuntimeError:
             with self._lock:
                 self._running.discard(scope)
+                self._manual.discard(scope)
             raise
 
     def run_scheduled(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
         self._begin(scope)
         return self._run(source, scope, media, active, libraries)
+
+    def manual_progress(self, scope):
+        # A manual scan replaces the page with progress. Don't load saved
+        # results, indexes or exclusions just to poll the running job.
+        with self._lock:
+            if scope in self._manual:
+                return dict(scanning=True, manual=True, progress=dict(self._progress[scope]),
+                            result=None, exclusions=[], error=None)
 
     def snapshot(self, scope):
         with self._lock:
@@ -226,6 +238,7 @@ class TvCompletenessService:
         finally:
             with self._lock:
                 self._running.discard(scope)
+                self._manual.discard(scope)
 
     def _scan(self, scope, media, active, libraries):
         with closing(movie_store.workspace()) as db:

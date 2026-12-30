@@ -118,7 +118,8 @@ def profile(profile_id):
         service.delete(scope, profile_id)
         return '', 204
     return service.status(scope, profile_id, request.args.get('summary') == 'true',
-                          render_snapshot=_snapshot_response, paged=request.args.get('paged') == 'true')
+                          render_snapshot=_snapshot_response, paged=request.args.get('paged') == 'true',
+                          monitor=request.args.get('monitor') == 'true')
 
 
 @audio_analysis_bp.post('/<profile_id>/movies', defaults={'tv': False})

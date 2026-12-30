@@ -79,6 +79,10 @@ def get_status():
     source, media, active = _connection()
     scope = server_scope(source, active, media)
     if request.args.get('paged') == 'true':
+        if request.args.get('monitor') == 'true':
+            progress = current_app.tv_completeness_service.manual_progress(scope)
+            if progress is not None:
+                return jsonify(progress)
         try:
             return _paged(scope, request.args)
         except episode_pages.Expired:

@@ -62,6 +62,7 @@ export interface EpisodeWindow {
 }
 
 export interface CompletenessStatus {
+  manual?: boolean;
   window?: EpisodeWindow;
   scanning: boolean;
   error: string | null;

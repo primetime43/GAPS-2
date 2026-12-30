@@ -387,6 +387,9 @@ class AudioProfileTests(TestCase):
             self.assertTrue(started.wait(1))
             self.assertEqual(self.client.post(f'{second_url}/scan').status_code, 202)
             self.assertEqual(self.client.get(second_url).json['progress']['phase'], 'queued')
+            monitored = self.client.get(second_url, query_string={'paged': 'true', 'monitor': 'true'}).json
+            self.assertEqual(monitored['progress']['trigger'], 'manual')
+            self.assertIsNone(monitored['result'])
             self.assertEqual(self.client.delete(f'{second_url}/scan').status_code, 202)
             self.assertEqual(self.client.get(second_url).json['lastRun']['status'], 'cancelled')
         finally:

@@ -258,9 +258,9 @@
     </section>
 
     @let previous = result;
-    @if (openingProfile) {
+    @if (openingProfile && !manualScan) {
       <app-result-loading />
-    } @else if (previous || exclusionEntries.length) {
+    } @else if (!manualScan && (previous || exclusionEntries.length)) {
       <section aria-labelledby="audio-results" #resultsTop [class.has-audio-results]="!!previous">
         <ng-template #resultTabs>
           <div class="btn-group btn-group-sm segmented-control" [class.mb-3]="!previous" role="group" [attr.aria-label]="'audio.lastResults' | translate">

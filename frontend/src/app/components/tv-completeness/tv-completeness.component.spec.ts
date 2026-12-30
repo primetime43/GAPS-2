@@ -637,7 +637,7 @@ describe('TV completeness', () => {
   }));
 
   it('polls a manual scan until the results are ready', fakeAsync(() => {
-    service.status.and.returnValues(of(status), of({ ...status, scanning: true }), of(status));
+    service.status.and.returnValues(of(status), of({ ...status, scanning: true, manual: true, result: null }), of(status));
     service.scan.and.returnValue(of({ scanning: true }));
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();
@@ -646,8 +646,13 @@ describe('TV completeness', () => {
     tick();
     expect(service.scan).toHaveBeenCalledOnceWith('jellyfin', ['TV']);
     expect(fixture.componentInstance.scanning).toBeTrue();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.episode-results')).toBeNull();
+    expect(service.status.calls.mostRecent().args[1]?.['monitor']).toBeTrue();
     tick(2000);
     expect(fixture.componentInstance.scanning).toBeFalse();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.episode-results')).toBeTruthy();
   }));
 
   it('keeps the visible gaps if saving an exclusion fails', fakeAsync(() => {
