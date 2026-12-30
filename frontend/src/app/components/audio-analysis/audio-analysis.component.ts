@@ -24,6 +24,7 @@ import {
 } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
+import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 
 type AudioSeason = AudioGroup['seasons'][number];
@@ -220,6 +221,9 @@ export class AudioAnalysisComponent {
   private scopes: AudioScopes = {};
   private childRequests = new Subscription();
   readonly fetching = new Set<AudioGroup | AudioSeason>();
+  protected readonly detailReads = new WeakMap<AudioGroup | AudioSeason, PageRead>();
+  protected readonly nextPage = new PageRead();
+  protected pageFailed = false;
   cleanup?: { total: number; version: string; automatic: boolean };
   protected inFlight = false;
 
@@ -289,6 +293,7 @@ export class AudioAnalysisComponent {
       this.beginSnapshotRefresh();
       this.fetchStatus(this.id);
     } else {
+      if (!child) this.pageFailed = true;
       this.error = error.error?.errorKey || 'audio.error.request';
     }
   }
@@ -297,6 +302,7 @@ export class AudioAnalysisComponent {
     if (!this.server || !this.snapshotId || this.refreshingSnapshot || (append && this.inFlight)) return;
     const view = this.view;
     if (!append) this.cancelPage();
+    this.pageFailed = false;
     this.inFlight = true;
     this.error = '';
     const grouped = this.grouped;
@@ -304,7 +310,9 @@ export class AudioAnalysisComponent {
     this.pageRequest = this.api.resultsPage<ReturnType<typeof audioResults> & {
       cleanup?: { total: number; version: string; automatic: boolean };
       page: number; total: number; unavailable: boolean; codes: string[]; scopes: AudioScopes;
-    }>(this.server.source, this.id, this.query(page)).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    }>(this.server.source, this.id, this.query(page)).pipe(
+      this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
       next: data => {
         this.inFlight = false;
         this.scopes = append ? { ...this.scopes, ...data.scopes } : data.scopes;
@@ -339,7 +347,7 @@ export class AudioAnalysisComponent {
   }
 
   moreSeasons(group: AudioGroup): boolean {
-    return !!this.snapshotId && !this.fetching.has(group)
+    return !!this.snapshotId
       && group.seasons.reduce((sum, s) => sum + (s.count ?? s.rows.length), 0) < (group.shown ?? 0);
   }
 
@@ -348,10 +356,12 @@ export class AudioAnalysisComponent {
     if (!this.server || !this.snapshotId || this.refreshingSnapshot || !this.grouped || this.fetching.has(target)) return;
     this.error = '';
     this.fetching.add(target);
+    const read = new PageRead();
+    this.detailReads.set(target, read);
     const cursor = season ? { season: season.number, offset: season.rows.length } : { offset: group.seasons.length };
     this.childRequests.add(this.api.resultsPage<{ rows: AudioItem[]; seasons: AudioSeason[]; scopes: AudioScopes }>(
       this.server.source, this.id, { ...this.query(), group: group.key, ...cursor },
-    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    ).pipe(read.track(), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: data => {
         Object.assign(this.scopes, data.scopes);
         this.fetching.delete(target);
@@ -368,18 +378,20 @@ export class AudioAnalysisComponent {
   needsChildren(group: AudioGroup): boolean {
     const total = this.completeCollections.has(group.key) ? group.count : group.shown ?? group.rows.length;
     return !!this.snapshotId && this.result?.settings.kind === 'movie'
-      && !this.fetching.has(group) && this.collectionItems(group).length < total;
+      && this.collectionItems(group).length < total;
   }
 
   moreChildren(group: AudioGroup): void {
-    if (!this.server || this.refreshingSnapshot || !this.needsChildren(group)) return;
+    if (!this.server || this.refreshingSnapshot || this.fetching.has(group) || !this.needsChildren(group)) return;
     this.error = '';
     const items = this.collectionItems(group);
     const complete = this.completeCollections.has(group.key);
     this.fetching.add(group);
+    const read = new PageRead();
+    this.detailReads.set(group, read);
     this.childRequests.add(this.api.resultsPage<{ rows: AudioItem[]; scopes: AudioScopes }>(this.server.source, this.id, {
       ...this.query(), group: group.key, complete, offset: items.length,
-    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    }).pipe(read.track(), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: data => {
         Object.assign(this.scopes, data.scopes);
         this.fetching.delete(group);
@@ -542,7 +554,7 @@ export class AudioAnalysisComponent {
   }
 
   get hasMoreCards(): boolean {
-    return !this.inFlight && this.view.cardLimit < this.totalGroups;
+    return (!this.inFlight || this.nextPage.state === 'loading') && this.view.cardLimit < this.totalGroups;
   }
 
   loadMoreCards(): void {

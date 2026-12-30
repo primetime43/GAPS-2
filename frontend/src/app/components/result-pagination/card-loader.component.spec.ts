@@ -1,7 +1,34 @@
 import { TestBed } from '@angular/core/testing';
+import { I18nService } from '../../services/i18n.service';
 import { CardLoaderComponent } from './card-loader.component';
 
 describe('CardLoaderComponent server pages', () => {
+  it('shows local progress, then an accurate failure and a manual action', () => {
+    TestBed.configureTestingModule({ imports: [CardLoaderComponent] });
+    const fixture = TestBed.createComponent(CardLoaderComponent);
+    spyOn(IntersectionObserver.prototype, 'observe');
+    const host: HTMLElement = fixture.nativeElement;
+    const more = jasmine.createSpy();
+    fixture.componentInstance.more.subscribe(more);
+    fixture.componentRef.setInput('state', 'loading');
+    fixture.detectChanges();
+    expect(host.querySelector('[role=status] .spinner-border')).not.toBeNull();
+    expect(host.querySelector('button')).toBeNull();
+    fixture.componentRef.setInput('state', 'failed');
+    fixture.detectChanges();
+    expect(host.textContent).toContain('Could not load more results.');
+    expect(host.textContent).not.toContain('3 attempts');
+    TestBed.inject(I18nService).use('fr');
+    fixture.componentRef.setInput('state', 'exhausted');
+    fixture.detectChanges();
+    expect(host.querySelector('.spinner-border')).toBeNull();
+    expect(host.textContent).toContain('Chargement impossible après 3 essais.');
+    expect(host.textContent).toContain('Afficher plus');
+    host.querySelector('button')!.click();
+    expect(more).toHaveBeenCalledTimes(1);
+    TestBed.inject(I18nService).use('en');
+  });
+
   function loader(page: number) {
     TestBed.configureTestingModule({ imports: [CardLoaderComponent] })
       .overrideComponent(CardLoaderComponent, { set: { template: '' } });

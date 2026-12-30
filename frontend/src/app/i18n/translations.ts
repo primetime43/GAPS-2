@@ -63,6 +63,8 @@ export const TRANSLATIONS: Record<string, Translation> = {
   'common.page': { en: 'Page', fr: 'Page' },
   'common.of': { en: 'of', fr: 'sur' },
   'common.showMore': { en: 'Show more', fr: 'Afficher plus' },
+  'common.moreFailed': { en: 'Could not load more results.', fr: 'Impossible de charger la suite.' },
+  'common.moreRetriesFailed': { en: 'Could not load more results after 3 attempts.', fr: 'Chargement impossible après 3 essais.' },
   'common.settingsLink': { en: 'Go to Settings', fr: 'Ouvrir les paramètres' },
   'common.noActiveServer': { en: 'No Active Server', fr: 'Aucun serveur actif' },
   'common.configureServerFirst': { en: 'Configure a media server first.', fr: 'Configurez d’abord un serveur multimédia.' },

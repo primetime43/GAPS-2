@@ -14,6 +14,7 @@ import { ScanLibrarySelectionService } from '../../services/scan-library-selecti
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
+import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
@@ -57,7 +58,8 @@ export class TvCompletenessComponent implements OnInit {
   private reading?: Subscription;
   private details = new Subscription();
   protected loadingPage = false;
-  private pageFailure = '';
+  protected pageFailure = '';
+  protected readonly nextPage = new PageRead();
 
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;
@@ -82,6 +84,7 @@ export class TvCompletenessComponent implements OnInit {
     this.loadingPage = true;
     const source = this.server.source;
     this.reading = this.completeness.status(source, params).pipe(
+      this.nextPage.track(append),
       // Keep the replacement request under the same cancellation and loading state.
       catchError(error => {
         if (error.status !== 409 || retry) return throwError(() => error);
@@ -672,6 +675,7 @@ export class TvCompletenessComponent implements OnInit {
   private applyStatus(status: CompletenessStatus): void {
     if (this.error === this.pageFailure) this.error = '';
     this.pageFailure = '';
+    this.nextPage.state = 'idle';
     this.status = status;
     this.scanning = status.scanning;
     this.loading = false;

@@ -2,6 +2,7 @@ import { confirmationMode } from '../../services/exclusion-confirmations';
 import { collectionName } from '../../i18n/collection-name';
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
+import { PageRead } from '../result-pagination/page-read-retry';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, finalize, map, exhaustMap, takeUntil } from 'rxjs/operators';
@@ -1933,6 +1934,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   protected moviePage = 0;
   protected fetchingMovies = false;
   protected moviePageFailure = '';
+  protected readonly nextPage = new PageRead();
   private refreshingMovie = false;
   private pendingMovie?: object;
 
@@ -1945,6 +1947,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private useMovie(snapshot?: MovieSnapshot, savedId = ''): void {
     this.movieRequest?.unsubscribe();
     this.moviePageFailure = '';
+    this.nextPage.state = 'idle';
     this.seriesOptionsLoaded = false;
     this.movie = snapshot?.snapshotId ? snapshot : undefined;
     this.savedMovieId = savedId;
@@ -1992,6 +1995,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.imdbRatings.error = '';
     }
     this.movieRequest = this.recommendationService.moviePage(query).pipe(
+      this.nextPage.track(append),
       takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
       finalize(() => {
         this.fetchingMovies = false;

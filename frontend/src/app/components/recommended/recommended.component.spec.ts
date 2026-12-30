@@ -9,7 +9,7 @@ import { RouterTestingModule } from '@angular/router/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
-import { of, Subject, throwError } from 'rxjs';
+import { defer, of, Subject, throwError } from 'rxjs';
 import { RecommendedComponent } from './recommended.component';
 import { ActiveServerService, ActiveServer, MediaServerSource } from '../../services/active-server.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -2013,18 +2013,30 @@ describe('RecommendedComponent', () => {
       jasmine.objectContaining({ seriesYear: '2000', seriesProvider: 'tvdb', options: false }));
   });
 
-  it('keeps the previous cards on a failed append and clears its alert on successful retry', () => {
+  it('waits for three failed reads before offering a manual retry on the same page', fakeAsync(() => {
     const page = (n: number) => ({
       page: n, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
       exclusionCount: 0, ratingHiddenCount: 0, groups: [],
     } as any);
-    recommendationService.moviePage.and.returnValues(of(page(1)), throwError(() => ({ status: 503 })), of(page(2)));
+    let attempts = 0;
+    const failure = defer(() => {
+      attempts++;
+      return throwError(() => ({ status: 503 }));
+    });
+    recommendationService.moviePage.and.returnValues(of(page(1)), failure, of(page(2)));
     component.resultView = 'cards';
     component.showImdbRatings = false;
     recommendationService.getGapsForMovie.and.returnValue(of({ snapshotId: 's', resultSize: 61, gaps: [] }));
     component.selectItem({ name: 'Movie', tmdbId: 3 } as any);
     component.loadMore();
+    tick(500);
+    component.loadMore();
+    expect(attempts).toBe(2);
+    expect(component.errorMessage).toBeFalsy();
+    tick(1000);
     expect(component.errorMessage).toBeTruthy();
+    tick(5000);
+    expect(attempts).toBe(3);
     expect(component.hasMoreToRender).toBeTrue();
     component.loadMore();
     expect(component.errorMessage).toBe('');
@@ -2034,7 +2046,7 @@ describe('RecommendedComponent', () => {
     for (const index of [1, 2]) {
       expect(calls.argsFor(index)[0]).toEqual(jasmine.objectContaining({ page: 2 }));
     }
-  });
+  }));
 
   it('discards late pages and keeps a split card stack together', () => {
     const late = new Subject<any>();

@@ -195,7 +195,7 @@
             (toggle)="orphansOnly = $event; page = 1" (clean)="cleanOrphans($event)"/>
         }
         @if (displayedShows; as shows) {
-          @if (loadingPage) { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
+          @if (loadingPage && nextPage.state !== 'loading') { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
           @if (shows.length) {
             <ng-template #pager let-bottom="bottom">
               <app-result-pagination [total]="showCount" [pageSize]="pageSize" [page]="page" [showSinglePage]="true" rangeLabel="pagination.shows"
@@ -381,7 +381,8 @@
             @if (display === 'table') {
               <div class="mt-3"><ng-container [ngTemplateOutlet]="pager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container></div>
             } @else if (window ? shows.length < showCount : cardLimit < shows.length) {
-              <app-card-loader (more)="loadMoreCards()"></app-card-loader>
+              <app-card-loader [automatic]="!pageFailure" [state]="nextPage.state"
+                               [class.invisible]="loadingPage && nextPage.state !== 'loading'" (more)="loadMoreCards()"></app-card-loader>
             }
           } @else if (!loadingPage && !error && !loading) {
             <p class="text-muted">{{ (showExclusions ? ((window?.exclusionCount ?? excludedShows.length) ? 'tvCompleteness.noMatchingExclusions' : 'tvCompleteness.noMonitoringExclusions') : result?.incompleteCount ? 'tvCompleteness.noIncompleteShowsMatchTheseFilters' : 'tvCompleteness.noIncompleteShowsFound') | translate }}</p>
