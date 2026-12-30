@@ -223,8 +223,8 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
                         if keys is None:
                             render(group, name, lambda: result['parts'], failures)
                         else:
-                            db.executemany('INSERT INTO parts VALUES (?,?,?)',
-                                           ((group, i, json.dumps(p)) for i, p in enumerate(result['parts'])))
+                            movie_store.insert_payloads(db, 'INSERT INTO parts',
+                                ((group, i, encode(p)) for i, p in enumerate(result['parts'])))
 
         if keys is not None:
             owned.update(m['tmdbId'] for m in movies if m.get('tmdbId'))
@@ -265,9 +265,9 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
         with db:
             if prior:
                 db.execute('CREATE INDEX group_name ON groups_found(name)')
-                db.executemany('INSERT OR IGNORE INTO previous VALUES (?,?)', (
+                movie_store.insert_batches(db, 'INSERT OR IGNORE INTO previous', (
                     (g['collectionName'], lib) for g in prior['gaps'] for lib in g.get('libraries') or ()
-                ))
+                ), 128)
                 fallback.update(_title_key(m) for m in movies if m.get('name') and not m.get('tmdbId')
                                 and service._movie_key(m) in keys)
 

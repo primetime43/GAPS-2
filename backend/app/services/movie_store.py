@@ -180,6 +180,23 @@ def insert_batches(db, statement, records, size):
                    tuple(chain.from_iterable(batch)))
 
 
+def insert_payloads(db, statement, records):
+    """Insert ordered rows ending in encoded JSON, even for very large collections."""
+    pending = []
+    size = 0
+    for row in records:
+        # A long synopsis must not turn a fixed row batch into a memory spike.
+        length = len(row[-1])
+        if pending and (len(pending) == 64 or size + length > 128 * 1024):
+            insert_batches(db, statement, pending, 64)
+            pending.clear()
+            size = 0
+        pending.append(row)
+        size += length
+    if pending:
+        insert_batches(db, statement, pending, 64)
+
+
 def workspace():
     # The request prepares inventory and hands it off to the worker. After
     # publication all users of the same workspace are readers.
@@ -249,7 +266,7 @@ class Rows(_Ordered):
         """Copy an ordered stream of single-column JSON rows without re-encoding."""
         rows = cls()
         with rows.db:
-            rows.db.executemany('INSERT INTO records(payload) VALUES (?)', records)
+            insert_payloads(rows.db, 'INSERT INTO records(payload)', records)
         rows.count = rows.db.total_changes
         return rows
 

@@ -115,8 +115,8 @@ class Results:
         self.encode = json.JSONEncoder(separators=(',', ':')).encode
 
     def add(self, source, gaps):
-        self.db.executemany('INSERT INTO results VALUES (?,?,?)',
-                            ((source, str(g.get('year', '')), self.encode(g)) for g in gaps))
+        movie_store.insert_payloads(self.db, 'INSERT INTO results',
+                                   ((source, str(g.get('year', '')), self.encode(g)) for g in gaps))
 
     def ordered(self):
         self.db.execute('CREATE INDEX result_order ON results(source,year)')

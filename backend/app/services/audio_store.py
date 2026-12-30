@@ -226,8 +226,9 @@ class LibraryIndex:
 
     def add(self, pairs):
         with self.db:
-            self.db.executemany('INSERT OR REPLACE INTO lookup VALUES (?,?)',
-                                ((key, json.dumps(value)) for key, value in pairs))
+            encode = json.JSONEncoder(separators=(',', ':')).encode
+            movie_store.insert_payloads(self.db, 'INSERT OR REPLACE INTO lookup',
+                                        ((key, encode(value)) for key, value in pairs))
 
     def page(self, keys):
         values = list(dict.fromkeys(str(key) for key in keys if key is not None))
