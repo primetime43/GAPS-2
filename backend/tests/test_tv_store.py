@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -20,6 +20,25 @@ from app.services.tvdb_service import TvdbService
 
 
 class SeriesStorageTests(TestCase):
+    def test_batch_ownership_by_id_and_title_preserves_duplicate_recommendations(self):
+        owned = movie_store.IdSet([1])
+        titles = movie_store.IdSet(['episode 2|2000'])
+        page = Future()
+        page.set_result([dict(tmdbId=i, name=f'Episode {i}', releaseDate='2000-01-02')
+                         for i in range(1, 505)])
+        ready = [(dict(name=name, libraries=[name]), page) for name in ('A', 'B')]
+        for show_existing in (False, True):
+            db = movie_store.workspace()
+            self.addCleanup(db.close)
+            results = tv_store.Results(db)
+            with patch.object(movie_store.IdSet, '__contains__', side_effect=AssertionError):
+                TmdbService._store_recommendations(results, ready, owned, titles, show_existing)
+            rows = list(results.ordered())
+            expected = range(1 if show_existing else 3, 505)
+            self.assertEqual([(r['libraries'], r['tmdbId'], r['owned']) for r in rows],
+                             [([name], i, i <= 2) for name in ('A', 'B') for i in expected])
+        self.assertNotIn('owned', page.result()[0])
+
     def test_batch_refresh_replaces_only_requested_parts_and_preserves_order(self):
         cache = MovieCache(self.root / 'movies.sqlite3', 'fr', 60)
         data = {i: dict(name=str(i), parts=[dict(id=i), dict(id=1000+i)]) for i in range(130)}

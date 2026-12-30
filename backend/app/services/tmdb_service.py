@@ -650,8 +650,14 @@ class TmdbService:
         """Keep cache hits off the network worker queue."""
         if not hasattr(self, '_movie_db'):
             return {}
-        hits = {}
-        for group in ids:
+        with self._cache_lock:
+            hits = {key: self._collection_cache[key] for key in ids if key in self._collection_cache}
+            missing = [key for key in ids if key not in hits]
+            small = self._movie_db.small_collections(missing)
+        if small is not None:
+            hits.update(small)
+            return hits
+        for group in missing:
             with self._cache_lock:
                 value = self._collection_cache.get(group) or self._movie_db.collection(group, paged=True)
             if value is not None:
@@ -1116,21 +1122,13 @@ class TmdbService:
                             db.execute('INSERT OR REPLACE INTO failures VALUES (?,?)', (source_id, f'{label}: {entries}'))
                         else:
                             checked += 1
-                            for entry in entries:
-                                year = (entry.get('releaseDate') or '')[:4]
-                                title = (entry.get('name') or '').strip().lower()
-                                entry['owned'] = entry['tmdbId'] in owned_tmdb_ids or f'{title}|{year}' in title_year
-                            results.add(source_name.casefold(), (
-                                {**entry, 'recommendationSource': source_name,
-                                 'franchiseName': '', 'libraries': source_libraries}
-                                for entry in entries if show_existing or not entry['owned']
-                            ))
                         self._tv_scan.update(
                             generation,
                             processed=processed,
                             current_show=source.get('name', ''),
                             franchises_found=checked,
                         )
+                    self._store_recommendations(results, ready, owned_tmdb_ids, title_year, show_existing)
 
         if not active():
             return TmdbGapScanResult()
@@ -1145,6 +1143,34 @@ class TmdbService:
         gaps = results.ordered()
         warning = gap_scan_warning('shows', checked, unchecked, gaps, problems, problem_count=unchecked)
         return TmdbGapScanResult(gaps=gaps, warning=warning, checked_count=checked, unchecked_count=unchecked)
+
+    @staticmethod
+    def _store_recommendations(results, ready, owned, titles, show_existing):
+        def candidates():
+            for source, future in ready:
+                entries = future.result()
+                if entries is None or isinstance(entries, TmdbMetadataError):
+                    continue
+                for entry in entries:
+                    year = (entry.get('releaseDate') or '')[:4]
+                    title = (entry.get('name') or '').strip().lower()
+                    yield source, entry, f'{title}|{year}'
+
+        # Preserve provider completion order, including repeated recommendations
+        # from different shows. Bound both ownership lookups and encoded writes.
+        def accepted():
+            for page in movie_store.batches(candidates()):
+                ids = (owned.matching(e['tmdbId'] for _, e, _ in page)
+                       if isinstance(owned, movie_store.IdSet) else owned)
+                matches = titles.matching(key for _, _, key in page)
+                for source, entry, key in page:
+                    present = entry['tmdbId'] in ids or key in matches
+                    if show_existing or not present:
+                        name = source.get('name') or ''
+                        yield name.casefold(), {**entry, 'owned': present, 'recommendationSource': name,
+                                                'franchiseName': '', 'libraries': source.get('libraries') or []}
+
+        results.add_many(accepted())
 
     @property
     def tv_scan_progress(self) -> dict:

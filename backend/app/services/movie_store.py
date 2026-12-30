@@ -16,6 +16,7 @@ from uuid import uuid4
 from app.services import history_blocks
 
 BATCH = 500
+COMPACT_ROW_BYTES = 2048
 _encode = json.JSONEncoder(separators=(',', ':')).encode
 logger = logging.getLogger(__name__)
 
@@ -292,9 +293,9 @@ class Rows(_Ordered):
     def _append_encoded(self, batch):
         with self.db:
             insert_batches(self.db, 'INSERT INTO records(payload)', batch, 100)
-        # Only private, contiguous records written by extend() qualify. Sorted
-        # views and large payloads keep the one-record-at-a-time reader.
-        self._compact = (self.count == 0 or self._compact) and all(len(row[0]) <= 2048 for row in batch)
+        # Only contiguous records with small, ASCII-escaped payloads qualify.
+        self._compact = (self.count == 0 or self._compact) and all(
+            len(row[0]) <= COMPACT_ROW_BYTES for row in batch)
         self.count += len(batch)
 
     @classmethod

@@ -20,6 +20,9 @@ class _Output:
 
     def __init__(self):
         self.rows = movie_store.Rows()
+        # The ordered positions below are dense. Allow the same bounded
+        # JSON reads as ordinary Rows when every encoded payload fits.
+        self.rows._compact = True
         self.rows.db.executescript("""
             ALTER TABLE records RENAME TO payloads;
             ATTACH DATABASE '' AS ordering;
@@ -31,6 +34,8 @@ class _Output:
 
     def add(self, gap):
         payload = movie_store._encode(gap)
+        if len(payload) > movie_store.COMPACT_ROW_BYTES:
+            self.rows._compact = False
         self.rows.count += 1
         self.pending.append((self.rows.count, gap['collectionName'], gap['year'], gap['tmdbId'], payload))
         self.size += len(payload)
@@ -147,16 +152,21 @@ def find(service, api_key, movies, owned, show_existing, generation, prior, work
                     if outcome is None:
                         continue
                     mid, group, error = outcome
+                    processed += 1
                     if mid:
                         ids.append(mid)
                     elif movie.get('name'):
                         titles.append(_title_key(movie))
-                    rows.append((i, mid, group, encode(movie.get('libraries') or []), label(movie, mid), error))
+                    # Successful standalone movies have no collection to render
+                    # or report. Keep ownership and progress without writing a
+                    # redundant row and index entry to the scan workspace.
+                    if group is not None or error is not None:
+                        rows.append((i, mid, group, encode(movie.get('libraries') or []), label(movie, mid), error))
                 owned.update(ids)
                 fallback.update(titles)
-                with db:
-                    movie_store.insert_batches(db, 'INSERT INTO resolved', rows, 128)
-                processed += len(rows)
+                if rows:
+                    with db:
+                        movie_store.insert_batches(db, 'INSERT INTO resolved', rows, 128)
                 service._scan.update(generation, processed=processed, current_movie=batch[-1][1].get('name', ''))
             total = db.execute('SELECT count(DISTINCT group_id) FROM resolved').fetchone()[0]
             service._scan.update(generation, collections_found=total)

@@ -75,6 +75,38 @@ class MovieCache:
             self.disable()
             return {}
 
+    def small_collections(self, ids):
+        """One bounded lookup per scan batch. None requests the paged path."""
+        if not self.db or not ids:
+            return {}
+        marks = ','.join('?' for _ in ids)
+        try:
+            rows = self.db.execute(f"""
+                SELECT g.id,CASE WHEN length(CAST(g.name AS BLOB))<=1024 THEN g.name END,p.pos,
+                       CASE WHEN length(CAST(p.payload AS BLOB))<=2048 THEN p.payload END
+                FROM groups_cache g LEFT JOIN parts p ON p.group_id=g.id
+                WHERE g.id IN ({marks}) AND g.at>=?
+                ORDER BY g.id,p.pos LIMIT ?
+            """, (*ids, time.time() - self.ttl, movie_store.BATCH + 1)).fetchall()
+            if len(rows) > movie_store.BATCH:
+                return None
+            groups = {}
+            for key, name, pos, payload in rows:
+                if name is None:
+                    return None
+                if key not in groups:
+                    groups[key] = dict(name=name, parts=[])
+                if pos is not None:
+                    if payload is None:
+                        return None
+                    groups[key]['parts'].append(payload)
+            for group in groups.values():
+                group['parts'] = json.loads('[' + ','.join(group['parts']) + ']')
+            return groups
+        except (sqlite3.Error, ValueError):
+            self.disable()
+            return {}
+
     def collection(self, key, *, paged=False):
         if self.db:
             try:

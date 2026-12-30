@@ -15,6 +15,46 @@ from app.services.tmdb_service import TmdbService
 
 
 class MovieStoreTests(TestCase):
+    def test_batch_read_order_survives_sorted_view_and_large_payload_fallback(self):
+        for size in (10, 3000):
+            output = movie_scan._Output()
+            for i in reversed(range(260)):
+                output.add(dict(tmdbId=i, year='2000', collectionName='Saga',
+                                name='é' * size if i == 42 else 'name'))
+            rows = output.ordered()
+            self.addCleanup(rows.db.close)
+            self.assertEqual(rows._compact, size == 10)
+            self.assertEqual([r['tmdbId'] for r in rows], list(range(260)))
+            self.assertEqual(list(rows)[42]['name'], 'é' * size)
+
+    def test_batch_collection_lookup_preserves_empty_partial_and_large_results(self):
+        service = TmdbService('http://lab.invalid', 'image')
+        self.addCleanup(service._session.close)
+        cache = service._movie_db
+        self.addCleanup(cache.db.close)
+        groups = {1: dict(name='Empty', parts=[]),
+                  2: dict(name='Small', parts=[dict(id=12), dict(id=11)]),
+                  3: dict(name='Long', parts=[dict(id=13, overview='x' * 9000)])}
+        cache.save({}, groups, {}, {})
+        with patch.object(cache, 'collection', side_effect=AssertionError):
+            self.assertEqual(service._scan_collections([2, 1, 4]), {1: groups[1], 2: groups[2]})
+        self.assertEqual(service._scan_collections([3, 2, 1]), groups)
+
+    def test_no_collection_preserves_ownership_without_temporary_result_rows(self):
+        service = TmdbService('http://lab.invalid', 'image')
+        self.addCleanup(service._session.close)
+        self.addCleanup(service._movie_db.db.close)
+        movies = [dict(tmdbId=i, libraries=['A']) for i in range(1, 600)]
+        service._movie_db.save({m['tmdbId']: None for m in movies}, {}, {}, {})
+        owned = movie_store.IdSet()
+        with patch.object(service, '_get_collection_id', side_effect=AssertionError), \
+                patch.object(movie_store, 'insert_batches', wraps=movie_store.insert_batches) as writes:
+            result = service.find_collection_gaps('fake', movies, owned)
+        self.assertEqual(result.checked_count, len(movies))
+        self.assertEqual(len(owned), len(movies))
+        self.assertEqual(list(result.gaps), [])
+        self.assertNotIn('INSERT INTO resolved', [call.args[1] for call in writes.call_args_list])
+
     def test_encoded_stream_preserves_order_across_size_and_row_boundaries(self):
         items = [*range(64), {'text': 'É' * 150000}, None, *range(129)]
         rows = movie_store.Rows.from_encoded((json.dumps(item),) for item in items)
