@@ -126,16 +126,18 @@ class Projection:
                 db.executescript("""
                     CREATE INDEX by_movie ON member(pos);
                     CREATE INDEX by_collection ON member(key,pos);
-                    UPDATE movie SET standalone=0 WHERE pos IN (SELECT pos FROM member);
                 """)
-            codes = set()
-            for row in db.execute('SELECT DISTINCT langs FROM movie'):
-                codes.update(filter(None, row[0].split(',')))
+            hints = meta.get('_projection', {})
+            codes = set(hints.get('available', ()))
+            if 'available' not in hints:
+                for row in db.execute('SELECT DISTINCT langs FROM movie'):
+                    codes.update(filter(None, row[0].split(',')))
             fields = ('title', 'library', 'series_title') if meta['settings']['kind'] == 'tv' else ('title', 'library')
             self.simple_fields = set()
             for name in fields:
-                if name == 'title' and 'simple' in meta.get('_projection', {}):
-                    if meta['_projection']['simple']:
+                hint = 'simple' if name == 'title' else name
+                if hint in hints:
+                    if hints[hint]:
                         self.simple_fields.add(name)
                     continue
                 # Libraries and series names repeat for every episode.
@@ -207,7 +209,8 @@ class Projection:
                           ELSE json_array('',c.key) END gid
               FROM movie m LEFT JOIN eligible e USING(pos)
               LEFT JOIN member c ON :grouped AND c.pos=m.pos
-              WHERE (e.pos IS NOT NULL)=:hidden AND (NOT :standalone OR m.standalone)
+              WHERE (e.pos IS NOT NULL)=:hidden
+                AND (NOT :standalone OR NOT EXISTS (SELECT 1 FROM member WHERE pos=m.pos))
                 AND (NOT :grouped OR c.key IS NOT NULL OR :warning)
                 AND (NOT :hidden OR NOT :grouped OR e.direct OR c.key IN (SELECT key FROM rule))
             """
@@ -228,7 +231,7 @@ class Projection:
             # every movie, even when no collection filter is active.
             source = """SELECT m.*, m.pos seq, NULL key, m.title heading, NULL poster,
                         json_array(m.library,m.item) gid FROM movie m
-                        WHERE (NOT :standalone OR m.standalone)"""
+                        WHERE (NOT :standalone OR NOT EXISTS (SELECT 1 FROM member WHERE pos=m.pos))"""
             if rules:
                 source += ' AND m.pos NOT IN (SELECT pos FROM eligible)'
         text_match = """instr(fold(heading),:query) OR instr(fold(title),:query) OR
@@ -244,15 +247,19 @@ class Projection:
             series = 'lower' if 'series_title' in self.simple_fields else 'fold'
             text_match = f"instr({title}(title),:query) OR instr({series}(series_title),:query)"
             if grouped and params['query']:
-                # One minimum per group, with unique positions or exclusion ranks.
-                # SQLite takes the bare title from that first eligible episode.
-                db.execute("CREATE TABLE found(gid PRIMARY KEY, heading, first_seq) WITHOUT ROWID")
-                db.execute(f"""INSERT INTO found
-                    SELECT gid,series_title,min(seq) FROM ({source})
-                    GROUP BY gid HAVING sum(({text_match}) > 0) > 0""", params)
+                # Only expand series that matched. The first eligible episode,
+                # not necessarily a hit, still supplies the canonical heading.
+                db.execute("CREATE TABLE found(gid PRIMARY KEY, identifier, lib, heading) WITHOUT ROWID")
+                db.execute(f"""INSERT OR IGNORE INTO found
+                    SELECT gid,coalesce(series_key,item),library,NULL FROM ({source})
+                    WHERE {text_match}""", params)
+                same_group = 'coalesce(x.series_key,x.item)=found.identifier AND x.library IS found.lib'
+                db.execute(f"""UPDATE found SET heading=(
+                    SELECT series_title FROM ({source}) x WHERE {same_group}
+                    ORDER BY seq LIMIT 1)""", params)
                 source = f"""SELECT x.pos,item,library,title,status,langs,unknown,missing,n,
-                                    seq,key,poster,gid,series_title,found.heading
-                             FROM ({source}) x JOIN found USING(gid)"""
+                                    seq,key,poster,found.gid,series_title,found.heading
+                             FROM found CROSS JOIN ({source}) x WHERE {same_group}"""
                 text_match += f" OR instr({series}(heading),:query)"
         candidates = f"""
             WITH candidates AS ({source})
@@ -364,7 +371,7 @@ class Projection:
 
     def scope(self, key):
         if self.tv and key.startswith('show/'):
-            field = 'season_key' if '/season/' in key else 'series_key'
+            field = 'season_key' if '/season/' in key else 'coalesce(series_key,item)'
             rows = self.db.execute(f"""SELECT library,count(*) FROM movie WHERE {field}=?
                                        GROUP BY library ORDER BY library""", (key,))
         elif key.startswith('collection/'):

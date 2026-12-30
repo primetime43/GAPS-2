@@ -87,7 +87,8 @@ class MoviePagesTest(unittest.TestCase):
         with audio_store._connect('p') as db, db:
             row = db.execute('SELECT metadata FROM audio_runs').fetchone()
             meta = json.loads(row[0])
-            self.assertEqual(meta.pop('_projection'), {'inline': False, 'simple': True})
+            self.assertEqual(meta.pop('_projection'), dict(inline=False, simple=True, library=True,
+                                                           series_title=True, available=['en']))
             db.execute('UPDATE audio_runs SET metadata=?', (json.dumps(meta),))
         audio_pages.projection.cache_clear()
         self.assertEqual(self.page(), first)
@@ -280,6 +281,20 @@ class MoviePagesTest(unittest.TestCase):
         self.filters.update(grouped=True)
         page = self.episodes(excluded=True)
         self.assertEqual((page['groups'][0]['title'], page['count']), ('Second', 3))
+
+    def test_group_lookup_is_scoped_to_library_and_handles_missing_series_ids(self):
+        self.publish([movie(1, (), seriesId='s', seriesTitle='Été', season=1, episode=1),
+                      movie(2, (), seriesId='s', seriesTitle='Other', library='B', season=1, episode=2),
+                      movie(3, (), title='ÉtÉ', season=None, episode=None)], kind='tv')
+        self.filters.update(grouped=True, query='été')
+        page = self.episodes()
+        self.assertEqual(page['count'], 2)
+        self.assertEqual({group['exclusion'] for group in page['groups']}, {'show/s', 'item/3'})
+        self.assertEqual([group['libraries'] for group in page['groups']], [['A'], ['A']])
+        self.filters.update(query='other')
+        self.assertEqual(self.episodes()['groups'][0]['libraries'], ['B'])
+        self.filters.update(query='absent')
+        self.assertEqual(self.episodes()['groups'], [])
 
     def test_summary_pages_cards_and_legacy_api(self):
         self.publish([movie(i) for i in range(125)])

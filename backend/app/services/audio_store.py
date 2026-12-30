@@ -317,6 +317,8 @@ class Snapshot:
         self.count = 0
         self.inline_collections = False
         self.simple_titles = True
+        self.simple_libraries = self.simple_series = True
+        self.available = set()
         self._write_time = self._field_time = 0.0
         # Keep filter fields beside the snapshot. The run is invisible until finish.
         db.execute("""CREATE TABLE IF NOT EXISTS audio_fields (
@@ -351,6 +353,14 @@ class Snapshot:
         self.inline_collections |= any(row.get('collections') for row, _ in rows)
         if self.simple_titles:
             self.simple_titles = all(re.fullmatch(r'[ a-zA-Z0-9]*', row['title'] or '') for row, _ in rows)
+        if self.simple_libraries:
+            self.simple_libraries = all(re.fullmatch(r'[ a-zA-Z0-9]*', name or '')
+                                        for name in {row.get('library') for row, _ in rows})
+        if self.simple_series:
+            self.simple_series = all(re.fullmatch(r'[ a-zA-Z0-9]*', name or '')
+                                     for name in {row.get('seriesTitle') for row, _ in rows})
+        for row, _ in rows:
+            self.available.update(filter(None, row.get('languages', ())))
         # Do the compression before acquiring the writer lock.
         records = [(self.run, self.count + i, row['id'], row['title'], _pack_row(row, payload), library_index)
                    for i, (row, payload) in enumerate(rows)]
@@ -425,7 +435,9 @@ class Snapshot:
         """, (self.count, self.run)).fetchone()[0]
 
     def finish(self, metadata):
-        metadata = dict(metadata, _projection=dict(inline=self.inline_collections, simple=self.simple_titles))
+        metadata = dict(metadata, _projection=dict(
+            inline=self.inline_collections, simple=self.simple_titles, library=self.simple_libraries,
+            series_title=self.simple_series, available=sorted(self.available)))
         with self.db:
             self.db.execute('UPDATE audio_runs SET metadata=? WHERE run=?',
                             (json.dumps(metadata), self.run))
@@ -598,7 +610,7 @@ def populate_projection(db, profile):
     extra = ''
     if tv:
         db.execute("""CREATE TABLE movie(pos INTEGER PRIMARY KEY, item TEXT, library, title, year, status,
-                      langs, unknown, missing, n, signature, standalone, series_key, series_title,
+                      langs, unknown, missing, n, signature, series_key, series_title,
                       season_key, season, number, series_poster, series_url, season_url)""")
         extra = """, series, coalesce(json_extract(payload,'$.seriesTitle'),''),
                    series || '/season/' || coalesce(season,'unknown'), season,
@@ -606,7 +618,7 @@ def populate_projection(db, profile):
                    json_extract(payload,'$.seriesWebUrl'), json_extract(payload,'$.seasonWebUrl')"""
     else:
         db.execute("""CREATE TABLE movie(pos INTEGER PRIMARY KEY, item TEXT, library, title, year, status,
-                      langs, unknown, missing, n, signature, standalone)""")
+                      langs, unknown, missing, n, signature)""")
         db.execute("CREATE TABLE member(pos INTEGER, key TEXT, name, poster)")
     # Languages are normalized ISO codes. Extracting the compact JSON array
     # once avoids parsing the full payload again inside json_each for each code.
@@ -630,7 +642,7 @@ def populate_projection(db, profile):
                 if indexed:
                     db.execute(f"""INSERT INTO movie
                         SELECT position, 'item/' || media_id, library, title, year, status,
-                               langs, unknown, missing, n, signature, 1 {tv_fields}
+                               langs, unknown, missing, n, signature {tv_fields}
                         FROM saved.audio_fields f JOIN saved.audio_movies m USING(position)
                         WHERE f.run=? AND m.run=? AND position>=? AND position<?""", (key, *args))
                 else:
@@ -651,7 +663,7 @@ def populate_projection(db, profile):
                                    SELECT DISTINCT replace(trim(json_extract(v.value,'$.languages'),'[]'),'"','') signature
                                    FROM json_each(versions) v ORDER BY signature
                                )
-                           ) END, 1 {extra}
+                               ) END {extra}
                     FROM (
                         SELECT *, replace(trim(json_extract(payload,'$.languages'),'[]'),'"','') codes,
                                nullif(json_extract(payload,'$.versions'),'[]') versions {fields}
@@ -678,10 +690,10 @@ def populate_projection(db, profile):
         db.execute('DETACH DATABASE saved')
     if tv:
         db.executescript("""
-            CREATE INDEX by_show ON movie(series_key);
+            CREATE INDEX by_show ON movie(coalesce(series_key,item),library);
             CREATE INDEX by_season ON movie(season_key);
             CREATE VIEW member AS
-                SELECT pos,series_key AS key FROM movie WHERE series_key IS NOT NULL
+                SELECT pos,coalesce(series_key,item) AS key FROM movie WHERE series_key IS NOT NULL
                 UNION ALL SELECT pos,season_key FROM movie WHERE season_key IS NOT NULL;
         """)
     return metadata
