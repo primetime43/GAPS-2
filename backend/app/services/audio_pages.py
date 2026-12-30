@@ -134,6 +134,10 @@ class Projection:
             fields = ('title', 'library', 'series_title') if meta['settings']['kind'] == 'tv' else ('title', 'library')
             self.simple_fields = set()
             for name in fields:
+                if name == 'title' and 'simple' in meta.get('_projection', {}):
+                    if meta['_projection']['simple']:
+                        self.simple_fields.add(name)
+                    continue
                 # Libraries and series names repeat for every episode.
                 source = 'movie' if name == 'title' else f'(SELECT DISTINCT {name} FROM movie)'
                 if not db.execute(f"""SELECT 1 FROM {source} WHERE {name} GLOB '*[^ a-zA-Z0-9]*'
@@ -309,8 +313,14 @@ class Projection:
         if excluded and f.get('orphans') is True:
             db.execute('DELETE FROM groups WHERE NOT unavailable')
             db.executemany('DELETE FROM groups WHERE gid=?', ((key,) for key, _ in rules if key not in self.absent))
-        db.execute('UPDATE matches SET included=in_library AND included AND (hit OR ?)',
-                   (f['view'] == 'all',))
+        # With no active predicate every candidate is a hit. Avoid rewriting
+        # the full temporary table on the first opening and on a plain sort.
+        if (f['library'] or (f['view'] != 'all' and (
+                params['query'] or params['languageCount'] is not None or any(f[k] for k in (
+                    'available', 'missing', 'missingPreferred', 'monolingual',
+                    'multilingualWithoutPreferred', 'unknown'))))):
+            db.execute('UPDATE matches SET included=in_library AND included AND (hit OR ?)',
+                       (f['view'] == 'all',))
         self._rank(query)
         totals = db.execute("""SELECT count(*),coalesce(sum(exclusion LIKE 'collection/%' AND NOT unavailable),0),
                             coalesce(max(unavailable),0) FROM groups""").fetchone()

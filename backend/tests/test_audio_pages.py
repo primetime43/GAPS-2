@@ -51,6 +51,23 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.data[:200])
         return response.json
 
+    def test_projection_hints_are_private_optional_and_scoped_to_one_run(self):
+        self.publish([movie(1, ()), movie(2, ())])
+        first = self.page()
+        with audio_store.read(self.profile) as (meta, _):
+            self.assertNotIn('_projection', meta)
+        with audio_store._connect('p') as db, db:
+            row = db.execute('SELECT metadata FROM audio_runs').fetchone()
+            meta = json.loads(row[0])
+            self.assertEqual(meta.pop('_projection'), {'inline': False, 'simple': True})
+            db.execute('UPDATE audio_runs SET metadata=?', (json.dumps(meta),))
+        audio_pages.projection.cache_clear()
+        self.assertEqual(self.page(), first)
+        self.publish([movie(3, ('Été',), title='Évasion')])
+        for query in ('été', 'évasion'):
+            self.filters['query'] = query
+            self.assertEqual(self.page()['groups'][0]['title'], 'Évasion')
+
     def test_repeated_publication_retires_only_old_index_and_bounds_cache(self):
         for cycle in range(16):
             # Cross the cleanup chunk boundary, then alternate shorter generations.

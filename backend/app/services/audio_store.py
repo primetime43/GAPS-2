@@ -278,6 +278,8 @@ class Snapshot:
         self.db = db
         self.run = run
         self.count = 0
+        self.inline_collections = False
+        self.simple_titles = True
         self._write_time = self._field_time = 0.0
         # Keep filter fields beside the snapshot. The run is invisible until finish.
         db.execute("""CREATE TABLE IF NOT EXISTS audio_fields (
@@ -307,6 +309,11 @@ class Snapshot:
 
     def append(self, rows, library_index=0):
         started = time.perf_counter()
+        # Record facts about this immutable generation while rows are in memory.
+        # Older generations have neither hint and use the original SQL checks.
+        self.inline_collections |= any(row.get('collections') for row, _ in rows)
+        if self.simple_titles:
+            self.simple_titles = all(re.fullmatch(r'[ a-zA-Z0-9]*', row['title'] or '') for row, _ in rows)
         with self.db:
             movie_store.insert_batches(self.db, 'INSERT INTO audio_movies', (
                 (self.run, self.count + i, row['id'], row['title'], payload, library_index)
@@ -375,6 +382,7 @@ class Snapshot:
         """, (self.count, self.run)).fetchone()[0]
 
     def finish(self, metadata):
+        metadata = dict(metadata, _projection=dict(inline=self.inline_collections, simple=self.simple_titles))
         with self.db:
             self.db.execute('UPDATE audio_runs SET metadata=? WHERE run=?',
                             (json.dumps(metadata), self.run))
@@ -484,7 +492,9 @@ def _metadata(db, profile):
 def read(profile):
     with _connect(path=_saved_path(profile)) as db:
         db.execute('BEGIN')
-        yield _metadata(db, profile), _rows(db, profile['snapshot'])
+        metadata = _metadata(db, profile)
+        metadata.pop('_projection', None)
+        yield metadata, _rows(db, profile['snapshot'])
 
 
 def populate_projection(db, profile):
@@ -497,6 +507,7 @@ def populate_projection(db, profile):
     with _connect(path=path) as source:
         metadata = _metadata(source, profile)
     tv = metadata['settings']['kind'] == 'tv'
+    inline = metadata.get('_projection', {}).get('inline') is not False
     # A TV row belongs to at most one show and season. Keep those keys on the
     # row instead of copying every position twice into a membership table.
     extra = ''
@@ -558,12 +569,13 @@ def populate_projection(db, profile):
                 if tv:
                     continue
                 # Plex stores collections inline. Jellyfin and Emby store links separately.
-                db.execute("""
-                    INSERT INTO member
-                    SELECT m.position, 'collection/' || json_extract(c.value,'$.id'),
-                           json_extract(c.value,'$.name'), json_extract(c.value,'$.posterUrl')
-                    FROM saved.audio_movies m, json_each(m.payload,'$.collections') c
-                    WHERE m.run=? AND m.position>=? AND m.position<?""", args)
+                if inline:
+                    db.execute("""
+                        INSERT INTO member
+                        SELECT m.position, 'collection/' || json_extract(c.value,'$.id'),
+                               json_extract(c.value,'$.name'), json_extract(c.value,'$.posterUrl')
+                        FROM saved.audio_movies m, json_each(m.payload,'$.collections') c
+                        WHERE m.run=? AND m.position>=? AND m.position<?""", args)
                 db.execute("""
                     INSERT INTO member
                     SELECT a.movie_position, 'collection/' || g.group_id, g.name, json_extract(g.payload,'$.posterUrl')

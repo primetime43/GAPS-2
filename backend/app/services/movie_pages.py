@@ -194,7 +194,6 @@ class ResultIndex:
                                        item.get('voteAverage'), item.get('voteCount')))
                     movie_store.insert_batches(db, """INSERT INTO movies(id,payload,title,collection,titleFold,
                         groupFold,yearText,owned,yr,released,genres,libs,rating,votes)""", values, 64)
-                db.execute('CREATE INDEX by_id ON movies(id)')
             db.execute('UPDATE movies SET yr=NULL WHERE CAST(yr AS INTEGER)<=0')
             db.execute('CREATE TABLE ignored(id INTEGER PRIMARY KEY)')
         self.size, self.all_owned = db.execute('SELECT count(*),min(owned) FROM movies').fetchone()
@@ -245,6 +244,7 @@ class ResultIndex:
 
     def ratings(self, app):
         with self.db:
+            self.db.execute('CREATE INDEX IF NOT EXISTS by_id ON movies(id)')
             ids = self.db.execute('SELECT DISTINCT id FROM movies WHERE NOT orphan')
             for batch in movie_store.batches(ids):
                 keys = [r[0] for r in batch]
@@ -328,7 +328,7 @@ class ResultIndex:
         with db:
             if self.rules != rules:
                 self.rules = None
-                if self.series and ignored:
+                if ignored:
                     db.execute('CREATE INDEX IF NOT EXISTS by_id ON movies(id)')
                 db.execute('DELETE FROM ignored')
                 db.execute('DELETE FROM movies WHERE pos>?', (self.size,))
