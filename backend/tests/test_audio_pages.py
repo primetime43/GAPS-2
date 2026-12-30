@@ -115,6 +115,27 @@ class MoviePagesTest(unittest.TestCase):
             self.assertEqual(response.headers['Content-Encoding'], 'gzip')
             self.assertEqual(gzip.decompress(response.data), expected.data)
 
+    def test_inline_episodes_fall_back_for_distinct_versions_and_keep_exclusion_rules(self):
+        rows = [movie(i, (), episode=i, versions=[dict(languages=[str(i)])]) for i in range(12)]
+        season = dict(rows=[])
+        audio_pages.inline_episodes(season, rows, True)
+        self.assertEqual(season, dict(rows=rows))
+        for i, row in enumerate(rows):
+            row.update(versions=[dict(languages=['es'])], rules=[dict(key=f'item/{i}')])
+        season = dict(rows=[])
+        audio_pages.inline_episodes(season, rows, True)
+        data = season['compact']
+        self.assertEqual(len(data['templates']), 1)
+        self.assertEqual([dict(data['templates'][i], **fields) for i, fields in data['episodes']], rows)
+
+    def test_flat_search_matches_unicode_collections_once_and_respects_exclusions(self):
+        self.profile['exclusions'] = {'collection/other': 'Other'}
+        self.publish([movie(1, ('Été', 'Été 2')), movie(2, ('Été', 'other')), movie(3, (), title='ÉTÉ')])
+        self.filters['query'] = 'été'
+        self.assertCountEqual([g['rows'][0]['id'] for g in self.page()['groups']], ['1', '3'])
+        self.filters['grouped'] = 'standalone'
+        self.assertEqual([g['rows'][0]['id'] for g in self.page()['groups']], ['3'])
+
     def test_series_diagnostics_and_bounded_seasons(self):
         rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
                       seriesWebUrl='show', seasonWebUrl='specials') for i in range(125)]

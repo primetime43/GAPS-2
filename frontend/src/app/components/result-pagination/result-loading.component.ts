@@ -5,7 +5,7 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
   selector: 'app-result-loading',
   imports: [TranslatePipe],
   template: `
-    <div class="result-loading" [class.over-results]="overResults()" role="status">
+    <div class="result-loading" [class.over-results]="overResults()" role="status" aria-busy="true">
       <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
       {{ 'common.loading' | translate }}
     </div>

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -14,6 +15,23 @@ from app.services.tmdb_service import TmdbService
 
 
 class MovieStoreTests(TestCase):
+    def test_encoded_stream_preserves_order_across_size_and_row_boundaries(self):
+        items = [*range(64), {'text': 'É' * 150000}, None, *range(129)]
+        rows = movie_store.Rows.from_encoded((json.dumps(item),) for item in items)
+        self.addCleanup(rows.db.close)
+        self.assertEqual(len(rows), len(items))
+        self.assertEqual(list(rows), items)
+
+    def test_failed_payload_stream_rolls_back_earlier_batches(self):
+        db = movie_store.workspace()
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE parts (id INTEGER PRIMARY KEY, payload TEXT)')
+        with db:
+            db.execute("INSERT INTO parts VALUES (0,'published')")
+        with self.assertRaises(sqlite3.IntegrityError), db:
+            movie_store.insert_payloads(db, 'INSERT INTO parts', ((i, 'new') for i in range(130, -1, -1)))
+        self.assertEqual(list(db.execute('SELECT * FROM parts')), [(0, 'published')])
+
     def test_batch_reads_preserve_nested_values_and_detect_position_holes(self):
         items = [dict(id=i, name='Été, [x]\n"', values=[None, False, i]) for i in range(257)]
         rows = movie_store.Rows(items)
