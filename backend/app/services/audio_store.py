@@ -8,6 +8,7 @@ import sqlite3
 import time
 import zlib
 from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 from uuid import uuid4
 
@@ -634,8 +635,12 @@ def populate_projection(db, profile):
             indexed = db.execute('SELECT count(*) FROM saved.audio_fields WHERE run=?', (key,)).fetchone()[0] == (end or 0) + 1
         if not indexed:
             db.create_function('audio_json', 1, _row_json)
+        # A long Plex URL can repeat thousands of times. Preserve nulls and
+        # the exact source position selected by each independent first match.
         tv_fields = """, series, series_title, series || '/season/' || coalesce(season,'unknown'),
-                       season, number, poster, series_url, season_url""" if tv else ''
+                       season, number, CASE WHEN poster IS NOT NULL THEN position END,
+                       CASE WHEN series_url IS NOT NULL THEN position END,
+                       CASE WHEN season_url IS NOT NULL THEN position END""" if tv else ''
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
             args = (run, start, start + BATCH_SIZE)
             with db:
@@ -705,7 +710,7 @@ def _rows(db, run):
 
 
 @contextmanager
-def row_reader(profile):
+def row_reader(profile, *, with_links=False):
     """Reuse the connection, releasing each read transaction before returning a batch."""
     with _connect(path=_saved_path(profile)) as db:
         _metadata(db, profile)
@@ -725,7 +730,20 @@ def row_reader(profile):
                 raise sqlite3.DatabaseError('Incomplete audio snapshot')
             return [rows[pos] for pos in positions]
 
-        yield fetch
+        def links(positions):
+            key = _field_key(db, profile['snapshot'])
+            rows = {}
+            source = iter(positions)
+            while batch := list(islice(source, BATCH_SIZE)):
+                marks = ','.join('?' for _ in batch)
+                for pos, *values in db.execute(f"""SELECT position,poster,series_url,season_url
+                        FROM audio_fields WHERE run=? AND position IN ({marks})""", (key, *batch)):
+                    rows[pos] = values
+            if len(rows) != len(positions):
+                raise sqlite3.DatabaseError('Incomplete audio links')
+            return rows
+
+        yield (fetch, links) if with_links else fetch
 
 
 def _positioned_rows(db, run, start=0, stop=2**63 - 1, *, positions=None):

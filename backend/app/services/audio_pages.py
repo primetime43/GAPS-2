@@ -497,8 +497,26 @@ class Projection:
         return dict(self.totals, groups=groups, page=page, codes=self.codes, scopes=self.scopes(groups, ()))
 
     def page(self, query):
-        with audio_store.row_reader(self.profile) as fetch:
-            return self._page(query, fetch)
+        with audio_store.row_reader(self.profile, with_links=True) as (fetch, links):
+            result = self._page(query, fetch)
+            if self.tv:
+                self._resolve_links(result, links)
+            return result
+
+    @staticmethod
+    def _resolve_links(result, links):
+        # Legacy projections hold literal URLs. Indexed ones hold positions
+        # (including zero), never expose these references to the client.
+        fields = [(season, 'webUrl', 2) for season in result.get('seasons', ())]
+        for group in result.get('groups', ()):
+            fields.extend(((group, 'posterUrl', 0), (group, 'webUrl', 1)))
+            fields.extend((season, 'webUrl', 2) for season in group['seasons'])
+        refs = {item[field] for item, field, _ in fields if type(item.get(field)) is int}
+        if refs:
+            values = links(refs)
+            for item, field, column in fields:
+                if type(item.get(field)) is int:
+                    item[field] = values[item[field]][column]
 
     def _page(self, query, fetch):
         if 'group' in query:

@@ -240,6 +240,20 @@ class MoviePagesTest(unittest.TestCase):
         self.filters['grouped'] = 'standalone'
         self.assertEqual([g['rows'][0]['id'] for g in self.page()['groups']], ['3'])
 
+    def test_tv_links_use_visible_positions_including_zero_and_separate_first_matches(self):
+        rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=1, episode=i,
+                      posterUrl='affiche' if i == 0 else None, seriesWebUrl='série' if i == 1 else None,
+                      seasonWebUrl='saison' if i == 2 else None) for i in range(3)]
+        self.publish(rows, kind='tv')
+        self.filters.update(grouped=True)
+        group = self.episodes()['groups'][0]
+        self.assertEqual((group['posterUrl'], group['webUrl']), ('affiche', 'série'))
+        self.assertEqual(group['seasons'][0]['webUrl'], 'saison')
+        self.assertEqual(self.episodes(group=group['key'])['seasons'][0]['webUrl'], 'saison')
+        db = audio_pages.projection('scope', 'p', self.profile['snapshot']).db
+        self.assertEqual(tuple(db.execute('SELECT series_poster,series_url FROM movie WHERE pos=0').fetchone()),
+                         (0, None))
+
     def test_series_diagnostics_and_bounded_seasons(self):
         rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
                       seriesWebUrl='show', seasonWebUrl='specials') for i in range(125)]
