@@ -40,6 +40,12 @@ def create_app(config_name=None):
     except OSError:
         app.logger.warning('Scan recovery deferred', exc_info=True)
 
+    from app.services import exclusion_store
+    try:
+        exclusion_store.migrate()
+    except (OSError, ValueError, exclusion_store.sqlite3.Error):
+        app.logger.warning('Exclusion migration deferred. Check the data volume.', exc_info=True)
+
     app.plex_service = PlexService()
     app.jellyfin_service = JellyfinService()
     app.emby_service = EmbyService()

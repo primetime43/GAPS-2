@@ -16,6 +16,8 @@ from functools import cached_property
 from types import MappingProxyType
 
 from cryptography.fernet import Fernet, InvalidToken
+
+from app.services import exclusion_store
 from app.services import movie_store
 from app.services.media_servers import scan_scope
 from app.services.redaction import remember_configured_secrets
@@ -214,6 +216,11 @@ def _load_cached_config() -> dict:
     return _cache
 
 
+def exclusion_token():
+    with _cache_lock:
+        return _load_cached_config().get(exclusion_store.MARKER)
+
+
 _EPISODE_KEY = 'tv_completeness_exclusions'
 _episode_views = {}
 
@@ -246,7 +253,14 @@ class EpisodeRules(Mapping):
 
 def episode_rules(scope):
     with _cache_lock:
-        data = _load_cached_config().get(_EPISODE_KEY, {}).get(scope)
+        config = _load_cached_config()
+        token = config.get(exclusion_store.MARKER)
+        if token:
+            if scope not in _episode_views:
+                with exclusion_store.connection(token) as db:
+                    _episode_views[scope] = EpisodeRules(exclusion_store.read(db, 'episodes/' + scope, {}))
+            return _episode_views[scope]
+        data = config.get(_EPISODE_KEY, {}).get(scope)
         if not data:
             return EpisodeRules({})
         view = _episode_views.get(scope)
@@ -260,6 +274,19 @@ def update_episode_rule(scope, previous, key, value):
     global _cache
     with _WRITE_LOCK, _cache_lock:
         config = _load_cached_config()
+        token = config.get(exclusion_store.MARKER)
+        if token:
+            if previous is not _episode_views.get(scope):
+                return False
+            updated = previous._data.copy()
+            if value is None:
+                updated.pop(key, None)
+            else:
+                updated[key] = copy.deepcopy(value)
+            with exclusion_store.connection(token) as db:
+                exclusion_store.write(db, 'episodes/' + scope, updated)
+            _episode_views[scope] = EpisodeRules(updated)
+            return True
         servers = config.get(_EPISODE_KEY, {})
         rules = servers.get(scope, {})
         if rules is not previous._data and rules != previous._data:
@@ -642,6 +669,9 @@ def recover_scans():
 
 def get(key: str, default=None):
     key = _scoped_key(key)
+    if exclusion_store.IGNORED.fullmatch(key) and (token := exclusion_token()):
+        with exclusion_store.connection(token) as db:
+            return exclusion_store.read(db, key, default)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             if _scan_document(key):
@@ -651,7 +681,10 @@ def get(key: str, default=None):
             path = _sidecar_path(key)
             if (key == 'scan_history' or key.startswith('scan_history_')) and os.path.isfile(path):
                 return movie_store.import_history(_DATA_DIR, key, path, _publish_manifest)
-            return _sidecar_get(key, default)
+            value = _sidecar_get(key, default)
+            if key == exclusion_store.AUDIO and (token := exclusion_token()):
+                return exclusion_store.profiles_with_rules(token, value)
+            return value
     # The published cache is replaced, never edited in place. Copy only the
     # requested setting, even when other settings contain many episode rules.
     with _cache_lock:
@@ -661,6 +694,14 @@ def get(key: str, default=None):
 
 def put(key: str, value) -> None:
     key = _scoped_key(key)
+    if exclusion_store.IGNORED.fullmatch(key) and (token := exclusion_token()):
+        with exclusion_store.connection(token) as db:
+            exclusion_store.write(db, key, value)
+        return
+    if key == exclusion_store.AUDIO and (token := exclusion_token()):
+        with _SIDECAR_LOCK:
+            exclusion_store.save_profiles(token, value)
+        return
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             if _scan_document(key) and (
@@ -681,6 +722,10 @@ def put(key: str, value) -> None:
 
 def remove(key: str) -> None:
     key = _scoped_key(key)
+    if exclusion_store.IGNORED.fullmatch(key) and (token := exclusion_token()):
+        with exclusion_store.connection(token) as db:
+            exclusion_store.write(db, key, None)
+        return
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             try:
