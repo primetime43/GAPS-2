@@ -1,3 +1,4 @@
+import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -7,6 +8,7 @@ from flask import Flask
 
 from app.blueprints.recommendations import recommendations_bp
 from app.blueprints.tvdb import tvdb_bp
+from app.services import config_store
 from app.services.schedule_service import ScheduleService
 from app.services.tmdb_service import TmdbGapScanResult
 from app.services.tvdb_service import TvdbFranchiseScanResult
@@ -14,6 +16,8 @@ from app.services.tvdb_service import TvdbFranchiseScanResult
 
 class LibraryWorkflowTests(unittest.TestCase):
     def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=folder, _cache={}))
         self.app = Flask(__name__)
         self.app.register_blueprint(recommendations_bp, url_prefix='/api/recommendations')
         self.app.register_blueprint(tvdb_bp, url_prefix='/api/tvdb')

@@ -330,6 +330,21 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Could not load shows', error)
         self.assertEqual(self.service.status(self.scope)['result'], result)
 
+    def test_manual_progress_never_loads_a_result_and_is_cleared_on_failure(self):
+        with patch('app.services.tv_completeness.threading.Thread') as worker:
+            self.service.start('jellyfin', self.media, self.active, ['TV'])
+        with patch('app.services.tv_completeness._saved', side_effect=AssertionError('unexpected saved scan read')):
+            progress = self.service.manual_progress(self.scope)
+            self.assertTrue(progress['manual'])
+            self.assertTrue(progress['scanning'])
+            self.assertIsNone(progress['result'])
+            self.assertIsNone(self.service.manual_progress('different server'))
+        job = worker.call_args.kwargs
+        with patch.object(self.service, '_scan', side_effect=OSError('interrupted')):
+            job['target'](*job['args'])
+        self.assertIsNone(self.service.manual_progress(self.scope))
+        self.assertFalse(self.service.status(self.scope)['scanning'])
+
     def test_manual_season_failure_skips_only_that_show_and_rechecks_it_next_scan(self):
         failure = self.response(404)
 

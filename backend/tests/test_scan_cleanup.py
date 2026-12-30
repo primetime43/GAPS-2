@@ -13,6 +13,7 @@ from app.services import audio_store, config_store, movie_store
 
 def interrupt_cleanup(folder, target, phase):
     config_store._DATA_DIR = folder
+    config_store._cache = {}  # No exclusion token from a different data directory.
     root = Path(folder)
     pid = 'b' * 32
     scope = 'a' * 64
@@ -58,7 +59,7 @@ def interrupt_cleanup(folder, target, phase):
 class ScanCleanupTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(config_store, '_DATA_DIR', str(self.root)))
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=str(self.root), _cache={}))
         self.scope = 'a' * 64
         self.key = 'last_scan_' + self.scope
 

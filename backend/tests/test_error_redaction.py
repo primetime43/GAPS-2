@@ -29,7 +29,12 @@ class ErrorRedactionTests(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {'GAPS_HTTP_PASSWORD': ''}))
         self.enterContext(patch.object(redaction, '_configured_secrets', ()))
-        redaction.remember_configured_secrets({'notifications': {'email': {'password': self.secret}}})
+        # Startup migrates exclusions and refreshes the redactor from the
+        # encrypted config. Give both the same private fixture directory.
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=folder, _cache=None, _fernet=None,
+                                         _CONFIG_FILE=os.path.join(folder, 'config.enc'),
+                                         _KEY_FILE=os.path.join(folder, '.config.key')))
+        config_store.save({'notifications': {'email': {'password': self.secret}}})
         self.enterContext(patch.object(config_store, 'data_dir', return_value=folder))
         self.enterContext(patch.object(config_store, 'get', side_effect=self.get_config))
         self.put = self.enterContext(patch.object(config_store, 'put', side_effect=self.put_config))

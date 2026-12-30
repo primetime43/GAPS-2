@@ -40,6 +40,7 @@ def run_worker(kind, tracker, mid=2):
 
 def interrupt(folder, key, kind, point):
     config_store._DATA_DIR = folder
+    config_store._cache = {}  # Match the parent's fresh directory in this subprocess.
     tracker = ScanProgressTracker(extra_fields={}, seed_key=key)
     write = config_store._publish_manifest
 
@@ -61,6 +62,9 @@ def interrupt(folder, key, kind, point):
 
 
 class ScanCommitTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(config_store, '_cache', {}))
+
     kinds = [('movie', 'last_scan'), ('tmdb', 'last_tv_scan_tmdb'), ('tvdb', 'last_tv_scan_tvdb')]
 
     @unittest.skipUnless(hasattr(signal, 'SIGKILL'), 'Linux container interruption')
