@@ -78,6 +78,30 @@ describe('TV completeness', () => {
     fixture.destroy();
   }));
 
+  it('follows the active libraries and never retries a stale stop on the next run', fakeAsync(() => {
+    const active = { ...status, runId: 'old', scanning: true, manual: true, result: null };
+    service.status.and.returnValues(of({ ...active, activeLibraries: ['TV'] }),
+      of({ ...active, runId: 'next', activeLibraries: ['Archive'] }), of(status));
+    service.cancel.and.returnValue(throwError(() => ({ status: 409 })));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const tv = fixture.nativeElement.querySelector('#episode-scan-lib-TV');
+    expect(tv.checked).toBeTrue();
+    fixture.componentInstance.stopScan();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeTrue();
+    tick(2000);
+    fixture.detectChanges();
+    expect(tv.checked).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeFalse();
+    tick(2000);
+    expect(service.cancel).toHaveBeenCalledOnceWith('jellyfin', 'old');
+    expect(fixture.componentInstance.scanning).toBeFalse();
+    fixture.destroy();
+  }));
+
   it('keeps the existing page on return unless a new scan is available', fakeAsync(() => {
     service.summary.and.returnValues(of({ scanning: false, completedAt: status.result!.completedAt }),
       of({ scanning: false, completedAt: 'new' }));

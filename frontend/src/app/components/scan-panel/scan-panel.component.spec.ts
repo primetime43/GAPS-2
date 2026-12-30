@@ -34,6 +34,27 @@ describe('Shared scan controls', () => {
     expect(fixture.nativeElement.querySelector('[role=progressbar]').getAttribute('aria-valuenow')).toBe('67');
   });
 
+  it('holds back 100% until the last item and prioritises the stopping message', () => {
+    const fixture = TestBed.createComponent(ScanPanelComponent);
+    fixture.componentRef.setInput('running', true);
+    fixture.componentRef.setInput('total', 10000);
+    fixture.componentRef.setInput('processed', 9999);
+    fixture.detectChanges();
+    const bar = fixture.nativeElement.querySelector('[role=progressbar]');
+    const info = fixture.nativeElement.querySelector('.info');
+    expect(bar.getAttribute('aria-valuenow')).toBe('99');
+    expect(info.textContent.trim()).toBe('');
+    fixture.componentRef.setInput('processed', 10000);
+    fixture.detectChanges();
+    expect(bar.getAttribute('aria-valuenow')).toBe('100');
+    expect(info.textContent).toContain('Finishing this step');
+    fixture.componentRef.setInput('stopping', true);
+    fixture.detectChanges();
+    expect(info.textContent).not.toContain('Finishing this step');
+    expect(info.textContent.trim()).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.refresh')).toBeNull();
+  });
+
   it('checks long background visits only once and never during a scan', () => {
     const fixture = TestBed.createComponent(ScanPanelComponent);
     const hidden = spyOnProperty(document, 'hidden').and.returnValue(true);

@@ -2493,6 +2493,26 @@ describe('RecommendedComponent', () => {
     expect(tvdbService.startScan).not.toHaveBeenCalled();
   });
 
+  it('allows refresh after a failure and discards a pending read when switching to TV', () => {
+    fixture.detectChanges();
+    const pending = new Subject<never>();
+    recommendationService.getScanProgress.calls.reset();
+    recommendationService.getScanProgress.and.returnValues(throwError(() => new Error('offline')), pending);
+    component.refreshResults();
+    expect(component.errorMessage).toContain('Could not load the latest scan');
+    expect(component.refreshing).toBeFalse();
+    component.refreshResults();
+    component.refreshResults();
+    expect(recommendationService.getScanProgress).toHaveBeenCalledTimes(2);
+    expect(component.refreshing).toBeTrue();
+    expect(pending.observed).toBeTrue();
+    component.setMediaType('tv', false);
+    expect(pending.observed).toBeFalse();
+    expect(component.refreshing).toBeFalse();
+    expect(component.errorMessage).toBe('');
+    expect(recommendationService.startScan).not.toHaveBeenCalled();
+  });
+
   it('keeps polling after a stop request until the worker confirms it', fakeAsync(() => {
     dashboardLink('movie');
     const scanning = {

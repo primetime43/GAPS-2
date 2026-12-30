@@ -609,6 +609,12 @@ for (const kind of ['movie', 'tv']) {
         };
         fixture.detectChanges();
         expect(bar.getAttribute('aria-valuenow')).toBe('40');
+        const info = fixture.nativeElement.querySelector('.audio-scan-progress .info');
+        expect(info.textContent).toContain('Library 1 of 2');
+        c.progress = { ...c.progress, processed: 2, library: 'Other', libraryItemsProcessed: 100 };
+        fixture.detectChanges();
+        expect(info.textContent).toContain('Library 2 of 2');
+        expect(bar.getAttribute('aria-valuenow')).toBe('100');
         c.progress = { ...c.progress, phase: 'collections' };
         fixture.detectChanges();
         expect(bar.hasAttribute('aria-valuenow')).toBeFalse();
