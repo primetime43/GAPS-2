@@ -21,6 +21,24 @@ from app.services.media_servers import server_scope
 
 
 class MovieSnapshotTests(TestCase):
+    def test_field_batches_keep_positions_and_rollback_on_duplicate(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript(audio_store._SCHEMA)
+        db.execute("INSERT INTO audio_runs VALUES ('run','scope','profile',NULL)")
+        snapshot = audio_store.Snapshot(db, 'run')
+        statements = []
+        db.set_trace_callback(statements.append)
+        rows = [(dict(id=str(i), title='T', year=i), '{}') for i in range(101)]
+        snapshot.append(rows)
+        self.assertEqual(sum(sql.startswith('INSERT INTO audio_fields') for sql in statements), 3)
+        self.assertEqual(db.execute('SELECT position, year FROM audio_fields ORDER BY position').fetchall(),
+                         [(i, i) for i in range(101)])
+        with self.assertRaises(sqlite3.IntegrityError):
+            snapshot.append([(dict(id='new', title='T'), '{}'), rows[0]])
+        self.assertEqual(snapshot.count, 101)
+        self.assertEqual(db.execute('SELECT count(*) FROM audio_movies').fetchone()[0], 101)
+
     def test_snapshot_closes_spool_on_completion_abort_and_unstarted_response(self):
         with Flask(__name__).test_request_context('/'):
             for mode in ('complete', 'abort', 'unstarted'):

@@ -297,15 +297,18 @@ class Snapshot:
                 for i, (row, payload) in enumerate(rows)
             ), 100)
             fields = time.perf_counter()
-            self.db.executemany('INSERT INTO audio_fields VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                                (self._fields(self.count + i, row) for i, (row, _) in enumerate(rows)))
+            # One sqlite3_step per chunk instead of yielding to competing scan
+            # threads on every row. 50 * 17 stays below 999 bind parameters.
+            movie_store.insert_batches(self.db, 'INSERT INTO audio_fields',
+                                       (self._fields(self.count + i, row)
+                                        for i, (row, _) in enumerate(rows)), 50)
             self._field_time += time.perf_counter() - fields
             # Plex collections are inline. Series and season labels follow the
             # same last-occurrence rule as the legacy JSON exclusion map.
             labels = dict(pair for row, _ in rows for pair in group_labels(row))
             if labels:
-                self.db.executemany('INSERT OR REPLACE INTO audio_labels VALUES (?,?,?)',
-                                    ((self.run, key, label) for key, label in labels.items()))
+                movie_store.insert_batches(self.db, 'INSERT OR REPLACE INTO audio_labels',
+                                           ((self.run, key, label) for key, label in labels.items()), 100)
         self.count += len(rows)
         self._write_time += time.perf_counter() - started
 
