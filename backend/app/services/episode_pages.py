@@ -298,6 +298,20 @@ class Index:
                     (show['tmdbId'],))]
             show.update(affectedSeasonCount=row['seasons'], position=abs(row['pos']), shared=shared, seasons=[])
             shows.append(show)
+        if args.get('inline') == 'true':
+            remaining = 512 * 1024
+            for batch in movie_store.batches(shows, 4):
+                if remaining <= 0:
+                    break
+                positions = [dict(pos=s['position'] * (-1 if excluded else 1)) for s in batch]
+                source = self.seasons(positions, result, rules)
+                for show, entry in zip(batch, positions):
+                    details = [dict(s, episodes=episodes, total=len(s['episodes']), visible=len(episodes))
+                               for s, episodes in self.filtered(source[entry['pos']], excluded, params['hide'], view)]
+                    remaining -= len(json.dumps(details))
+                    if remaining < 0:
+                        break
+                    show['seasons'] = details
         window = dict(snapshotId=self.token, counts=counts, total=total, page=page, shows=shows,
                       years=self.years[0], excludedYears=self.years[1], exclusionLibraries=self.libraries,
                       exclusionCount=len(rules), issueCount=len((result or {}).get('uncheckedDetails', [])))

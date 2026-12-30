@@ -60,6 +60,7 @@ export class TvCompletenessComponent implements OnInit {
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;
     return {
+      inline: this.display === 'table',
       ...(pinned && current ? { snapshotId: current.snapshotId } : {}),
       page: this.display === 'cards' ? 1 : this.page,
       display: this.display, excluded: this.showExclusions, view: this.episodeView,
@@ -114,7 +115,7 @@ export class TvCompletenessComponent implements OnInit {
   private loadExpanded(shows: EpisodeTableShow[]): void {
     this.batchReading?.unsubscribe();
     const expanded = this.expansion;
-    const pending = shows.filter(show => show.position && expanded.has(show.tmdbId + '/' + show.library));
+    const pending = shows.filter(show => !show.seasons.length && show.position && expanded.has(show.tmdbId + '/' + show.library));
     if (!this.server || !pending.length) return;
     if (pending.length === 1) return this.loadSeasons(pending[0]);
     const source = this.server.source;
@@ -478,7 +479,6 @@ export class TvCompletenessComponent implements OnInit {
       const key = show.tmdbId + '/' + show.library;
       if (collapse) {
         this.expansion.delete(key);
-        if (show.position) show.seasons = [];
       } else {
         this.expansion.set(key, new Set());
       }
@@ -490,8 +490,8 @@ export class TvCompletenessComponent implements OnInit {
     const show = this.status?.window?.shows.find(s => s.tmdbId + '/' + s.library === key);
     if (!this.expansion.delete(key)) {
       this.expansion.set(key, new Set());
-      if (show) this.loadSeasons(show);
-    } else if (show) show.seasons = [];
+      if (show && !show.seasons.length) this.loadSeasons(show);
+    }
   }
 
   toggleSeason(key: string, number: number): void {
@@ -501,8 +501,8 @@ export class TvCompletenessComponent implements OnInit {
     const season = show?.seasons.find(s => s.number === number);
     if (!seasons.delete(number)) {
       seasons.add(number);
-      if (show && season) this.loadEpisodes(show, season);
-    } else if (season) season.episodes = [];
+      if (show && season && !season.episodes.length) this.loadEpisodes(show, season);
+    }
   }
 
   seasonRows(show: IncompleteShow) {

@@ -233,7 +233,7 @@ export class AudioAnalysisComponent {
   }
 
   private query(page = 1) {
-    return { kind: this.result?.settings.kind, filters: { ...this.filters }, page, display: this.display, excluded: this.showExclusions,
+    return { inline: this.display === 'table', kind: this.result?.settings.kind, filters: { ...this.filters }, page, display: this.display, excluded: this.showExclusions,
       sort: this.sort, direction: this.sortDirection, snapshotId: this.snapshotId };
   }
 

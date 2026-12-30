@@ -266,6 +266,26 @@ class Snapshot:
         self.db = db
         self.run = run
         self.count = 0
+        # Keep filter fields beside the snapshot. The run is invisible until finish.
+        db.execute("""CREATE TABLE IF NOT EXISTS audio_fields (
+            run, position, library, year, status, langs, unknown, missing, n, signature,
+            series, series_title, season, number, poster, series_url, season_url,
+            PRIMARY KEY(run, position)) WITHOUT ROWID""")
+
+    def _fields(self, pos, row):
+        codes = ','.join(row.get('languages', ()))
+        versions = row.get('versions')
+        signature = codes
+        count = len(row.get('languages', ()))
+        if versions:
+            signature = '|'.join(sorted({','.join(v['languages']) for v in versions}))
+            count = max(len(v['languages']) for v in versions)
+        return (self.run, pos, row.get('library'), row.get('year'), row.get('status'),
+                ',' + codes + ',', row.get('unknown') is not None, row.get('missingPreferred'),
+                count, signature, 'show/' + str(row['seriesId']) if row.get('seriesId') else None,
+                row.get('seriesTitle') or '', row.get('season'), row.get('episode'),
+                row.get('posterUrl') if row.get('seriesId') else None,
+                row.get('seriesWebUrl'), row.get('seasonWebUrl'))
 
     def append(self, rows, library_index=0):
         with self.db:
@@ -273,6 +293,8 @@ class Snapshot:
                 (self.run, self.count + i, row['id'], row['title'], payload, library_index)
                 for i, (row, payload) in enumerate(rows)
             ), 100)
+            self.db.executemany('INSERT INTO audio_fields VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                (self._fields(self.count + i, row) for i, (row, _) in enumerate(rows)))
             # Plex collections are inline. Series and season labels follow the
             # same last-occurrence rule as the legacy JSON exclusion map.
             labels = dict(pair for row, _ in rows for pair in group_labels(row))
@@ -345,6 +367,13 @@ def build(scope, profile):
 def _discard(db, old):
     # Delete in primary-key order to avoid journaling the same
     # pages repeatedly. Keep each write transaction bounded.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='audio_fields'").fetchone():
+        while True:
+            with db:
+                n = db.execute("""DELETE FROM audio_fields WHERE run=? AND position IN (
+                    SELECT position FROM audio_fields WHERE run=? LIMIT ?)""", (*old, *old, 4 * BATCH_SIZE)).rowcount
+            if n < 4 * BATCH_SIZE:
+                break
     for table, order in (('audio_labels', 'key'), ('audio_members', 'movie_position,group_position'),
                          ('audio_groups', 'position'), ('audio_movies', 'position')):
         while True:
@@ -456,10 +485,22 @@ def populate_projection(db, profile):
     db.execute('ATTACH DATABASE ? AS saved', (Path(path).resolve().as_uri() + '?mode=ro',))
     try:
         end = db.execute('SELECT max(position) FROM saved.audio_movies WHERE run=?', (run,)).fetchone()[0]
+        indexed = db.execute("SELECT 1 FROM saved.sqlite_master WHERE name='audio_fields'").fetchone()
+        if indexed:
+            indexed = db.execute('SELECT count(*) FROM saved.audio_fields WHERE run=?', (run,)).fetchone()[0] == (end or 0) + 1
+        tv_fields = """, series, series_title, series || '/season/' || coalesce(season,'unknown'),
+                       season, number, poster, series_url, season_url""" if tv else ''
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
             args = (run, start, start + BATCH_SIZE)
             with db:
-                db.execute(f"""
+                if indexed:
+                    db.execute(f"""INSERT INTO movie
+                        SELECT position, 'item/' || media_id, library, title, year, status,
+                               langs, unknown, missing, n, signature, 1 {tv_fields}
+                        FROM saved.audio_fields JOIN saved.audio_movies USING(run,position)
+                        WHERE run=? AND position>=? AND position<?""", args)
+                else:
+                    db.execute(f"""
                     INSERT INTO movie
                     SELECT position, 'item/' || media_id, json_extract(payload,'$.library'), title,
                            json_extract(payload,'$.year'), json_extract(payload,'$.status'),

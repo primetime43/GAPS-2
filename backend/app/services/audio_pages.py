@@ -490,6 +490,17 @@ class Projection:
         for group in groups:
             for season in group['seasons']:
                 scopes[season['key']] = self.scope(season['key'])
+        if self.tv and query.get('inline') is True:
+            remaining = 512 * 1024
+            for group in groups:
+                for season in group['seasons']:
+                    if remaining <= 0:
+                        break
+                    detail = self.tv_children(dict(query, group=group['key'], season=season['number']), fetch)
+                    remaining -= len(json.dumps(detail))
+                    if remaining >= 0:
+                        season['rows'] = detail['rows']
+                        scopes.update(detail['scopes'])
         return dict(self.totals, groups=groups, page=page, codes=self.codes, scopes=scopes)
 
     def export(self, excluded):
