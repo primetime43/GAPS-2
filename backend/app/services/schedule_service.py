@@ -260,6 +260,7 @@ class ScheduleService:
                 return
 
             owned_movies, owned_ids = movie_store.merge(cache, library_names)
+            del cache  # The merged inventory owns the references it still needs.
             result = tmdb.find_collection_gaps(
                 api_key=api_key, owned_movies=owned_movies, owned_tmdb_ids=owned_ids, show_existing=True,
             )
@@ -288,7 +289,8 @@ class ScheduleService:
             if not owned_movies:
                 return
             notification_gaps = tmdb.notification_gaps(missing)
-            notification_collections = len(movie_store.IdSet(g['collectionName'] for g in notification_gaps))
+            notification_collections = (collections if notification_gaps is missing else
+                                        len(movie_store.IdSet(g['collectionName'] for g in notification_gaps)))
             verification = {}
             if result.warning:
                 verification = {

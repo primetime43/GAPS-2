@@ -200,6 +200,7 @@ def _connect(profile_id=None, *, create=False, path=None):
     db = sqlite3.connect(path, timeout=TIMEOUT)
     try:
         db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA cache_size=-512')
         db.execute('PRAGMA synchronous=FULL')
         _initialize(db, create)
         yield db

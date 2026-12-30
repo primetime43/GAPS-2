@@ -235,11 +235,15 @@ class TmdbService:
 
     def notification_gaps(self, gaps: list[dict]) -> list[dict]:
         """Apply notification thresholds without discarding stored scan results."""
+        if isinstance(gaps, movie_store.HistoryRows) and not self._quality_filter_enabled:
+            return gaps
         selected = (g for g in gaps if self._passes_quality_filter({
             'release_date': g.get('releaseDate'),
             'vote_average': g.get('voteAverage'),
             'vote_count': g.get('voteCount'),
         }))
+        if isinstance(gaps, movie_store.HistoryRows):
+            return movie_store.HistoryRows(selected)
         return movie_store.Rows(selected) if isinstance(gaps, movie_store.Rows) else list(selected)
 
     def clear_cache(self) -> None:

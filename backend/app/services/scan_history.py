@@ -78,9 +78,20 @@ def _actionable(media_type, gaps, provider):
     return result
 
 
+class _ScheduledRows(movie_store.HistoryRows):
+    """One bounded, immutable selection for the archive, counts and notifications."""
+
+    def __init__(self, media_type, provider, selected):
+        self.media_type = media_type
+        self.provider = provider
+        super().__init__(_strip_gap(media_type, gap, provider) for gap in selected)
+
+
 def actionable_missing(media_type, gaps, provider=None):
     selected = _actionable(media_type, (g for g in gaps if not g.get('owned')), provider)
-    return movie_store.Rows(selected) if isinstance(gaps, movie_store.Rows) else list(selected)
+    if isinstance(gaps, movie_store.Rows):
+        return _ScheduledRows(media_type, provider or ('tmdb' if media_type == 'movie' else 'tvdb'), selected)
+    return list(selected)
 
 
 def _is_unaired_show(gap: dict, today: str, year: int) -> bool:
@@ -149,7 +160,13 @@ def record(
     """
     mt = 'tv' if media_type == 'tv' else 'movie'
     normalized_provider = ('tmdb' if provider == 'tmdb' else 'tvdb') if mt == 'tv' else 'tmdb'
-    if gaps is not None:
+    if (isinstance(gaps, _ScheduledRows) and gaps.media_type == mt
+            and gaps.provider == normalized_provider):
+        # Already filtered and stripped. Publish the exact set counted by
+        # this job, even if preferences change while the scan is finishing.
+        stored = gaps
+        missing = len(stored)
+    elif gaps is not None:
         selected = _actionable(mt, gaps, normalized_provider)
         reduced = (_strip_gap(mt, g, normalized_provider) for g in selected if not g.get('owned'))
         stored = movie_store.HistoryRows(reduced) if isinstance(gaps, movie_store.Rows) else list(reduced)
