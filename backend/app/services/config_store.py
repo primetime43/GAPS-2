@@ -619,6 +619,20 @@ def compress_archives():
                          name='gaps-history-compression', daemon=True).start()
 
 
+def recover_storage():
+    # Verify the original profiles before Audio imports add new snapshot ids.
+    # Otherwise a previously migrated exclusion store would route the updated
+    # profiles straight to SQLite and leave an unmatched JSON file behind.
+    try:
+        exclusion_store.migrate()
+    except (OSError, ValueError, sqlite3.Error):
+        logger.warning('Exclusion migration deferred. Check the data volume.', exc_info=True)
+    try:
+        recover_scans()
+    except (OSError, ValueError, sqlite3.Error):
+        logger.warning('Scan recovery deferred', exc_info=True)
+
+
 def recover_scans():
     """Called before scheduling, with no active scans in the application worker."""
     from app.services import audio_store
@@ -629,7 +643,6 @@ def recover_scans():
         published = set()
         for section in ('results', 'history'):
             published.update(Catalog(root, section).verify(startup=True) or {})
-        Catalog(root, 'audio').verify(startup=True)
         movie_store.recover_first_publications(root, _scan_document, published)
         _relocate_scans(root)
         for path in root.glob('*.json.tmp'):

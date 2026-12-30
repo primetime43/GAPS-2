@@ -91,7 +91,7 @@ def migrate():
         data = config.load()
         path = Path(config._sidecar_path(AUDIO))
         catalog = Catalog(config.data_dir(), 'audio')
-        saved = catalog.verify()
+        saved = catalog.verify(startup=True)
         if path.is_symlink():
             raise OSError('Unexpected Audio profile link')
         profiles = saved
