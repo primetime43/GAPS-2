@@ -15,6 +15,7 @@ import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.c
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
+import { waitForSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
@@ -76,7 +77,7 @@ export class TvCompletenessComponent implements OnInit {
     };
   }
 
-  private readPage(append = false, retry = false): void {
+  private readPage(append = false, retry = false, typing = false): void {
     const previous = this.status?.window;
     if (!this.server || !previous || this.saving || (append && this.loadingPage)) return;
     this.reading?.unsubscribe();
@@ -85,6 +86,7 @@ export class TvCompletenessComponent implements OnInit {
     this.loadingPage = true;
     const source = this.server.source;
     this.reading = this.completeness.status(source, params).pipe(
+      waitForSearch(typing),
       this.nextPage.track(append),
       // Keep the replacement request under the same cancellation and loading state.
       catchError(error => {
@@ -297,13 +299,23 @@ export class TvCompletenessComponent implements OnInit {
     return this.showExclusions ? this.exclusionsPage : this.resultsPage;
   }
   set page(page: number) {
+    this.setPage(page);
+  }
+
+  searchResults(text: string): void {
+    if (this.showExclusions) this.exclusionQuery = text;
+    else this.query = text;
+    this.setPage(1, !!text);
+  }
+
+  private setPage(page: number, typing = false): void {
     if (page === 1) {
       if (this.showExclusions) this.exclusionsCardLimit = CARD_BATCH_SIZE;
       else this.resultsCardLimit = CARD_BATCH_SIZE;
     }
     if (this.showExclusions) this.exclusionsPage = page;
     else this.resultsPage = page;
-    this.readPage();
+    this.readPage(false, false, typing);
   }
   readonly pageSize = 50;
   includeSpecials = this.loadIncludeSpecials();

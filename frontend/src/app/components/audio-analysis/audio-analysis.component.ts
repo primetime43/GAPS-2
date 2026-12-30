@@ -25,6 +25,7 @@ import {
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
+import { waitForSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
 
@@ -308,7 +309,7 @@ export class AudioAnalysisComponent {
     }
   }
 
-  private loadPage(append = false): void {
+  private loadPage(append = false, typing = false): void {
     if (!this.server || !this.snapshotId || this.refreshingSnapshot || (append && this.inFlight)) return;
     const view = this.view;
     if (!append) this.cancelPage();
@@ -321,7 +322,7 @@ export class AudioAnalysisComponent {
       cleanup?: { total: number; version: string; automatic: boolean };
       page: number; total: number; unavailable: boolean; codes: string[]; scopes: AudioScopes;
     }>(this.server.source, this.id, this.query(page)).pipe(
-      this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
+      waitForSearch(typing), this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: data => {
         this.inFlight = false;
@@ -808,7 +809,7 @@ export class AudioAnalysisComponent {
     });
   }
 
-  changeFilters(): void {
+  changeFilters(typing = false): void {
     if (!this.showExclusions) {
       this.writeStorage(this.filterKey(), this.filters);
       if (this.scanView.filters.grouped !== this.lastGrouping) {
@@ -821,7 +822,7 @@ export class AudioAnalysisComponent {
     this.view.page = 1;
     this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
-    this.rebuild();
+    this.rebuild(typing);
   }
 
   clearLanguageCount(input: HTMLInputElement): void {
@@ -1088,8 +1089,8 @@ export class AudioAnalysisComponent {
     });
   }
 
-  private rebuild(): void {
-    if (this.snapshotId) return this.loadPage();
+  private rebuild(typing = false): void {
+    if (this.snapshotId) return this.loadPage(false, typing);
     const scan = this.scanView;
     scan.results = this.result ? audioResults(this.result, scan.filters, this.exclusions, scan.sort, scan.direction) : this.emptyResults();
     scan.page = Math.min(scan.page, Math.max(1, Math.ceil(scan.results.groups.length / this.pageSize)));

@@ -3,6 +3,7 @@ import { collectionName } from '../../i18n/collection-name';
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
 import { PageRead } from '../result-pagination/page-read-retry';
+import { waitForSearch } from '../result-pagination/result-search';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
 import { catchError, filter, finalize, map, exhaustMap, takeUntil } from 'rxjs/operators';
@@ -1984,7 +1985,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     };
   }
 
-  private readMovies(append = false, ratings = false): void {
+  private readMovies(append = false, ratings = false, typing = false): void {
     this.movieRequest?.unsubscribe();
     this.fetchingMovies = true;
     const query = this.movieQuery();
@@ -1995,6 +1996,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.imdbRatings.error = '';
     }
     this.movieRequest = this.recommendationService.moviePage(query).pipe(
+      waitForSearch(typing),
       this.nextPage.track(append),
       takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
       finalize(() => {
@@ -2120,10 +2122,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     });
   }
 
-  applyFilter(resetPage = true): void {
+  applyFilter(resetPage = true, typing = false): void {
     if (this.movie) {
       if (resetPage) this.storeTablePage(1);
-      this.readMovies();
+      this.readMovies(false, false, typing);
       return;
     }
     this.syncImdbResults();

@@ -263,7 +263,7 @@
         [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="displayExclusions()"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
-        [(search)]="searchFilter" (searchChange)="applyFilter()"
+        [(search)]="searchFilter" (searchChange)="applyFilter(true, !!$event)"
         [searchPlaceholder]="mediaType === 'movie' ? 'recommended.filterMovieResults' : tvProvider === 'tmdb' ? 'recommended.filterRecommendations' : 'recommended.filterTvResults'"
         [groupSortLabel]="resultView === 'table' ? groupSortLabel : null" [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [sortDirection]="sortDirection" (sortDirectionChange)="setResultSortDirection($event)"

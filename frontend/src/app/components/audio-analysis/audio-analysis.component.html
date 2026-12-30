@@ -483,7 +483,7 @@
         <ng-template #resultsPanel>
         <div class="audio-results-toolbar mb-3">
           <label for="audio-query" class="visually-hidden">{{ (previous.settings.kind === 'tv' ? 'audio.searchShows' : 'audio.searchMovies') | translate }}</label>
-          <input id="audio-query" class="form-control dark-input" type="search" [(ngModel)]="filters.query" (ngModelChange)="changeFilters()"
+          <input id="audio-query" class="form-control dark-input" type="search" [(ngModel)]="filters.query" (ngModelChange)="changeFilters(!!$event)"
                  [placeholder]="(previous.settings.kind === 'tv' ? 'audio.searchShows' : 'audio.searchMovies') | translate">
           <div class="audio-toolbar-actions">
             <label for="audio-view" class="visually-hidden">{{ 'audio.showResults' | translate }}</label>
