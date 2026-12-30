@@ -218,7 +218,7 @@ export class AudioAnalysisComponent {
   private scopes: AudioScopes = {};
   private childRequests = new Subscription();
   readonly fetching = new Set<AudioGroup | AudioSeason>();
-  private inFlight = false;
+  protected inFlight = false;
   private excluded = false;
 
   get showExclusions() { return this.excluded; }
@@ -260,6 +260,7 @@ export class AudioAnalysisComponent {
     const view = this.view;
     if (!append) this.cancelPage();
     this.inFlight = true;
+    this.error = '';
     const grouped = this.grouped;
     const page = this.display === 'table' ? view.page : append ? view.cardLimit / CARD_BATCH_SIZE + 1 : 1;
     this.pageRequest = this.api.resultsPage<ReturnType<typeof audioResults> & {

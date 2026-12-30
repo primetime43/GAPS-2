@@ -55,7 +55,7 @@ export class TvCompletenessComponent implements OnInit {
 
   private reading?: Subscription;
   private details = new Subscription();
-  private loadingPage = false;
+  protected loadingPage = false;
 
   private parameters(pinned = true): EpisodeQuery {
     const current = this.status?.window;

@@ -1931,7 +1931,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private movieGenres: number[] = [];
   private movieRequest?: Subscription;
   protected moviePage = 0;
-  private fetchingMovies = false;
+  protected fetchingMovies = false;
   private refreshingMovie = false;
   private pendingMovie?: object;
 

@@ -57,10 +57,13 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
+  refreshing = false;
+
   load(page?: number): void {
     this.loadChanged$.next();
     if (page === undefined) this.snapshotId = undefined;
     this.loading = !this.snapshotId;
+    this.refreshing = !this.loading;
     this.error = '';
     const filter =
       this.mediaTypeFilter === 'all' ? undefined : this.mediaTypeFilter;
@@ -72,12 +75,14 @@ export class ScanHistoryComponent implements OnInit, OnDestroy {
         this.page = resp.page;
         this.total = resp.total;
         this.snapshotId = resp.snapshotId;
+        this.refreshing = false;
         this.loading = false;
       },
       error: (err) => {
         this.total = 0;
         this.entries = [];
         this.error = err?.error?.error || 'Failed to load scan history.';
+        this.refreshing = false;
         this.loading = false;
       },
     });

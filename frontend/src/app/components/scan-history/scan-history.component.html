@@ -32,6 +32,7 @@
     </div>
   </div>
 
+  @if (refreshing) { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
   <div *ngIf="loading" class="text-center py-4">
     <div class="spinner"></div>
     <p class="text-muted mt-2 mb-0">{{ 'scanHistory.loadingScanHistory' | translate }}</p>

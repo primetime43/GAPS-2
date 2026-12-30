@@ -259,7 +259,7 @@
 
     @let previous = result;
     @if (loading) {
-      <p role="status">{{ 'audio.loadingResults' | translate }}</p>
+      <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p>
     } @else if (previous || exclusionEntries.length) {
       <section aria-labelledby="audio-results" #resultsTop [class.has-audio-results]="!!previous">
         <ng-template #resultTabs>
@@ -894,8 +894,9 @@
           </div>
         </ng-template>
 
+        @if (inFlight || fetching.size) { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
         @if (!pageGroups.length) {
-          <p class="text-muted">{{ 'audio.noMatches' | translate }}</p>
+          @if (!inFlight && !error) { <p class="text-muted">{{ 'audio.noMatches' | translate }}</p> }
         } @else if (display === 'cards') {
           <div class="audio-result-list audio-card-grid">
             @for (group of pageGroups; track group.key; let groupIndex = $index) {

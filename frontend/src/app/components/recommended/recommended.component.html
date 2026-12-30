@@ -253,6 +253,7 @@
     </p>
 
     <!-- Gaps results -->
+    @if (fetchingMovies && !loadingGaps) { <p class="result-loading" role="status" aria-busy="true"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> {{ 'common.loading' | translate }}</p> }
     <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && resultSize > 0))">
       <app-discovery-header class="gap-results-header" idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
@@ -423,7 +424,7 @@
         </th>
       </ng-template>
       <!-- Groups -->
-      <p *ngIf="!filteredGroups.length" class="text-muted">
+      <p *ngIf="!fetchingMovies && !errorMessage && !filteredGroups.length" class="text-muted">
         {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
       </p>
       @let tableView = resultView === 'table';
@@ -655,7 +656,7 @@
     </div>
 
     <!-- No gaps found -->
-    <div *ngIf="!loadingGaps && !showExclusions && (scanMode || selectedItem) && resultSize === 0 && !errorMessage" class="mt-3">
+    <div *ngIf="!fetchingMovies && !loadingGaps && !showExclusions && (scanMode || selectedItem) && resultSize === 0 && !errorMessage" class="mt-3">
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>
