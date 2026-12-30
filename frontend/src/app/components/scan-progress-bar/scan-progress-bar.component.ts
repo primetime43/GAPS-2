@@ -41,6 +41,8 @@ export function roundedScanPercent(percent: number | null): number | null {
     .progress-bar-striped {
       background-size: 1rem 1rem;
       clip-path: inset(0 34% round 4px);
+      /* Keep the animation and its keyframes in the same scope for Angular. */
+      animation: waiting 1.65s ease-in-out infinite alternate;
     }
 
     @keyframes waiting {
@@ -48,8 +50,11 @@ export function roundedScanPercent(percent: number | null): number | null {
       to { clip-path: inset(0 0 0 68% round 4px); }
     }
 
+    @media (prefers-reduced-motion: reduce) {
+      .progress-bar-striped { animation: none; }
+    }
+
     @media (prefers-reduced-motion: no-preference) {
-      .progress-bar-striped { animation: waiting 1.65s ease-in-out infinite alternate; }
       .progress-bar-fill:not(.progress-bar-striped) { transition: width 0.3s ease; }
     }
   `,

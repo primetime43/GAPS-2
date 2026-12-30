@@ -30,6 +30,26 @@ describe('ScanProgressBarComponent', () => {
     expect(bar.getAttribute('aria-label')).toBe('Films');
   });
 
+  it('moves the waiting segment until a total is known, respecting reduced motion', () => {
+    const fill = update(0, null);
+    const animations = fill.getAnimations();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      expect(animations.length).toBe(0);
+    } else {
+      expect(animations.length).toBe(1);
+      const animation = animations[0];
+      if (!animation) return;
+      animation.pause();
+      animation.currentTime = 0;
+      const start = getComputedStyle(fill).clipPath;
+      animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+      expect(getComputedStyle(fill).clipPath).not.toBe(start);
+    }
+    const known = update(1, 4);
+    expect(known.getAnimations().length).toBe(0);
+    expect(bar.getAttribute('aria-valuenow')).toBe('25');
+  });
+
   it('keeps fractional widths and clamps both ends of a reported count', () => {
     expect(update(1, 8).style.width).toBe('12.5%');
     expect(bar.getAttribute('aria-valuenow')).toBe('13');
