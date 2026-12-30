@@ -17,7 +17,6 @@ class MovieCache:
         self.db = None
         self.ttl = ttl
         self.epoch = 0
-        self.import_legacy = False
         try:
             os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             self.db = sqlite3.connect(path, timeout=3, check_same_thread=False)
@@ -35,8 +34,6 @@ class MovieCache:
                 PRAGMA user_version=1;
             """)
             previous = self.db.execute('SELECT language FROM locale').fetchone()
-            self.import_legacy = not self.db.execute('SELECT 1 FROM membership LIMIT 1').fetchone() and not (
-                self.db.execute('SELECT 1 FROM groups_cache LIMIT 1').fetchone())
             if previous != (language,):
                 self.clear(language)
             else:

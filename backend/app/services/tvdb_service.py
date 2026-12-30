@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import requests
 
 from app.models.language import normalize_language
-from app.services import config_store, scan_history, movie_store, tv_store
+from app.services import config_store, legacy_cache, scan_history, movie_store, tv_store
 from app.services.redaction import redact_sensitive_text
 from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
 
@@ -317,23 +317,14 @@ class TvdbService:
                     ):
                         cache[key] = self._decode(kind, key, payload)
                         dates[key] = stamp
-                return
         except (sqlite3.Error, OSError, ValueError):
             self._disable_disk()
             return
-        if not os.path.isfile(self._cache_file):
-            return
-        try:
-            if os.path.getsize(self._cache_file) > 8 * 1024 * 1024:
-                return
-            with open(self._cache_file, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
-            logger.warning("Failed to load TVDB cache: %s", e)
-            return
-        if not isinstance(data, dict):
+        data, stamp = legacy_cache.load(self._cache_file, ('series', 'lists'))
+        if data is None:
             return
         if data.get('language', 'eng') != self._language:
+            legacy_cache.retire(self._cache_file, stamp, self._disk)
             return
         now = time.time()
         for src_key, dest, ts_dest in (
@@ -349,15 +340,27 @@ class TvdbService:
                 value = entry.get('value')
                 if not isinstance(value, dict):
                     continue
+                if src_key == 'lists' and not isinstance(value.get('series', []), list):
+                    return
                 try:
                     key = int(raw_key)
                 except (TypeError, ValueError):
+                    continue
+                if self._disk is None:
+                    return
+                try:
+                    existing = self._disk.execute('SELECT at FROM entries WHERE kind=? AND id=?',
+                                                  (src_key, key)).fetchone()
+                except (sqlite3.Error, OverflowError):
+                    return
+                if existing and existing[0] >= ts:
                     continue
                 dest[key] = value
                 ts_dest[key] = ts
                 if len(dest) >= 256:
                     self._flush_cache(evict=True)
         self._flush_cache(evict=True)
+        legacy_cache.retire(self._cache_file, stamp, self._disk)
 
     def _buffers(self):
         return (('series', self._series_cache, self._series_ts), ('lists', self._list_cache, self._list_ts))

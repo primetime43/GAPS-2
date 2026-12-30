@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 from contextvars import copy_context
 import time
@@ -13,7 +14,7 @@ from email.utils import parsedate_to_datetime
 import requests
 
 from app.models.language import normalize_language
-from app.services import config_store, movie_scan, movie_store, scan_history, tv_store
+from app.services import config_store, legacy_cache, movie_scan, movie_store, scan_history, tv_store
 from app.services.movie_cache import MovieCache
 from app.services.redaction import redact_sensitive_text
 from app.services.scan_progress import ScanProgressTracker, gap_scan_warning, persist_gap_scan
@@ -289,23 +290,44 @@ class TmdbService:
 
     def _load_persistent_cache(self) -> None:
         """Seed the SQLite cache from legacy JSON and load external-id maps."""
-        # Large legacy caches are rebuildable. Never load an unbounded JSON map.
-        collection_data = None
-        if self._movie_db.import_legacy:
-            try:
-                if os.path.getsize(self._cache_file) <= 8 * 1024 * 1024:
-                    collection_data = self._read_cache_json(self._cache_file)
-            except OSError:
-                pass
-        if collection_data and collection_data.get('language', 'en') == self._language:
-            self._load_collection_sections(collection_data)
-            self._save_collection_cache()
-
+        collection_data, stamp = legacy_cache.load(
+            self._cache_file, ('movie_collection', 'collections', 'imdb_ids', 'tv_external'))
         id_data = self._read_cache_json(self._id_cache_file)
-        if id_data is None:
-            id_data = collection_data  # migrate from the legacy combined file
+        if collection_data and (collection_data.get('imdb_ids') or collection_data.get('tv_external')):
+            self._load_id_sections(collection_data)
         if id_data:
             self._load_id_sections(id_data)
+        if not collection_data or self._movie_db.db is None:
+            return
+        if collection_data.get('imdb_ids') or collection_data.get('tv_external'):
+            if id_data is None and os.path.exists(self._id_cache_file):
+                return
+            self._save_id_cache()
+            saved = self._read_cache_json(self._id_cache_file)
+            if not saved or any(saved.get('imdb_ids', {}).get(str(k), {}).get('value') != v
+                                for k, v in self._imdb_id_cache.items() if v is not None):
+                return
+            if any(saved.get('tv_external', {}).get(str(k), {}).get('value') != v
+                   for k, v in self._tv_external_cache.items() if v and any(v.values())):
+                return
+        try:
+            if collection_data.get('language', 'en') == self._language:
+                self._load_collection_sections(collection_data)
+                db = self._movie_db.db
+                # Retry an interrupted import without overwriting newer lookups.
+                for values, times, sql in (
+                    (self._movie_collection_cache, self._mc_cache_ts, 'SELECT at FROM membership WHERE movie=?'),
+                    (self._collection_cache, self._coll_cache_ts, 'SELECT at FROM groups_cache WHERE id=?'),
+                ):
+                    for key in times:
+                        existing = db.execute(sql, (key,)).fetchone()
+                        if existing and existing[0] >= times[key]:
+                            values.pop(key, None)
+                self._save_collection_cache()
+            legacy_cache.retire(self._cache_file, stamp, self._movie_db.db)
+        except (sqlite3.Error, OverflowError):
+            self._movie_db.disable()
+            self._flush_collections()
 
     def _load_collection_sections(self, data: dict) -> None:
         now = time.time()
