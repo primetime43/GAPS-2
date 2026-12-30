@@ -2,6 +2,7 @@ import csv
 import gzip
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -50,6 +51,33 @@ class MoviePagesTest(unittest.TestCase):
         response = self.client.post('/p/movies', json=dict(self.query, **args))
         self.assertEqual(response.status_code, 200, response.data[:200])
         return response.json
+
+    def test_compressed_audio_rows_round_trip_with_legacy_text_and_projection_fallback(self):
+        rows = [movie(1, (), title='Évasion ' * 60), movie(2), movie(3, ())]
+        self.publish(rows)
+        with audio_store._connect('p') as db, db:
+            db.execute('UPDATE audio_movies SET payload=? WHERE position=2', (json.dumps(rows[2]),))
+            self.assertEqual(list(db.execute('SELECT typeof(payload) FROM audio_movies ORDER BY position')),
+                             [('blob',), ('text',), ('text',)])
+        with audio_store.read(self.profile) as (_, items):
+            self.assertEqual(list(items), rows)
+        self.filters['grouped'] = True
+        expected = self.page()
+        with audio_store._connect('p') as db, db:
+            db.execute('DELETE FROM audio_fields')
+        audio_pages.projection.cache_clear()
+        self.assertEqual(self.page(), expected)
+        with audio_store._connect('p') as db, db:
+            db.execute('UPDATE audio_movies SET payload=? WHERE position=0', (b'broken',))
+        with audio_store.read(self.profile) as (_, items):
+            with self.assertRaises(sqlite3.DatabaseError):
+                list(items)
+
+    def test_compressed_rows_decode_only_visible_positions(self):
+        self.publish([movie(i, (), title=f'{i:04}' + 'z' * 300) for i in range(160)])
+        with patch.object(audio_store, '_row_json', wraps=audio_store._row_json) as decode:
+            self.assertEqual(len(self.page()['groups']), 50)
+            self.assertEqual(decode.call_count, 50)
 
     def test_projection_hints_are_private_optional_and_scoped_to_one_run(self):
         self.publish([movie(1, ()), movie(2, ())])

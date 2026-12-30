@@ -6,6 +6,7 @@ import re
 import unicodedata
 import sqlite3
 import time
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -273,6 +274,42 @@ def _field_key(db, run, schema='main'):
     return run
 
 
+# Part of the on-disk format. Keep these bytes fixed across releases. Short
+# records benefit from a shared dictionary without depending on other rows.
+_ROW_DICTIONARY = (
+    b'{"id":"","title":"","library":"","languages":[],"missing":[],"year":null,'
+    b'"status":"issues","missingPreferred":true,"posterUrl":null,"seriesId":null,'
+    b'"seriesTitle":null,"season":null,"episode":null,"webUrl":null,'
+    b'"seriesWebUrl":null,"seasonWebUrl":null,"collections":[],"versions":[],'
+    b'"unknown":null,"belowMinimum":false,"multilingual":false,"height":null}'
+)
+
+
+def _pack_row(row, payload):
+    # Keep inline collection rows available to json_each. The other fields
+    # used by filters are already in audio_fields. Only page reads need the
+    # full row. Store independently decodable records, never a whole batch.
+    if len(payload) < 128 or row.get('collections'):
+        return payload
+    raw = payload.encode('utf-8')
+    encoder = zlib.compressobj(1, wbits=12, memLevel=3, zdict=_ROW_DICTIONARY)
+    packed = encoder.compress(raw) + encoder.flush()
+    return packed if len(packed) + 24 < len(raw) else payload
+
+
+def _row_json(payload):
+    if isinstance(payload, str):
+        return payload
+    try:
+        decoder = zlib.decompressobj(zdict=_ROW_DICTIONARY)
+        raw = decoder.decompress(payload)
+        if not decoder.eof or decoder.unused_data:
+            raise sqlite3.DatabaseError('Incomplete compressed Audio row')
+        return raw.decode('utf-8')
+    except (zlib.error, UnicodeError) as exc:
+        raise sqlite3.DatabaseError('Damaged compressed Audio row') from exc
+
+
 class Snapshot:
     def __init__(self, db, run):
         self.db = db
@@ -314,11 +351,11 @@ class Snapshot:
         self.inline_collections |= any(row.get('collections') for row, _ in rows)
         if self.simple_titles:
             self.simple_titles = all(re.fullmatch(r'[ a-zA-Z0-9]*', row['title'] or '') for row, _ in rows)
+        # Do the compression before acquiring the writer lock.
+        records = [(self.run, self.count + i, row['id'], row['title'], _pack_row(row, payload), library_index)
+                   for i, (row, payload) in enumerate(rows)]
         with self.db:
-            movie_store.insert_batches(self.db, 'INSERT INTO audio_movies', (
-                (self.run, self.count + i, row['id'], row['title'], payload, library_index)
-                for i, (row, payload) in enumerate(rows)
-            ), 100)
+            movie_store.insert_batches(self.db, 'INSERT INTO audio_movies', records, 100)
             fields = time.perf_counter()
             # One sqlite3_step per chunk instead of yielding to competing scan
             # threads on every row. 50 * 17 stays below 999 bind parameters.
@@ -583,6 +620,8 @@ def populate_projection(db, profile):
         if indexed:
             key = _field_key(db, run, 'saved')
             indexed = db.execute('SELECT count(*) FROM saved.audio_fields WHERE run=?', (key,)).fetchone()[0] == (end or 0) + 1
+        if not indexed:
+            db.create_function('audio_json', 1, _row_json)
         tv_fields = """, series, series_title, series || '/season/' || coalesce(season,'unknown'),
                        season, number, poster, series_url, season_url""" if tv else ''
         for start in range(0, (end or 0) + 1, BATCH_SIZE):
@@ -596,6 +635,10 @@ def populate_projection(db, profile):
                         WHERE f.run=? AND m.run=? AND position>=? AND position<?""", (key, *args))
                 else:
                     db.execute(f"""
+                    WITH decoded AS MATERIALIZED (
+                        SELECT position, media_id, title, audio_json(payload) payload
+                        FROM saved.audio_movies WHERE run=? AND position>=? AND position<?
+                    )
                     INSERT INTO movie
                     SELECT position, 'item/' || media_id, json_extract(payload,'$.library'), title,
                            json_extract(payload,'$.year'), json_extract(payload,'$.status'),
@@ -612,7 +655,7 @@ def populate_projection(db, profile):
                     FROM (
                         SELECT *, replace(trim(json_extract(payload,'$.languages'),'[]'),'"','') codes,
                                nullif(json_extract(payload,'$.versions'),'[]') versions {fields}
-                        FROM saved.audio_movies WHERE run=? AND position>=? AND position<?
+                        FROM decoded
                     )""", args)
                 if tv:
                     continue
@@ -622,7 +665,8 @@ def populate_projection(db, profile):
                         INSERT INTO member
                         SELECT m.position, 'collection/' || json_extract(c.value,'$.id'),
                                json_extract(c.value,'$.name'), json_extract(c.value,'$.posterUrl')
-                        FROM saved.audio_movies m, json_each(m.payload,'$.collections') c
+                        FROM saved.audio_movies m,
+                             json_each(CASE WHEN typeof(m.payload)='text' THEN m.payload END,'$.collections') c
                         WHERE m.run=? AND m.position>=? AND m.position<?""", args)
                 db.execute("""
                     INSERT INTO member
@@ -689,7 +733,7 @@ def _positioned_rows(db, run, start=0, stop=2**63 - 1, *, positions=None):
         if position != last:
             if row is not None:
                 yield last, row
-            row = json.loads(payload)
+            row = json.loads(_row_json(payload))
             last = position
         if group:
             row['collections'].append(json.loads(group))
