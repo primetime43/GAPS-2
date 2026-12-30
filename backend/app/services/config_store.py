@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.services import exclusion_store
 from app.services import movie_store
+from app.services.metadata_store import Catalog
 from app.services.media_servers import scan_scope
 from app.services.redaction import remember_configured_secrets
 
@@ -686,7 +687,9 @@ def recover_scans():
                 _retire_json(source.stem, kind)
     audio_store.recover()
     audio_store.migrate_shared()
-    profiles = get('audio_scan_profiles', {}) if (root / 'audio_scan_profiles.json').is_file() else {}
+    profiles = get('audio_scan_profiles', {}) if (
+        (root / 'audio_scan_profiles.json').is_file() or Catalog(root, 'audio').read() is not None
+    ) else {}
     if isinstance(profiles, dict):
         for pid, profile in profiles.items():
             if (isinstance(profile, dict) and profile.get('id') == pid and profile.get('scope')
@@ -703,6 +706,11 @@ def get(key: str, default=None):
             return exclusion_store.read(db, key, default)
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
+            if key == exclusion_store.AUDIO:
+                profiles = Catalog(_DATA_DIR, 'audio').read()
+                if profiles is not None:
+                    token = exclusion_token()
+                    return exclusion_store.profiles_with_rules(token, profiles) if token else profiles
             if _scan_document(key):
                 saved = _manifest(key)
                 if saved is not None:
@@ -757,6 +765,8 @@ def remove(key: str) -> None:
         return
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
+            if key == exclusion_store.AUDIO and Catalog(_DATA_DIR, 'audio').read() is not None:
+                Catalog(_DATA_DIR, 'audio').write({}, replace=True)
             try:
                 os.remove(_sidecar_path(key))
             except FileNotFoundError:

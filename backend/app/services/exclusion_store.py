@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.services import config_store as config
+from app.services.metadata_store import Catalog
 
 MARKER = 'exclusion_store_id'
 IGNORED = re.compile(r'ignored_(?:movies|shows|tmdb_shows)(?:_[a-f0-9]{64})?')
@@ -89,7 +90,17 @@ def migrate():
     with config._SIDECAR_LOCK, config._WRITE_LOCK:
         data = config.load()
         path = Path(config._sidecar_path(AUDIO))
-        profiles = json.loads(path.read_text(encoding='utf-8')) if path.exists() else data.get(AUDIO, {})
+        catalog = Catalog(config.data_dir(), 'audio')
+        saved = catalog.verify()
+        if path.is_symlink():
+            raise OSError('Unexpected Audio profile link')
+        profiles = saved
+        if profiles is None:
+            profiles = json.loads(path.read_text(encoding='utf-8')) if path.exists() else data.get(AUDIO, {})
+        if not isinstance(profiles, dict) or any(
+                not isinstance(p, dict) or p.get('id') != pid or not p.get('scope')
+                for pid, p in profiles.items()):
+            raise ValueError('Invalid Audio profiles')
         token = data.get(MARKER)
         if not token:
             pending = 'pending_exclusion_import'
@@ -124,11 +135,20 @@ def migrate():
             for profile in profiles.values():
                 if profile.get('exclusions') and read(db, audio_key(profile), {}) != profile['exclusions']:
                     raise ValueError('Conflicting audio exclusions')
-        if any('exclusions' in profile for profile in profiles.values()):
-            config._sidecar_write(AUDIO, stripped(profiles))
-        if AUDIO in data:
-            if not path.exists():
-                config._sidecar_write(AUDIO, stripped(profiles))
+        if saved is None and (profiles or path.exists() or AUDIO in data):
+            catalog.write(stripped(profiles), replace=True)
+            saved = catalog.verify()
+            if saved != stripped(profiles):
+                raise OSError('Audio profile verification failed')
+        if path.exists():
+            original = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(original, dict) and all(isinstance(p, dict) for p in original.values()):
+                if saved == stripped(original):
+                    with connection(token) as db:
+                        if all(not p.get('exclusions') or read(db, audio_key(p), {}) == p['exclusions']
+                               for p in original.values()):
+                            path.unlink()
+        if AUDIO in data and isinstance(data[AUDIO], dict) and saved == stripped(data[AUDIO]):
             data.pop(AUDIO)
             config.save(data)
 
@@ -160,4 +180,4 @@ def save_profiles(token, profiles):
                     state = read(db, 'seen/' + owner, dict(absent={}))
                     state['libraries'] = sorted(set(state.get('libraries', [])) | set(profile.get('libraries', [])))
                     write(db, 'seen/' + owner, state)
-    config._sidecar_write(AUDIO, stripped(profiles))
+    Catalog(config.data_dir(), 'audio').write(stripped(profiles), replace=True)
