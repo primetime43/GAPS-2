@@ -79,7 +79,13 @@ class MovieStoreTests(TestCase):
         path = rows.path
         self.assertTrue(rows.has_stored_posters())
         del rows
-        with patch.object(movie_store.sqlite3, 'connect', side_effect=AssertionError):
+        connect = movie_store.sqlite3.connect
+
+        def metadata_only(database, **kwargs):
+            self.assertIn('/history/metadata.sqlite3?', database)
+            return connect(database, **kwargs)
+
+        with patch.object(movie_store.sqlite3, 'connect', side_effect=metadata_only):
             self.assertTrue(config_store.get('scan_history')[0]['gaps'].has_stored_posters())
         self.assertFalse(publish({'tmdbId': 7}).has_stored_posters())
         self.assertFalse(path.exists())
@@ -168,7 +174,7 @@ class MovieStoreTests(TestCase):
         config_store.put(key, old)
         path = self.root / ('last_scan_' + 'a' * 64 + '.json')
         first = dict(gaps=movie_store.Rows(range(1001)))
-        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 config_store.put(key, first)
         self.assertEqual(config_store.get(key), old)
@@ -180,10 +186,10 @@ class MovieStoreTests(TestCase):
         config_store.put(key, dict(gaps=movie_store.Rows([2])))
         self.assertEqual(list(reader), list(range(1001)))
         self.assertEqual(config_store.get(key)['gaps'], [2])
-        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 2)
+        self.assertEqual(len(list(self.root.rglob('last_scan*.sqlite3'))), 2)
         del reader
         config_store.put(key, dict(gaps=movie_store.Rows([3])))
-        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
+        self.assertEqual(len(list(self.root.rglob('last_scan*.sqlite3'))), 1)
 
     def test_invalid_second_array_leaves_no_orphan_or_partial_update(self):
         config_store.put('last_scan', dict(gaps=movie_store.Rows([1])))
@@ -223,14 +229,14 @@ class MovieStoreTests(TestCase):
         source = [dict(id='abc', gaps=[dict(name='film "été"' * 9000), dict(tmdbId=7)], missing=2)]
         path.write_text(json.dumps(source, ensure_ascii=False), encoding='utf-8')
         original = path.read_bytes()
-        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 scan_history.load()
         self.assertEqual([p for p in self.root.rglob('*') if p.is_file()], [path])
         self.assertEqual(scan_history.load(include_gaps=True), source)
         self.assertIsNotNone(scan_history.get_by_id('abc')['gaps'].path)
         self.assertEqual(path.read_bytes(), original)
-        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
+        self.assertEqual(len(list(self.root.rglob('scan_history*.sqlite3'))), 1)
 
     def test_invalid_legacy_history_does_not_activate_or_overwrite(self):
         path = self.root / ('scan_history_' + 'a' * 64 + '.json')
@@ -243,7 +249,7 @@ class MovieStoreTests(TestCase):
     def test_history_recovers_manifest_and_isolates_only_missing_entry(self):
         for i in range(3):
             scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=i, year='2000')]))
-        path = next(self.root.glob('*.v1.json'))
+        path = config_store.Catalog(self.root, 'history').primary
         expected = scan_history.load()
         path.write_text('{')
         self.assertEqual(scan_history.load(), expected)
@@ -270,7 +276,7 @@ class MovieStoreTests(TestCase):
         path = config_store.get('scan_history')[0]['gaps'].path
         marker = Path(str(path) + '.pending')
         marker.touch()
-        (self.root / (key + '.v1.json')).unlink()
+        config_store.Catalog(self.root, 'history').primary.unlink()
         config_store.recover_scans()
         self.assertFalse(marker.exists())
         self.assertEqual(list(config_store.get('scan_history')[0]['gaps']), [dict(tmdbId=8)])
@@ -287,7 +293,7 @@ class MovieStoreTests(TestCase):
         config_store.recover_scans()
         config_store.recover_scans()
         self.assertEqual(list(scan_history.get_by_id('legacy')['gaps']), [dict(tmdbId=2)])
-        self.assertEqual(len(list(self.root.rglob('*.sqlite3'))), 1)
+        self.assertEqual(len(list(self.root.rglob('scan_history*.sqlite3'))), 1)
 
     def test_migrate_v1_history_only_when_not_pinned(self):
         import sqlite3

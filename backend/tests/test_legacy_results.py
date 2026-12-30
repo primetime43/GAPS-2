@@ -11,6 +11,7 @@ class LegacyResultsTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(store, '_DATA_DIR', str(self.root)))
+        self.enterContext(patch.object(store, '_cache', {}))
         self.enterContext(patch.object(store, 'exclusion_token', return_value=None))
 
     def legacy(self, key, value):
@@ -46,6 +47,28 @@ class LegacyResultsTests(unittest.TestCase):
         self.assertFalse(old.exists())
         for scope, expected in ((first, 42), (second, 2)):
             self.assertEqual(list(store.get(key + '_' + scope)['shows']), [{'id': expected}])
+
+    def test_json_manifest_import_retries_and_reads_a_lone_mirror(self):
+        key = 'last_scan_' + 'e' * 64
+        store.put(key, dict(gaps=movie_store.Rows([{'id': 42}])))
+        catalog = store.Catalog(self.root, 'results')
+        saved = catalog.verify()[key]
+        for damaged in (False, True):
+            catalog.primary.unlink()
+            catalog.mirror.unlink()
+            mirror = self.legacy(key + '.v1.mirror', saved)
+            if damaged:
+                self.legacy(key + '.v1', saved).write_text('{')
+            with patch.object(store.Catalog, 'write', side_effect=OSError('full')):
+                store.recover_scans()
+                self.assertTrue(mirror.exists())
+                self.assertEqual(list(store.get(key)['gaps']), [{'id': 42}])
+            store.recover_scans()
+            self.assertFalse(list(self.root.glob('*.json')))
+            self.assertEqual(catalog.verify()[key], saved)
+        store.remove(key)
+        self.assertIsNone(store.get(key))
+        self.assertNotIn(key, catalog.verify())
 
     def test_audio_import_requires_exact_profile_and_all_rows(self):
         pid = 'c' * 32

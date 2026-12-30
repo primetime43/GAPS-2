@@ -762,7 +762,7 @@ def reclaim(root, key, data):
     purge(root, key, keep)
 
 
-def recover_first_publications(root, is_scan):
+def recover_first_publications(root, is_scan, published=()):
     """Reclaim only explicitly marked, unpublished files, before any worker starts."""
     for folder in (root / 'history', root / 'results'):
         for marker in folder.glob('*.sqlite3.pending'):
@@ -772,7 +772,8 @@ def recover_first_publications(root, is_scan):
                 continue
             try:
                 # The process may have died after publishing either manifest.
-                if not any((root / (key + suffix)).exists() for suffix in ('.v1.json', '.v1.mirror.json')):
+                if key not in published and not any(
+                        (root / (key + suffix)).exists() for suffix in ('.v1.json', '.v1.mirror.json')):
                     Path(str(path) + '-journal').unlink(missing_ok=True)
                     path.unlink(missing_ok=True)
                 marker.unlink()
@@ -853,12 +854,10 @@ def publish(folder, key, data, write):
             token = uuid4().hex
             label = labels.get(id(rows), '')
             path = root / f'{key}.{label}{token}.sqlite3'
-            # Until the first manifest exists, normal manifest-based reclamation
-            # cannot discover an interrupted write. Mark only our own new file.
-            if not (root.parent / (key + '.v1.json')).exists():
-                marker = Path(str(path) + '.pending')
-                marker.touch(mode=0o600, exist_ok=False)
-                pending.append(marker)
+            # A crash can happen before the first catalog transaction.
+            marker = Path(str(path) + '.pending')
+            marker.touch(mode=0o600, exist_ok=False)
+            pending.append(marker)
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             created.append(path)
             with closing(sqlite3.connect(path)) as db:

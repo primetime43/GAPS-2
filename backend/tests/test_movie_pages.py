@@ -251,7 +251,7 @@ class PublishedRowsTest(unittest.TestCase):
         verified = self.finish('a')
         scan_progress.persist_gap_scan('last_scan', verified, '', tracker=self.tracker)
         snapshot = self.finish('b')
-        with patch.object(config_store, '_sidecar_write', side_effect=OSError('full')):
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 scan_progress.persist_gap_scan('last_scan', snapshot, '', tracker=self.tracker)
         self.assertIs(self.tracker.snapshot['gaps'], snapshot['gaps'])

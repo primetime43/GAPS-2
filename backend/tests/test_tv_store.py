@@ -153,7 +153,7 @@ class SeriesStorageTests(TestCase):
             legacy = dict(provider=provider, gaps=[dict(name='old')])
             config_store.put(key, legacy)
             new = dict(provider=provider, gaps=movie_store.Rows([dict(name='new')]))
-            with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+            with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
                 with self.assertRaises(OSError):
                     config_store.put(key, new)
             self.assertEqual(config_store.get(key), legacy)

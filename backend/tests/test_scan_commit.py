@@ -100,7 +100,7 @@ class ScanCommitTest(unittest.TestCase):
                 references.append(weakref.ref(rows))
                 # Only the current result and its incremental ownership keys.
                 self.assertEqual(len(list((Path(folder) / 'results').glob('last_scan.*.sqlite3'))), 2)
-                self.assertEqual(len(list((Path(folder) / 'history').glob('*.sqlite3'))), min(mid, 50))
+                self.assertEqual(len(list((Path(folder) / 'history').glob('scan_history.*.sqlite3'))), min(mid, 50))
             gc.collect()
             self.assertTrue(all(ref() is None for ref in references[:-1]))
             history = scan_history.load(include_gaps=True)

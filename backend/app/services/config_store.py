@@ -441,20 +441,13 @@ def _legacy_documents(root):
             yield path, 'shared_episodes'
 
 
+def _catalog(key):
+    return Catalog(_DATA_DIR, 'history' if key.startswith('scan_history') else 'results')
+
+
 def _verified_result(key):
-    """Only retire the previous format after both manifests and their rows are readable."""
-    primary = Path(_sidecar_path(key + '.v1'))
-    mirror = Path(_sidecar_path(key + '.v1.mirror'))
-    if any(p.is_symlink() or not p.is_file() for p in (primary, mirror)):
-        return False
-    with primary.open('rb') as f, mirror.open('rb') as other:
-        while chunk := f.read(65536):
-            if chunk != other.read(len(chunk)):
-                return False
-        if other.read(1):
-            return False
-        f.seek(0)
-        raw = json.load(f)
+    """Only retire the previous format after both catalogs and their rows are readable."""
+    raw = (_catalog(key).verify() or {}).get(key)
     if not raw:
         return False
     data = movie_store.decode(_DATA_DIR, key, raw)
@@ -489,8 +482,7 @@ def _retire_json(key, kind):
             # tell which provider it belongs to. Protect both fallback paths.
             suffix = key[len('last_tv_scan'):]
             keys = ['last_tv_scan_' + provider + suffix for provider in ('tvdb', 'tmdb')]
-            ready = (all(Path(_sidecar_path(k + '.v1')).is_file() for k in keys)
-                     and all(_verified_result(k) for k in keys))
+            ready = all(_verified_result(k) for k in keys)
         elif kind == 'shared_episodes':
             scopes = movie_store.episode_scopes(path)
             with closing(scopes):
@@ -538,22 +530,20 @@ def _import_fallback(path, kind):
 
 
 def _publish_manifest(key, value):
-    # The first rename commits the snapshot. Never propagate a mirror failure
-    # to publish(), which would then discard the newly committed databases.
-    mirror = Path(_sidecar_path(key + '.mirror'))
-    mirror.unlink(missing_ok=True)
-    _sidecar_write(key, value)
-    try:
-        _sidecar_write(key + '.mirror', value)
-    except OSError:
-        logger.warning('Could not mirror scan manifest %s', key)
+    name = key.removesuffix('.v1')
+    _catalog(name).write({name: value})
 
 
 def _manifest(key):
+    saved = _catalog(key).read(key)
+    if saved and key in saved:
+        return movie_store.decode(_DATA_DIR, key, saved[key])
     history = key.startswith('scan_history')
     damaged = False
     for suffix in ('.v1', '.v1.mirror'):
         path = Path(_sidecar_path(key + suffix))
+        if path.is_symlink():
+            raise OSError('Unexpected scan manifest link')
         try:
             with path.open(encoding='utf-8') as f:
                 data = json.load(f)
@@ -566,9 +556,12 @@ def _manifest(key):
             logger.warning('Isolating unreadable scan manifest %s', path.name)
             path.rename(path.with_name(path.name + '.' + uuid.uuid4().hex + '.damaged'))
             continue
-        if suffix == '.v1.mirror':
-            _sidecar_write(key + '.v1', data)
-        return movie_store.decode(_DATA_DIR, key, data)
+        decoded = movie_store.decode(_DATA_DIR, key, data)
+        try:
+            _publish_manifest(key + '.v1', data)
+        except OSError:
+            logger.warning('Deferring manifest migration for %s', key)
+        return decoded
     if damaged:
         # Keep a durable tombstone. Never silently resurrect a stale JSON scan.
         empty = [] if history else {}
@@ -633,7 +626,10 @@ def recover_scans():
     if not root.is_dir():
         return
     with _SIDECAR_LOCK:
-        movie_store.recover_first_publications(root, _scan_document)
+        published = set()
+        for section in ('results', 'history'):
+            published.update(Catalog(root, section).verify() or {})
+        movie_store.recover_first_publications(root, _scan_document, published)
         _relocate_scans(root)
         for path in root.glob('*.json.tmp'):
             key = path.name[:-9].removesuffix('.mirror').removesuffix('.v1')
@@ -657,17 +653,21 @@ def recover_scans():
                 logger.warning('Isolated malformed historical JSON for %s', key)
             except (OSError, ValueError):
                 logger.warning('History import deferred for %s', key, exc_info=True)
-        for path in root.glob('*.v1.json'):
-            key = path.name[:-8]
+        legacy = {p.name.removesuffix(suffix) for suffix in ('.v1.json', '.v1.mirror.json')
+                  for p in root.glob('*' + suffix) if not p.is_symlink()}
+        for key in published | legacy:
             if not _scan_document(key):
                 continue
             try:
                 data = _manifest(key)
                 if data:
                     movie_store.reclaim(root, key, data)
-                    if not Path(_sidecar_path(key + '.v1.mirror')).exists():
-                        with path.open(encoding='utf-8') as document:
-                            _sidecar_write(key + '.v1.mirror', json.load(document))
+                if key in legacy and (_verified_result(key) or (
+                        data in ([], {}) and (_catalog(key).verify() or {}).get(key) == data)):
+                    for suffix in ('.v1.mirror', '.v1'):
+                        path = Path(_sidecar_path(key + suffix))
+                        if not path.is_symlink():
+                            path.unlink(missing_ok=True)
             except movie_store.InvalidSnapshot:
                 # A rescan must be able to publish even if the last result was lost.
                 for suffix in ('.v1', '.v1.mirror'):
@@ -742,7 +742,8 @@ def put(key: str, value) -> None:
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             if _scan_document(key) and (
-                os.path.isfile(_sidecar_path(key + '.v1')) or movie_store.has_rows(value)
+                movie_store.has_rows(value) or os.path.isfile(_sidecar_path(key + '.v1'))
+                or os.path.isfile(_sidecar_path(key + '.v1.mirror')) or _catalog(key).read(key)
             ):
                 _ensure_dir()
                 movie_store.publish(_DATA_DIR, key, value, _publish_manifest)
@@ -777,6 +778,8 @@ def remove(key: str) -> None:
                 except FileNotFoundError:
                     pass
                 Path(_sidecar_path(key + '.v1.mirror')).unlink(missing_ok=True)
+                if _catalog(key).read(key):
+                    _catalog(key).write({key: None})
                 movie_store.purge(_DATA_DIR, key)
             _strip_encrypted_key(key)  # also clear any pre-migration copy
         return

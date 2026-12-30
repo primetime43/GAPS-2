@@ -144,13 +144,13 @@ class EpisodeStorageTests(unittest.TestCase):
         def scan(name):
             return self.service.run_scheduled('jellyfin', media, active, [name])
 
-        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
             self.assertIsNotNone(scan('fail')[1])
         self.assertEqual(path.read_bytes(), previous)
         self.assertIsNone(scan('first')[1])
         reopened = TvCompletenessService(self.tmdb)
         reader = reopened.status(scope)['result']['shows']
-        with patch.object(config_store.os, 'replace', side_effect=OSError('full')):
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
             self.assertIsNotNone(scan('fail')[1])
         self.assertEqual(reopened.status(scope)['result']['libraries'], ['first'])
         self.assertIsNone(scan('second')[1])

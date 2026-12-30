@@ -69,12 +69,15 @@ class ScanCleanupTests(unittest.TestCase):
             path.write_text('{"gaps":[]}')
         with patch.object(config_store, '_retire_result'):
             config_store.put(self.key, dict(gaps=movie_store.Rows([1])))
-        mirror = self.root / (self.key + '.v1.mirror.json')
-        saved = mirror.read_bytes()
-        mirror.write_text('{}')
-        config_store.recover_scans()
+        catalog = config_store.Catalog(self.root, 'results')
+        saved = catalog.mirror.read_bytes()
+        (self.root / 'other').mkdir()
+        other_catalog = config_store.Catalog(self.root / 'other', 'results')
+        other_catalog.write({self.key: {}})
+        catalog.mirror.write_bytes(other_catalog.primary.read_bytes())
+        config_store._retire_result(self.key)
         self.assertTrue(old.exists())
-        mirror.write_bytes(saved)
+        catalog.mirror.write_bytes(saved)
         with patch.object(movie_store.Rows, 'iter_records', side_effect=OSError('unreadable')):
             config_store.recover_scans()
         self.assertTrue(old.exists())
@@ -172,7 +175,7 @@ class ScanCleanupTests(unittest.TestCase):
                     else:
                         self.assertFalse((root / (self.key + '.json')).exists())
                         self.assertEqual(list(config_store.get(self.key)['gaps']), [2])
-                        self.assertEqual(len(list(root.rglob('*.sqlite3'))), 1)
+                        self.assertEqual(len(list(root.rglob('last_scan*.sqlite3'))), 1)
                     config_store.put(self.key, dict(gaps=movie_store.Rows([3])))
                     self.assertEqual(list(config_store.get(self.key)['gaps']), [3])
 
