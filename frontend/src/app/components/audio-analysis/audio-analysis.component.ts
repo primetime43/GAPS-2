@@ -6,7 +6,7 @@ import { Component, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timer } from 'rxjs';
+import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timeout, timer } from 'rxjs';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
@@ -712,6 +712,12 @@ export class AudioAnalysisComponent {
     });
   }
 
+  protected currentLibraryNumber(scan: AudioProgress): number {
+    // At the last batch, processed includes the library still displayed.
+    const index = this.selectedProfile?.libraries.indexOf(scan.library) ?? -1;
+    return index >= 0 ? index + 1 : Math.min(scan.total, scan.processed + 1);
+  }
+
   refreshResults(): void {
     if (!this.server || !this.id || this.progress || this.loading || this.busy || this.inFlight) return;
     this.error = '';
@@ -747,7 +753,7 @@ export class AudioAnalysisComponent {
   cancelScan(): void {
     if (!this.server || !this.progress || this.progress.cancelling || this.busy) return;
     this.busy = true;
-    this.api.cancel(this.server.source, this.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.api.cancel(this.server.source, this.id).pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
         if (this.progress) this.progress = { ...this.progress, cancelling: true };
         this.busy = false;

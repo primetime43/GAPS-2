@@ -34,6 +34,28 @@ describe('Shared scan controls', () => {
     expect(fixture.nativeElement.querySelector('[role=progressbar]').getAttribute('aria-valuenow')).toBe('67');
   });
 
+  it('checks long background visits only once and never during a scan', () => {
+    const fixture = TestBed.createComponent(ScanPanelComponent);
+    const hidden = spyOnProperty(document, 'hidden').and.returnValue(true);
+    const now = spyOn(Date, 'now').and.returnValue(0);
+    const resume = jasmine.createSpy();
+    fixture.componentInstance.resume.subscribe(resume);
+    const change = () => fixture.componentInstance.visibilityChanged();
+    change();
+    now.and.returnValue(30000);
+    hidden.and.returnValue(false);
+    change();
+    change();
+    expect(resume).toHaveBeenCalledTimes(1);
+    hidden.and.returnValue(true);
+    change();
+    fixture.componentRef.setInput('running', true);
+    now.and.returnValue(90000);
+    hidden.and.returnValue(false);
+    change();
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
   it('routes a single primary action and locks it while stopping', () => {
     const fixture = TestBed.createComponent(ScanActionComponent);
     const start = jasmine.createSpy(), stop = jasmine.createSpy();

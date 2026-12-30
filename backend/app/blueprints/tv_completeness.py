@@ -78,6 +78,8 @@ def _status_response(status):
 def get_status():
     source, media, active = _connection()
     scope = server_scope(source, active, media)
+    if request.args.get('summary') == 'true':
+        return jsonify(current_app.tv_completeness_service.summary(scope))
     if request.args.get('paged') == 'true':
         if request.args.get('monitor') == 'true':
             progress = current_app.tv_completeness_service.manual_progress(scope)

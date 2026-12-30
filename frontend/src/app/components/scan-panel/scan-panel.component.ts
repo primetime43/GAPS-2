@@ -1,5 +1,5 @@
-import { DecimalPipe } from '@angular/common';
-import { Component, computed, input, output } from '@angular/core';
+import { Component, computed, inject, input, output } from '@angular/core';
+import { I18nService } from '../../services/i18n.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { roundedScanPercent, scanPercent, ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
 
@@ -23,7 +23,7 @@ import { roundedScanPercent, scanPercent, ScanProgressBarComponent } from '../sc
     :host { display: block; min-width: 0; max-width: 100%; }
     :host([library-actions]) { margin-top: 1.625rem; }
     @media (max-width: 767px) { :host([library-actions]) { margin-top: 0; } }
-    .btn { min-width: min(100%, 10.25rem); max-width: 100%; min-height: 2.5rem; overflow-wrap: anywhere; }
+    .btn { min-width: 10.25rem; max-width: 100%; min-height: 2.5rem; overflow-wrap: anywhere; }
     .btn-outline-danger { --bs-btn-color: #ff858d; --bs-btn-border-color: #ec6571; }
     @media (max-width: 767px) { .btn { width: 100%; min-height: 44px; } }
   `,
@@ -41,7 +41,8 @@ export class ScanActionComponent {
 
 @Component({
   selector: 'app-scan-panel',
-  imports: [DecimalPipe, TranslatePipe, ScanProgressBarComponent],
+  imports: [TranslatePipe, ScanProgressBarComponent],
+  host: { '(document:visibilitychange)': 'visibilityChanged()' },
   templateUrl: './scan-panel.component.html',
   styleUrl: './scan-panel.component.scss',
 })
@@ -55,4 +56,23 @@ export class ScanPanelComponent {
   readonly refreshing = input(false);
   readonly refreshDisabled = input(false);
   readonly refresh = output<void>();
+  readonly resume = output<void>();
+  readonly stopping = input(false);
+  private readonly i18n = inject(I18nService);
+  private hiddenAt?: number;
+
+  protected number(value: number | null | undefined): string {
+    return value?.toLocaleString(this.i18n.language) ?? '';
+  }
+
+  visibilityChanged(): void {
+    if (document.hidden) {
+      this.hiddenAt = Date.now();
+      return;
+    }
+    const since = this.hiddenAt;
+    this.hiddenAt = undefined;
+    if (since !== undefined && Date.now() - since >= 30000 &&
+        !this.running() && !this.refreshing() && !this.refreshDisabled()) this.resume.emit();
+  }
 }

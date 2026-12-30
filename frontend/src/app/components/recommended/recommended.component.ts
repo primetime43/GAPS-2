@@ -6,7 +6,7 @@ import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultSearch } from '../result-pagination/result-search';
 import { NavigationEnd, Router } from '@angular/router';
 import { forkJoin, Observable, Subject, Subscription, timer } from 'rxjs';
-import { catchError, filter, finalize, map, exhaustMap, takeUntil } from 'rxjs/operators';
+import { catchError, filter, finalize, map, exhaustMap, takeUntil, timeout } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
 import { LibraryService } from '../../services/library.service';
@@ -86,7 +86,8 @@ interface CompletedScan {
 }
 
 interface UnifiedProgress {
-  label: string;        // main status line ("Checking your shows... 120 / 658")
+  label: string;
+  unit: string;
   processed: number;
   total: number;
   currentLabel: string; // sub-line ("Checking: <title>")
@@ -414,6 +415,16 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   scanProgress: UnifiedProgress | null = null;
   refreshing = false;
   stopping = false;
+  stopped = false;
+
+  checkForUpdates(): void {
+    if (!this.scanMode || this.viewingSavedScan || this.pendingIgnoreGap || this.pendingGroupExclusion) return;
+    const summary = this.mediaType === 'tv' ? this.tvdb.getScanStatus(this.tvProvider) : this.recommendationService.getScanStatus();
+    summary.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$), catchError(() => of(null))).subscribe(state => {
+      if (state?.status === 'done' && state.completed_at !== this.lastCheckedAt &&
+          !this.pendingIgnoreGap && !this.pendingGroupExclusion) this.refreshResults();
+    });
+  }
 
   get scanningLibrary(): boolean {
     return this.loadingGaps && this.scanMode && !this.viewingSavedScan;
@@ -426,6 +437,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       this.loadSavedScan(this.savedMovieId);
       return;
     }
+    this.stopped = false;
     this.refreshing = true;
     this.errorMessage = '';
     this.getScanProgress(true).pipe(
@@ -553,6 +565,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   private mediaChanged$ = new Subject<void>();
 
   private cancelResultRequests(resetTvLists = true): void {
+    this.stopped = false;
     this.useMovie();
     this.groupExclusionSaving = false;
     this.pendingIgnoreGap = null;
@@ -1192,6 +1205,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
           if (progress.status === 'done') {
             this.stopPolling();
+            this.errorMessage = '';
             this.loadingGaps = false;
             this.scanProgress = null;
             const scanLibs = progress.libraries?.length ? progress.libraries : [...scanLibraries];
@@ -1200,6 +1214,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           } else if (progress.status === 'error') {
             this.finishUnsuccessfulScan(progress.error || this.i18n.translate('recommended.scanFailed'));
           } else if (progress.status === 'cancelled' || progress.status === 'idle') {
+            this.stopped = progress.status === 'cancelled';
             this.finishUnsuccessfulScan('');
           }
         },
@@ -1217,9 +1232,10 @@ export class RecommendedComponent implements OnInit, OnDestroy {
       ? this.tvdb.cancelScan(this.tvProvider)
       : this.recommendationService.cancelScan();
     // Acknowledgement does not guarantee that the worker has released its resources.
-    cancel$.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
+    const poll = this.pollSub;
+    cancel$.pipe(timeout(15000), takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
       error: () => {
-        if (!this.stopping) return;
+        if (!this.stopping || this.pollSub !== poll) return;
         this.stopping = false;
         this.errorMessage = this.i18n.translate('scanControls.cancelFailed');
       },
@@ -1254,6 +1270,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           : this.i18n.translate('recommended.checkingShows');
       return {
         label: phaseLabel,
+        unit: phase === 'shows' ? 'scan.shows' : phase === 'franchises' ? 'scan.franchises' : 'scan.titles',
         processed, total,
         currentLabel: phase === 'shows' ? (p.current_show || '') : '',
         groupsFound: p.franchises_found || 0,
@@ -1265,6 +1282,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
     return {
       label: this.i18n.translate('recommended.scanningMovies'),
+      unit: 'scan.movies',
       processed, total,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,

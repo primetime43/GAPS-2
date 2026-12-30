@@ -64,6 +64,7 @@ export interface EpisodeWindow {
 export interface CompletenessStatus {
   manual?: boolean;
   runId?: string;
+  activeLibraries?: string[];
   cancelling?: boolean;
   cancelledRunId?: string;
   window?: EpisodeWindow;
@@ -109,6 +110,10 @@ export class TvCompletenessService {
 
   export(source: MediaServerSource, query: EpisodeQuery) {
     return this.http.get(this.url, { params: { source, paged: true, ...query }, responseType: 'blob' });
+  }
+
+  summary(source: MediaServerSource) {
+    return this.http.get<{ scanning: boolean; completedAt?: string }>(this.url, { params: { source, summary: true } });
   }
 
   cancel(source: MediaServerSource, runId: string) {

@@ -194,6 +194,8 @@ class EpisodeStorageTests(unittest.TestCase):
             try:
                 self.assertTrue(started.wait(10))
                 progress = client.get('/episodes?source=jellyfin&paged=true&monitor=true').json
+                self.assertEqual(progress['activeLibraries'], ['A'])
+                self.assertEqual(client.get('/episodes?source=jellyfin&summary=true').json, {'scanning': True})
                 token = progress['runId']
                 self.assertEqual(client.post(cancel, json={'runId': 'old'}).status_code, 409)
                 self.assertFalse(self.service.cancel('other', token))
@@ -210,6 +212,8 @@ class EpisodeStorageTests(unittest.TestCase):
         self.assertIsNone(status['error'])
         self.assertEqual(status['cancelledRunId'], token)
         self.assertEqual(status['result']['libraries'], ['previous'])
+        self.assertEqual(client.get('/episodes?source=jellyfin&summary=true').json,
+                         dict(scanning=False, completedAt=status['result']['completedAt']))
         self.assertEqual(client.post(cancel, json={'runId': token}).status_code, 409)
         media.get_library_episodes.side_effect = None
         self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['new'])[1])

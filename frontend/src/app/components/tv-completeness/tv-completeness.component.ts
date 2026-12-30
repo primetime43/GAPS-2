@@ -5,7 +5,7 @@ import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Subscription, catchError, concatMap, from, finalize, exhaustMap, map, retry, takeWhile, throwError, timeout, timer } from 'rxjs';
+import { Subscription, catchError, concatMap, from, finalize, exhaustMap, map, of, retry, takeWhile, throwError, timeout, timer } from 'rxjs';
 import { I18nService } from '../../services/i18n.service';
 import { ExportFormat, ExportRow, ExportService } from '../../services/export.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -587,6 +587,7 @@ export class TvCompletenessComponent implements OnInit {
     const server = this.server;
     this.error = '';
     this.stopped = false;
+    if (this.status) this.status = { ...this.status, runId: undefined, progress: null, error: null };
     this.scanning = true;
     this.suspendResults();
     this.completeness.scan(server.source, [...this.selected]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -612,6 +613,16 @@ export class TvCompletenessComponent implements OnInit {
         this.stopping = false;
         this.error = this.i18n.translate('scanControls.cancelFailed');
       },
+    });
+  }
+
+  checkForUpdates(): void {
+    if (!this.server || this.scanning || this.loading || this.saving || this.pendingAction) return;
+    const server = this.server;
+    this.completeness.summary(server.source).pipe(
+      catchError(() => of(null)), takeUntilDestroyed(this.destroyRef),
+    ).subscribe(state => {
+      if (state && this.server === server && (state.scanning || state.completedAt !== this.previousAt)) this.refresh();
     });
   }
 
@@ -717,7 +728,7 @@ export class TvCompletenessComponent implements OnInit {
         }
         if (status.window && status.scanning && this.status?.window?.snapshotId === status.window.snapshotId) {
           this.scanning = true;
-          this.status = { ...this.status, runId: status.runId, cancelling: status.cancelling,
+          this.status = { ...this.status, runId: status.runId, activeLibraries: status.activeLibraries, cancelling: status.cancelling,
             progress: status.progress, scanning: true };
           this.loading = false;
           return;

@@ -39,7 +39,7 @@ describe('TV completeness', () => {
 
   beforeEach(() => {
     localStorage.removeItem(includeSpecialsKey);
-    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'cancel', 'setExclusion', 'details', 'seasonBatch']);
+    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'summary', 'scan', 'cancel', 'setExclusion', 'details', 'seasonBatch']);
     service.status.and.returnValue(of(status));
     TestBed.configureTestingModule({
       imports: [TvCompletenessComponent],
@@ -74,6 +74,22 @@ describe('TV completeness', () => {
     fixture.nativeElement.querySelector('.refresh').click();
     tick();
     expect(service.status).toHaveBeenCalledTimes(4);
+    expect(service.scan).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('keeps the existing page on return unless a new scan is available', fakeAsync(() => {
+    service.summary.and.returnValues(of({ scanning: false, completedAt: status.result!.completedAt }),
+      of({ scanning: false, completedAt: 'new' }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.checkForUpdates();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(1);
+    fixture.componentInstance.checkForUpdates();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(2);
     expect(service.scan).not.toHaveBeenCalled();
     fixture.destroy();
   }));

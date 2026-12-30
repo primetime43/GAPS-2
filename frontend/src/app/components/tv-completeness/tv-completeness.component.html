@@ -15,13 +15,13 @@
   <app-discovery-header section="intro" class="scan-header" idPrefix="episode-scan" mediaType="tv"
     title="tvCompleteness.findMissingTvEpisodes"
     description="tvCompleteness.findMissingTvEpisodesDescription"
-    [showLibraries]="!!server" [libraries]="libraries" [selectedLibraries]="selected"
+    [showLibraries]="!!server" [libraries]="libraries" [selectedLibraries]="scanning && status?.activeLibraries || selected"
     [serverName]="server?.server || ''" libraryLabel="discovery.librariesToCheck"
     [librariesDisabled]="loading || scanning || saving" (libraryToggle)="toggleLibrary($event)">
     <app-scan-action library-actions class="scan-actions" [disabled]="loading || saving || !selected.length"
       [running]="scanning" [stopDisabled]="!status?.runId" [stopping]="stopping"
       (start)="scan()" (stop)="stopScan()" />
-    <app-scan-panel library-details class="scan-details" [running]="scanning" [refreshing]="loading"
+    <app-scan-panel library-details class="scan-details" [running]="scanning" [refreshing]="loading" [stopping]="stopping" (resume)="checkForUpdates()"
       [refreshDisabled]="saving || loadingPage || !!pendingAction" (refresh)="refresh()"
       [phase]="(status?.progress?.total ? 'scan.episodes' : 'scan.loading') | translate"
       [processed]="status?.progress?.processed" [total]="status?.progress?.total"

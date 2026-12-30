@@ -72,10 +72,10 @@
           (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp') : 'recommended.movieScanHelp') | translate"
         [stopDisabled]="!scanProgress" [stopping]="stopping" (start)="runPrimaryScan()" (stop)="stopScan()" />
       <div library-details>
-        <app-scan-panel class="scan-details" [running]="scanningLibrary" [refreshing]="refreshing"
+        <app-scan-panel class="scan-details" [running]="scanningLibrary" [refreshing]="refreshing" [stopping]="stopping" (resume)="checkForUpdates()"
           [refreshDisabled]="loadingGaps || loadingItems || fetchingMovies || !!selectedItem || groupExclusionSaving"
           (refresh)="refreshResults()" [phase]="scanProgress?.label || ('recommended.startingScan' | translate)"
-          [processed]="scanProgress?.processed" [total]="scanProgress?.total">
+          [unit]="(scanProgress?.unit || 'scan.titles') | translate" [processed]="scanProgress?.processed" [total]="scanProgress?.total">
           <div scan-info>
             @if (scanProgress; as progress) {
               {{ progress.groupsFound }} {{ progress.groupsLabel }}
@@ -93,7 +93,9 @@
               <span *ngIf="lastCheckedLibraries.length"> · {{ lastCheckedLibraries.join(', ') }}</span>
             </ng-container>
             <ng-template #notScanned>
+              @if (!scanningLibrary) {
               {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
+              }
             </ng-template>
           </div>
           <button scan-options *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
@@ -116,6 +118,7 @@
       </div>
     </app-discovery-header>
 
+    @if (stopped) { <p class="text-muted" role="status">{{ 'scan.stopped' | translate }}</p> }
     <!-- Loading items -->
     <div *ngIf="loadingItems" class="text-center mt-4">
       <div class="spinner"></div>

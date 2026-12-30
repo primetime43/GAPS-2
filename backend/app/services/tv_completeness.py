@@ -126,7 +126,8 @@ class _Cancelled(Exception):
 
 
 class _EpisodeRun:
-    def __init__(self, manual):
+    def __init__(self, manual, libraries):
+        self.libraries = list(libraries)
         self.id = uuid.uuid4().hex
         self.manual = manual
         self.stop = threading.Event()
@@ -147,20 +148,20 @@ class TvCompletenessService:
         self._errors = {}
         self._progress = {}
 
-    def _begin(self, scope, *, manual=False):
+    def _begin(self, scope, libraries, *, manual=False):
         if not self._tmdb.api_key:
             raise CompletenessError('Configure TMDB before scanning for missing episodes.')
         with self._lock:
             if scope in self._running:
                 raise CompletenessError('An episode scan is already running for this server.')
-            self._running[scope] = _EpisodeRun(manual)
+            self._running[scope] = _EpisodeRun(manual, libraries)
             self._cancelled.pop(scope, None)
             self._errors.pop(scope, None)
             self._progress[scope] = {'processed': 0, 'total': 0, 'currentShow': ''}
 
     def start(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
-        self._begin(scope, manual=True)
+        self._begin(scope, libraries, manual=True)
         worker = threading.Thread(target=self._run, args=(source, scope, media, active, libraries),
                                   name='gaps-episodes', daemon=True)
         try:
@@ -172,7 +173,7 @@ class TvCompletenessService:
 
     def run_scheduled(self, source, media, active, libraries):
         scope = server_scope(source, active, media)
-        self._begin(scope)
+        self._begin(scope, libraries)
         result, error = self._run(source, scope, media, active, libraries)
         if result is None and error is None:
             # The scheduler records a skipped run and sends no success notification.
@@ -193,10 +194,17 @@ class TvCompletenessService:
         status = dict(scanning=bool(run), error=self._errors.get(scope),
                       progress=self._progress.get(scope))
         if run:
-            status.update(runId=run.id, cancelling=run.stop.is_set())
+            status.update(runId=run.id, cancelling=run.stop.is_set(), activeLibraries=run.libraries)
         elif scope in self._cancelled:
             status['cancelledRunId'] = self._cancelled[scope]
         return status
+
+    def summary(self, scope):
+        # A returning tab needs neither an episode projection nor exclusion details.
+        with self._lock:
+            if scope in self._running:
+                return {'scanning': True}
+            return {'scanning': False, 'completedAt': (_saved(scope) or {}).get('completedAt')}
 
     def manual_progress(self, scope):
         # A manual scan replaces the page with progress. Don't load saved

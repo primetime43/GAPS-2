@@ -44,7 +44,7 @@
         }
       </div>
       @if (id) {
-        <app-scan-panel [class.audio-scan-progress]="!!progress" [running]="!!progress"
+        <app-scan-panel [class.audio-scan-progress]="!!progress" [running]="!!progress" [stopping]="!!progress?.cancelling"
           [refreshing]="loading || refreshingSnapshot" [refreshDisabled]="busy || inFlight"
           (refresh)="refreshResults()"
           [phase]="(progress?.phase === 'queued' ? 'audio.queued' : progress?.phase === 'collections' ?
@@ -55,7 +55,7 @@
           <div scan-info>
             @if (progress; as scan) {
               @if (scan.phase === 'library' && scan.library) {
-                {{ scan.library }} · {{ 'scan.library' | translate:{ index: scan.processed + 1, total: scan.total } }}
+                {{ scan.library }} · {{ 'scan.library' | translate:{ index: currentLibraryNumber(scan), total: scan.total } }}
               }
               @if (scan.total > 1 || !scan.libraryItemsTotal || scan.phase !== 'library') {
                 @if (scan.phase === 'library' && scan.library) { · }
