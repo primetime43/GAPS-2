@@ -1,7 +1,7 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent } from '../result-pagination/card-loader.component';
-import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
+import { ScanActionComponent, ScanPanelComponent } from '../scan-panel/scan-panel.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
@@ -111,7 +111,7 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, ScanProgressBarComponent,
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, ScanActionComponent, ScanPanelComponent,
         HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
@@ -2475,6 +2475,44 @@ describe('RecommendedComponent', () => {
     expect(fixture.nativeElement.querySelector('.alert-warning')?.textContent).toContain(warning);
     expect(fixture.nativeElement.textContent).not.toContain('No gaps found for the selected libraries');
   });
+
+  it('reloads completed results on the active provider without scan mutations', () => {
+    fixture.detectChanges();
+    recommendationService.getScanProgress.calls.reset();
+    component.refreshResults();
+    expect(recommendationService.getScanProgress).toHaveBeenCalledOnceWith(true);
+    expect(component.refreshing).toBeFalse();
+    component.mediaType = 'tv';
+    for (const provider of ['tmdb', 'tvdb'] as const) {
+      component.tvProvider = provider;
+      tvdbService.getScanProgress.calls.reset();
+      component.refreshResults();
+      expect(tvdbService.getScanProgress).toHaveBeenCalledOnceWith(provider, true);
+    }
+    expect(recommendationService.startScan).not.toHaveBeenCalled();
+    expect(tvdbService.startScan).not.toHaveBeenCalled();
+  });
+
+  it('keeps polling after a stop request until the worker confirms it', fakeAsync(() => {
+    dashboardLink('movie');
+    const scanning = {
+      status: 'scanning' as const, processed: 1, total: 3, current_movie: 'A', collections_found: 1,
+      gaps: [], total_owned: 3, libraries: ['Movies'], completed_at: null, error: null,
+    };
+    recommendationService.getScanProgress.and.returnValue(of(scanning));
+    recommendationService.cancelScan.and.returnValue(of({ cancelled: true }));
+    fixture.detectChanges();
+    tick();
+    component.stopScan();
+    component.stopScan();
+    expect(component.stopping).toBeTrue();
+    expect(recommendationService.cancelScan).toHaveBeenCalledTimes(1);
+    recommendationService.getScanProgress.and.returnValue(of({ ...scanning, status: 'cancelled' }));
+    tick(1000);
+    expect(component.stopping).toBeFalse();
+    expect(component.loadingGaps).toBeFalse();
+    fixture.destroy();
+  }));
 
   it('attaches to a running dashboard scan without starting or cancelling another', fakeAsync(() => {
     dashboardLink('movie');

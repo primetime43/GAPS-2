@@ -53,7 +53,7 @@
 
   <!-- Main content -->
   <div *ngIf="!loading && hasServer">
-    <app-discovery-header section="intro" idPrefix="rec" [mediaType]="mediaType"
+    <app-discovery-header section="intro" class="scan-header" idPrefix="rec" [mediaType]="mediaType"
       [title]="mediaType === 'tv' ? 'recommended.findMissingTvShows' : 'recommended.findMissingMovies'"
       [description]="mediaType === 'tv'
         ? (tvProvider === 'tmdb' ? 'recommended.findRelatedTvShowsDescription' : 'recommended.findMissingTvShowsDescription')
@@ -66,26 +66,29 @@
         <a [routerLink]="[tvProvider === 'tmdb' ? '/settings/tmdb' : '/settings/tvdb']" class="alert-link">{{ 'recommended.configureProvider' | translate }}</a>
       </div>
 
-      <div library-actions class="scan-action">
-        <button type="button"
-          class="btn btn-primary"
-          [disabled]="scanDisabled"
-          (click)="runPrimaryScan()"
-          aria-describedby="scan-action-help">
-          {{ (loadingGaps && scanMode ? 'recommended.checkingGaps' : canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps') | translate }}
-        </button>
-        <p id="scan-action-help" class="scan-help mb-0 mt-2">
-          {{ (canQuickUpdate
-            ? 'recommended.quickUpdateHelp'
-            : mediaType === 'tv' ? (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp')
-            : 'recommended.movieScanHelp') | translate }}
-        </p>
-      </div>
+      <app-scan-action library-actions class="scan-action" [disabled]="scanDisabled" [running]="scanningLibrary"
+        [label]="canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps'"
+        [help]="(canQuickUpdate ? 'recommended.quickUpdateHelp' : mediaType === 'tv' ?
+          (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp') : 'recommended.movieScanHelp') | translate"
+        [stopDisabled]="!scanProgress" [stopping]="stopping" (start)="runPrimaryScan()" (stop)="stopScan()" />
       <div library-details>
-        <div class="scan-details d-flex flex-wrap align-items-center justify-content-between gap-2">
-          <div class="scan-help" role="status">
+        <app-scan-panel class="scan-details" [running]="scanningLibrary" [refreshing]="refreshing"
+          [refreshDisabled]="loadingGaps || loadingItems || fetchingMovies || !!selectedItem || groupExclusionSaving"
+          (refresh)="refreshResults()" [phase]="scanProgress?.label || ('recommended.startingScan' | translate)"
+          [processed]="scanProgress?.processed" [total]="scanProgress?.total">
+          <div scan-info>
+            @if (scanProgress; as progress) {
+              {{ progress.groupsFound }} {{ progress.groupsLabel }}
+              @if (progress.currentLabel) { · {{ 'recommended.checkingTitle' | translate }} {{ progress.currentLabel }} }
+            }
+            @if (freshScanActive) {
+              {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
+            }
+            @if (incrementalActive) { {{ 'recommended.quickUpdateProgress' | translate }} }
+          </div>
+          <div scan-last role="status">
             <ng-container *ngIf="hasCompletedScan; else notScanned">
-              <span *ngIf="lastCheckedAt; else checkedWithoutDate">{{ 'tvCompleteness.lastChecked' | translate }} {{ lastCheckedAt | date:'medium':undefined:i18n.language }}</span>
+              <span *ngIf="lastCheckedAt; else checkedWithoutDate">{{ (scanningLibrary ? 'scan.previous' : 'tvCompleteness.lastChecked') | translate }} {{ lastCheckedAt | date:'medium':undefined:i18n.language }}</span>
               <ng-template #checkedWithoutDate>{{ 'recommended.previousScanAvailable' | translate }}</ng-template>
               <span *ngIf="lastCheckedLibraries.length"> · {{ lastCheckedLibraries.join(', ') }}</span>
             </ng-container>
@@ -93,13 +96,13 @@
               {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
             </ng-template>
           </div>
-          <button *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
+          <button scan-options *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
                   (click)="showAdvanced = !showAdvanced"
                   [attr.aria-expanded]="showAdvanced" aria-controls="scan-options">
             <span class="advanced-caret" [class.open]="showAdvanced">▸</span>
             {{ 'recommended.scanOptions' | translate }}
           </button>
-        </div>
+        </app-scan-panel>
 
         <div *ngIf="showAdvanced && (mediaType === 'movie' || tvProvider === 'tvdb')" id="scan-options" class="scan-options mt-3">
           <div class="scan-option-row">
@@ -211,39 +214,12 @@
     </div>
 
     <!-- Loading gaps -->
-    <div *ngIf="loadingGaps" class="mt-4">
-      <div *ngIf="!scanMode" class="text-center">
+    <div *ngIf="loadingGaps && !scanningLibrary" class="mt-4">
+      <div class="text-center">
         <div class="spinner"></div>
         <p class="text-muted mt-2">{{ (mediaType === 'movie'
           ? 'recommended.findingCollectionGaps'
           : tvProvider === 'tmdb' ? 'recommended.findingRecommendedShows' : 'recommended.findingFranchiseGaps') | translate }}</p>
-      </div>
-
-      <div *ngIf="scanMode" class="scan-progress-container">
-        <div *ngIf="scanProgress" class="mb-3">
-          <div class="d-flex justify-content-between text-muted mb-1">
-            <span>{{ scanProgress.label }}</span>
-            <span>{{ scanProgress.groupsFound }} {{ scanProgress.groupsLabel }}</span>
-          </div>
-          <app-scan-progress-bar [label]="scanProgress.label"
-            [processed]="scanProgress.processed" [total]="scanProgress.total" />
-          <p class="text-muted mt-2 current-movie" *ngIf="scanProgress.currentLabel">
-            {{ 'recommended.checkingTitle' | translate }} {{ scanProgress.currentLabel }}
-          </p>
-        </div>
-        <div *ngIf="!scanProgress" class="text-center">
-          <div class="spinner"></div>
-          <p class="text-muted mt-2">{{ 'recommended.startingScan' | translate }}</p>
-        </div>
-        <div *ngIf="freshScanActive" class="fresh-scan-notice mt-2">
-          {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
-        </div>
-        <div *ngIf="incrementalActive" class="fresh-scan-notice mt-2">
-          {{ 'recommended.quickUpdateProgress' | translate }}
-        </div>
-        <div class="text-center mt-3">
-          <button class="btn btn-outline-danger btn-sm" (click)="stopScan()">{{ 'recommended.stopScan' | translate }}</button>
-        </div>
       </div>
     </div>
 

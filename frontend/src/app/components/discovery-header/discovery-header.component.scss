@@ -1,5 +1,12 @@
 :host { display: block; }
 
+:host(.scan-header) {
+  .library-toolbar { align-items: flex-start; }
+  .library-selector legend { margin-bottom: .3125rem !important; color: #ced1d4 !important; }
+  .library-selector > div { min-height: 2.5rem; }
+  .form-check-label { color: #d4d7da !important; }
+}
+
 .library-selector {
   flex: 1 1 220px;
   min-width: 0;

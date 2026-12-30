@@ -21,6 +21,8 @@ import { roundedScanPercent, scanPercent, ScanProgressBarComponent } from '../sc
   `,
   styles: `
     :host { display: block; min-width: 0; max-width: 100%; }
+    :host([library-actions]) { margin-top: 1.625rem; }
+    @media (max-width: 767px) { :host([library-actions]) { margin-top: 0; } }
     .btn { min-width: min(100%, 10.25rem); max-width: 100%; min-height: 2.5rem; overflow-wrap: anywhere; }
     .btn-outline-danger { --bs-btn-color: #ff858d; --bs-btn-border-color: #ec6571; }
     @media (max-width: 767px) { .btn { width: 100%; min-height: 44px; } }

@@ -412,6 +412,40 @@ export class RecommendedComponent implements OnInit, OnDestroy {
 
   // Scan progress (normalized across movie/TV scans)
   scanProgress: UnifiedProgress | null = null;
+  refreshing = false;
+  stopping = false;
+
+  get scanningLibrary(): boolean {
+    return this.loadingGaps && this.scanMode && !this.viewingSavedScan;
+  }
+
+  refreshResults(): void {
+    if (this.refreshing || this.loadingGaps || this.loadingItems || this.fetchingMovies ||
+        this.selectedItem || this.groupExclusionSaving) return;
+    if (this.savedMovieId) {
+      this.loadSavedScan(this.savedMovieId);
+      return;
+    }
+    this.refreshing = true;
+    this.errorMessage = '';
+    this.getScanProgress(true).pipe(
+      takeUntil(this.resultsChanged$), takeUntil(this.destroy$),
+      finalize(() => this.refreshing = false),
+    ).subscribe({
+      next: progress => {
+        if (progress.status !== 'done') {
+          this.errorMessage = this.i18n.translate('recommended.scanNeeded');
+          return;
+        }
+        const same = this.movie && this.movie.snapshotId === (progress as MovieSnapshot).snapshotId;
+        if (!same) this.downloaderLibraries = [];
+        this.rememberScanProgress(progress, progress.libraries || []);
+        if (same) this.applyFilter(false);
+        else this.restoreCompletedScan();
+      },
+      error: () => this.errorMessage = this.i18n.translate('recommended.latestScanError'),
+    });
+  }
   freshScanActive = false;
   incrementalActive = false;
   showFreshScanConfirm = false;
@@ -490,7 +524,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   get scanDisabled(): boolean {
-    return !this.selectedLibraries.length || this.loadingItems || this.loadingGaps;
+    return !this.selectedLibraries.length || this.loadingItems || this.loadingGaps || this.refreshing;
   }
 
   runPrimaryScan(): void {
@@ -1176,12 +1210,20 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   stopScan(): void {
-    this.cancelResultRequests();
+    if (!this.scanningLibrary || this.stopping || !this.scanProgress) return;
+    this.stopping = true;
+    this.errorMessage = '';
     const cancel$ = this.mediaType === 'tv'
       ? this.tvdb.cancelScan(this.tvProvider)
       : this.recommendationService.cancelScan();
-    cancel$.subscribe({ next: () => {}, error: () => {} });
-    this.finishUnsuccessfulScan('');
+    // Acknowledgement does not guarantee that the worker has released its resources.
+    cancel$.pipe(takeUntil(this.resultsChanged$), takeUntil(this.destroy$)).subscribe({
+      error: () => {
+        if (!this.stopping) return;
+        this.stopping = false;
+        this.errorMessage = this.i18n.translate('scanControls.cancelFailed');
+      },
+    });
   }
 
   private finishUnsuccessfulScan(message: string): void {
@@ -1194,6 +1236,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
   }
 
   private stopPolling(): void {
+    this.stopping = false;
     this.pollSub?.unsubscribe();
     this.pollSub = null;
   }
@@ -1210,7 +1253,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
           ? this.i18n.translate('recommended.fetchingMissing')
           : this.i18n.translate('recommended.checkingShows');
       return {
-        label: `${phaseLabel}... ${processed} / ${total}`,
+        label: phaseLabel,
         processed, total,
         currentLabel: phase === 'shows' ? (p.current_show || '') : '',
         groupsFound: p.franchises_found || 0,
@@ -1221,7 +1264,7 @@ export class RecommendedComponent implements OnInit, OnDestroy {
     }
 
     return {
-      label: `${this.i18n.translate('recommended.scanningMovies')}... ${processed} / ${total}`,
+      label: this.i18n.translate('recommended.scanningMovies'),
       processed, total,
       currentLabel: p.current_movie || '',
       groupsFound: p.collections_found || 0,

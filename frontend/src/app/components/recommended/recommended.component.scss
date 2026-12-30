@@ -64,25 +64,6 @@
   font-size: 12px;
 }
 
-/* Scan progress */
-.scan-progress-container {
-  max-width: 600px;
-  margin: 0 auto;
-}
-
-.current-movie {
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fresh-scan-notice {
-  text-align: center;
-  color: #e2a03f;
-  font-size: 13px;
-}
-
 .rating-filter-summary {
   display: flex;
   flex-wrap: wrap;
@@ -96,21 +77,10 @@
   font-size: 13px;
 }
 
-.scan-action {
-  flex: 0 1 330px;
-  text-align: right;
-}
-
 .scan-help {
   color: #b5b5b5;
   font-size: 13px;
   line-height: 1.5;
-}
-
-.scan-details {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #444;
 }
 
 .scan-options {
@@ -141,18 +111,11 @@
     align-items: stretch;
   }
 
-  .scan-action {
-    flex-basis: auto;
-    text-align: left;
-
-    .btn {
-      width: 100%;
-    }
-  }
 }
 
 .advanced-toggle {
-  color: #ccc;
+  color: #5ce1c0;
+  text-align: left;
   text-decoration: none;
   font-size: 14px;
 

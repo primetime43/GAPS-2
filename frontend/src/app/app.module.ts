@@ -9,7 +9,7 @@ import { FormsModule } from '@angular/forms';
 import { AppRoutingModule } from './app-routing.module';
 import { AppComponent } from './app.component';
 import { ScanControlsComponent } from './components/scan-controls/scan-controls.component';
-import { ScanProgressBarComponent } from './components/scan-progress-bar/scan-progress-bar.component';
+import { ScanActionComponent, ScanPanelComponent } from './components/scan-panel/scan-panel.component';
 
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { RouteReuseStrategy } from '@angular/router';
@@ -69,7 +69,7 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
         UpdateSettingsComponent
     ],
     bootstrap: [AppComponent], imports: [ConfirmModalComponent, ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
-        SettingsLoadComponent, ScanProgressBarComponent,
+        SettingsLoadComponent, ScanActionComponent, ScanPanelComponent,
         ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
