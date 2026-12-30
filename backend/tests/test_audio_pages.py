@@ -52,6 +52,27 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.data[:200])
         return response.json
 
+    @patch('app.services.storage_errors.time.sleep')
+    def test_transient_read_retry_revalidates_snapshot_and_stops_at_three(self, sleep):
+        self.publish([movie(1)])
+        busy = sqlite3.OperationalError('private')
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY_SNAPSHOT
+        populate = audio_store.populate_projection
+        with patch.object(audio_store, 'populate_projection', side_effect=[busy, busy, unittest.mock.DEFAULT],
+                          wraps=populate) as read:
+            self.page()
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+        audio_pages.projection.cache_clear()
+        with patch.object(audio_store, 'populate_projection', side_effect=busy) as read:
+            self.assertGreaterEqual(self.client.post('/p/movies', json=self.query).status_code, 400)
+            self.assertEqual(read.call_count, 3)
+            read.reset_mock()
+            sleep.side_effect = lambda _: self.publish([movie(2)])
+            old = self.client.post('/p/movies', json=self.query)
+            self.assertEqual(old.json['errorKey'], 'audio.error.exclusionMissing')
+            self.assertEqual(read.call_count, 1)
+
     def test_compressed_audio_rows_round_trip_with_legacy_text_and_projection_fallback(self):
         rows = [movie(1, (), title='Évasion ' * 60), movie(2), movie(3, ())]
         self.publish(rows)

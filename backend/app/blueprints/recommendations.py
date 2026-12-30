@@ -5,6 +5,7 @@ from flask import Blueprint, jsonify, request, current_app, send_file
 from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
 from app.api_json import result_page
+from app.services.storage_errors import retry_read
 
 recommendations_bp = Blueprint('recommendations', __name__)
 
@@ -62,6 +63,7 @@ def get_gaps_for_movie():
 
 
 @recommendations_bp.route('/results', methods=['POST'])
+@retry_read
 def movie_results():
     data = request.get_json(silent=True)
     try:

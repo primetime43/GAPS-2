@@ -6,12 +6,14 @@ from flask import Blueprint, current_app, jsonify, request
 
 from app.blueprints.scan_response import scan_response
 from app.services import history_export, movie_pages, movie_store, scan_history
+from app.services.storage_errors import retry_read
 from app.services.media_servers import scan_scope
 
 scan_history_bp = Blueprint('scan_history', __name__)
 
 
 @scan_history_bp.route('', methods=['GET'])
+@retry_read
 def get_scan_history():
     """Return recent scan history with the latest entry per media type.
 
@@ -57,6 +59,7 @@ def get_scan_history():
 
 
 @scan_history_bp.route('/<entry_id>', methods=['GET'])
+@retry_read
 def get_scan_entry(entry_id: str):
     """Return a single history entry (including its gaps) by id."""
     entry = scan_history.get_by_id(entry_id)

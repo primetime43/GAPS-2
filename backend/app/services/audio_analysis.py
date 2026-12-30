@@ -14,6 +14,7 @@ import pycountry
 from app.services import audio_store, config_store
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
 from app.services import orphans
+from app.services.storage_errors import retry_read
 from app.services.media_servers import legacy_server_scope, media_service_for, server_scope
 
 logger = logging.getLogger(__name__)
@@ -326,6 +327,7 @@ class AudioAnalysisService:
                 raise AudioAnalysisError('The saved scan has changed.', 'exclusionMissing')
             return profile
 
+    @retry_read
     def status(self, scope, profile_id, summary=False, *, render_snapshot=None, paged=False):
         with self._lock:
             profile = self._profile(self._profiles(), scope, profile_id)

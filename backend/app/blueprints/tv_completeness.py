@@ -1,6 +1,7 @@
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from app.api_json import result_page
+from app.services.storage_errors import retry_read
 from app.services import episode_pages, movie_store, orphans
 from app.services.media_servers import media_service_for
 from app.services.tv_completeness import CompletenessError, server_scope
@@ -29,6 +30,7 @@ def expired_result(error):
     return jsonify(error='Episode results changed. Refresh the results.'), 409
 
 
+@retry_read
 def _paged(scope, args):
     service = current_app.tv_completeness_service
     try:

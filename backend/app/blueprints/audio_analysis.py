@@ -9,6 +9,7 @@ from app.api_json import result_page
 from app.services import audio_pages, orphans, exclusion_store
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
 from app.services.audio_store import BATCH_SIZE
+from app.services.storage_errors import retry_read
 from app.services.media_servers import media_service_for, server_scope
 
 audio_analysis_bp = Blueprint('audio_analysis', __name__)
@@ -110,6 +111,7 @@ def profile(profile_id):
 
 @audio_analysis_bp.post('/<profile_id>/movies', defaults={'tv': False})
 @audio_analysis_bp.post('/<profile_id>/episodes', defaults={'tv': True})
+@retry_read
 def results_page(profile_id, tv):
     _, _, scope = _connection()
     service = current_app.audio_analysis_service
