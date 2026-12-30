@@ -96,6 +96,13 @@ class MoviePagesTest(unittest.TestCase):
         group = expected.json['groups'][0]
         first = group['seasons'][0]['rows']
         self.assertEqual(len(first), 60)
+        compact = self.client.post('/p/episodes', json=dict(query, compact=True))
+        self.assertLess(len(compact.data), len(expected.data))
+        decoded = compact.json
+        season = decoded['groups'][0]['seasons'][0]
+        data = season.pop('compact')
+        season['rows'] = [dict(data['templates'][i], **fields) for i, fields in data['episodes']]
+        self.assertEqual(decoded, expected.json)
         rest = self.episodes(group=group['key'], season=1, offset=len(first))['rows']
         self.assertEqual([row['id'] for row in first + rest], [str(i) for i in range(1, 101)])
         for legacy in (False, True):

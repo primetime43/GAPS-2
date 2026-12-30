@@ -43,7 +43,22 @@ export interface AudioGroup {
   inconsistent: boolean;
   rows: AudioItem[];
   collectionRows: AudioItem[];
-  seasons: { count?: number; key: string; number: number | null; status: AudioCompliance; webUrl: string | null; rows: AudioItem[] }[];
+  seasons: {
+    count?: number; key: string; number: number | null; status: AudioCompliance; webUrl: string | null;
+    rows: AudioItem[];
+    compact?: { templates: Partial<AudioItem>[]; episodes: [number, Partial<AudioItem>][] };
+  }[];
+}
+
+export function expandInlineEpisodes(groups: AudioGroup[]): void {
+  for (const group of groups) {
+    for (const season of group.seasons) {
+      if (!season.compact) continue;
+      const { templates, episodes } = season.compact;
+      season.rows = episodes.map(([index, fields]) => ({ ...templates[index], ...fields } as AudioItem));
+      delete season.compact;
+    }
+  }
 }
 
 export type AudioSort = 'title' | 'library' | 'year' | 'issues';

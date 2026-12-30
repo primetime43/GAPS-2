@@ -16,6 +16,29 @@ def generation(profile):
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
+def inline_episodes(season, rows, compact):
+    """Share repeated audio data within one bounded season, preserving optional fields."""
+    if compact and len(rows) >= 4:
+        templates, episodes = [], []
+        individual = ('id', 'episode', 'title', 'year', 'webUrl', 'posterUrl', 'rules')
+        for row in rows:
+            common = row.copy()
+            fields = {k: common.pop(k) for k in individual if k in common}
+            try:
+                index = templates.index(common)
+            except ValueError:
+                # Limit comparisons and fall back for heterogeneous seasons.
+                if len(templates) >= min(8, len(rows) // 2):
+                    break
+                index = len(templates)
+                templates.append(common)
+            episodes.append([index, fields])
+        else:
+            season['compact'] = dict(templates=templates, episodes=episodes)
+            return
+    season['rows'] = rows
+
+
 def validate(query):
     if not isinstance(query, dict):
         raise AudioAnalysisError('Invalid page.', 'read')
@@ -520,7 +543,8 @@ class Projection:
                     detail = self.tv_children(dict(query, group=group['key'], season=season['number']), fetch)
                     remaining -= len(json.dumps(detail))
                     if remaining >= 0:
-                        season['rows'] = detail['rows']
+                        # Account for the original data, irrespective of wire format.
+                        inline_episodes(season, detail['rows'], query.get('compact') is True)
                         scopes.update(detail['scopes'])
         return dict(self.totals, groups=groups, page=page, codes=self.codes, scopes=scopes)
 

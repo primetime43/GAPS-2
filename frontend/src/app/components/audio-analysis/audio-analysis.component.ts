@@ -20,7 +20,7 @@ import { ExportFormat, ExportRow, ExportService } from '../../services/export.se
 import { SortDirection } from '../../services/gap-view.service';
 import {
   AudioExclusion, AudioFilters, AudioGroup, AudioSort, audioExclusions, audioItemIdentity, audioResults,
-  DEFAULT_AUDIO_FILTERS, excludedAudio, itemKey, sortAudioGroups,
+  DEFAULT_AUDIO_FILTERS, excludedAudio, expandInlineEpisodes, itemKey, sortAudioGroups,
 } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
@@ -266,7 +266,9 @@ export class AudioAnalysisComponent {
   }
 
   private query(page = 1) {
-    return { inline: this.display === 'table', kind: this.result?.settings.kind, filters: { ...this.filters }, page, display: this.display, excluded: this.showExclusions,
+    const inline = this.display === 'table';
+    const kind = this.result?.settings.kind;
+    return { inline, compact: inline && kind === 'tv', kind, filters: { ...this.filters }, page, display: this.display, excluded: this.showExclusions,
       sort: this.sort, direction: this.sortDirection, snapshotId: this.snapshotId };
   }
 
@@ -334,6 +336,7 @@ export class AudioAnalysisComponent {
         view.unavailable = data.unavailable;
         if (this.display === 'table') view.page = data.page;
         else view.cardLimit = data.page * CARD_BATCH_SIZE;
+        expandInlineEpisodes(data.groups);
         if (append && data.page === page) data.groups = [...view.results.groups, ...data.groups];
         view.results = data;
         for (const group of data.groups) this.restoreSeasons(group);

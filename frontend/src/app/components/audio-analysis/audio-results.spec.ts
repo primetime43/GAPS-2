@@ -1,5 +1,5 @@
 import { AudioItem, AudioResult } from '../../services/audio-analysis.service';
-import { audioExclusions, audioResults, excludedAudio, DEFAULT_AUDIO_FILTERS } from './audio-results';
+import { audioExclusions, audioResults, excludedAudio, expandInlineEpisodes, DEFAULT_AUDIO_FILTERS } from './audio-results';
 
 function item(overrides: Partial<AudioItem>): AudioItem {
   return {
@@ -21,6 +21,21 @@ function result(rows: AudioItem[], kind: 'movie' | 'tv' = 'movie'): AudioResult 
 }
 
 describe('Audio analysis result filters', () => {
+  it('expands inline episodes once and preserves optional fields and legacy rows', () => {
+    const show = item({ seriesId: 's', seriesTitle: 'Saga', season: 1, episode: 1 });
+    const groups = audioResults(result([show], 'tv'), DEFAULT_AUDIO_FILTERS, {}).groups;
+    const season = groups[0].seasons[0];
+    season.rows = [];
+    season.compact = {
+      templates: [show, { ...show, languages: ['es'] }],
+      episodes: [[1, { id: '2', episode: 2, webUrl: null }], [0, {}]],
+    };
+    expandInlineEpisodes(groups);
+    expandInlineEpisodes(groups);
+    expect(season.compact).toBeUndefined();
+    expect(season.rows).toEqual([{ ...show, id: '2', episode: 2, webUrl: null, languages: ['es'] }, show]);
+  });
+
   it('only includes standalone movies in the per-movie view, including exclusions', () => {
     const scan = result([item({}), item({ id: '2', title: 'Spotlight', collections: [] })]);
     const entries = audioExclusions(scan, { 'item/2': 'Spotlight' }, 'movie');
