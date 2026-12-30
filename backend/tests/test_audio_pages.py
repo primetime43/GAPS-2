@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from flask import Flask
 
 from app.blueprints.audio_analysis import audio_analysis_bp
-from app.services import audio_analysis, audio_pages, audio_store
+from app.services import audio_analysis, audio_pages, audio_store, config_store
 
 
 def movie(i, groups=('saga',), **changes):
@@ -23,6 +23,9 @@ def movie(i, groups=('saga',), **changes):
 
 class MoviePagesTest(unittest.TestCase):
     def setUp(self):
+        # Snapshot lookup, legacy fallback and cleanup all use the data root.
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=tmp, _cache={}))
         app = Flask(__name__)
         app.register_blueprint(audio_analysis_bp, url_prefix='/')
         self.client = app.test_client()
@@ -30,8 +33,6 @@ class MoviePagesTest(unittest.TestCase):
         self.service = app.audio_analysis_service = audio_analysis.AudioAnalysisService(app)
         self.profile = dict(scope='scope', id='p', schedule=None, exclusions={})
         self.service._profiles = lambda: {'p': self.profile}
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(audio_store, '_path', return_value=tmp + '/audio.db'))
         self.addCleanup(audio_pages.projection.cache_clear)
         self.filters = dict(library='', query='', available='', missing='', missingPreferred=False,
                             monolingual=False, multilingualWithoutPreferred=False, languageCount=None,
