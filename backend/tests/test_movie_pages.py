@@ -12,6 +12,11 @@ from zipfile import ZipFile
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs, expected_storage
+else:
+    from expected_logs import expected_logs, expected_storage
+
 from app.blueprints.recommendations import recommendations_bp
 from app.services import config_store, movie_pages, movie_store, scan_progress
 from app.services.tmdb_service import TmdbGapScanResult, TmdbService
@@ -44,6 +49,8 @@ class MovieResultsTest(unittest.TestCase):
         return self.client.post('/results', json=dict(self.q, **changes))
 
     @patch('app.services.storage_errors.time.sleep')
+    @expected_storage('movie_results', 'busy', sqlite=5)
+    @expected_logs('app.services.storage_errors', 'operation=_read_results category=busy attempt=[1-3]/3 sqlite=5')
     def test_busy_retries_only_reads_never_exclusion_changes(self, sleep):
         busy = sqlite3.OperationalError('private')
         busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
@@ -261,6 +268,7 @@ class PublishedRowsTest(unittest.TestCase):
         scan_progress.persist_gap_scan('last_scan', snapshot, '', tracker=self.tracker)
         self.assertIs(self.tracker.snapshot['gaps'], newer['gaps'])
 
+    @expected_logs('app.services.scan_progress', 'Failed to persist last_scan: full')
     def test_failed_manifest_and_partial_publication(self):
         verified = self.finish('a')
         scan_progress.persist_gap_scan('last_scan', verified, '', tracker=self.tracker)

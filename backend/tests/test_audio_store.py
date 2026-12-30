@@ -13,6 +13,11 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs, expected_storage
+else:
+    from expected_logs import expected_logs, expected_storage
+
 from app.blueprints.audio_analysis import _snapshot_response, audio_analysis_bp
 from app.services import audio_store, config_store
 from app.services.audio_analysis import AudioAnalysisError, AudioAnalysisService, PROFILES_KEY, result_key
@@ -243,6 +248,7 @@ class MovieSnapshotTests(TestCase):
         with self.assertRaises(sqlite3.DatabaseError), audio_store.read(dict(self.profile(), scope='other')):
             pass
 
+    @expected_storage('audio.inventory', 'jellyfin')
     def test_more_than_1000_pages_then_repeated_page_preserves_results(self):
         self.pages['0'] = lambda start: self.page([dict(Id=str(start))], 1001)
         result = self.scan()['result']
@@ -315,6 +321,7 @@ class MovieSnapshotTests(TestCase):
         self.assertEqual(state['lastRun']['status'], 'cancelled')
         self.assertEqual(state['result'], previous)
 
+    @expected_storage('audio.inventory', 'jellyfin')
     def test_invalid_pages_errors_and_switch_do_not_replace_results(self):
         previous = self.scan()['result']
         for code in (401, 403, 429, 503):
@@ -338,6 +345,7 @@ class MovieSnapshotTests(TestCase):
         self.assertEqual(state['errorKey'], 'audio.error.serverChanged')
         self.assertEqual(state['result'], previous)
 
+    @expected_storage('audio.scan', 'disk')
     def test_legacy_fallback_publication_failure_orphan_recovery_and_delete(self):
         legacy = {'rows': [], 'completedAt': 'old'}
         config_store.put(result_key(self.pid), legacy)
@@ -369,6 +377,7 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.service.delete(self.scope, self.pid)
         self.assertFalse(self.db.exists())
 
+    @expected_storage('audio.inventory', 'jellyfin')
     def test_profile_switch_to_two_libraries_only_on_success(self):
         previous = self.scan()['result']
         old_run = self.profile()['snapshot']
@@ -542,6 +551,10 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
         self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
+    @expected_logs(
+        'app.services.audio_store',
+        'Isolated damaged Audio database audio_movies_audio_*.sqlite3.*.damaged',
+    )
     def test_recover_aborted_run_and_quarantine_damaged_database(self):
         previous = self.scan()['result']
         with audio_store.build(self.scope, self.pid) as snapshot:
@@ -555,6 +568,11 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertFalse(self.db.exists())
         self.assertEqual(self.scan()['result']['rows'], previous['rows'])
 
+    @expected_logs(
+        'app.services.audio_store',
+        'Audio migration deferred. Keeping the original database.',
+        cause='OSError: interrupted',
+    )
     def test_split_shared_database_retries_on_interruption(self):
         previous = self.scan()['result']['rows']
         second = self.service.save('jellyfin', self.active, dict(self.settings, name='Second'))['id']
@@ -576,6 +594,10 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
                 self.assertEqual(db.execute('SELECT profile FROM audio_runs').fetchall(), [(pid,)])
                 self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
 
+    @expected_logs(
+        'app.services.audio_store',
+        'Isolated damaged Audio database audio_movies_audio_*.sqlite3.*.damaged',
+    )
     def test_profiles_with_shared_library_keep_independent_files(self):
         self.scan()
         second = self.service.save('jellyfin', self.active, dict(self.settings, name='../Été?'))['id']
@@ -591,6 +613,11 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         with audio_store._connect(second) as db:
             self.assertEqual(db.execute('SELECT profile FROM audio_runs').fetchall(), [(second,)])
 
+    @expected_storage('audio.scan', 'busy', sqlite=5)
+    @expected_storage('audio.scan', 'full', sqlite=13)
+    @expected_storage('audio.scan', 'sqlite')
+    @expected_storage('audio.cleanup', 'sqlite')
+    @expected_storage('audio.status', 'sqlite')
     def test_sqlite_lock_full_and_future_schema(self):
         previous = self.scan()['result']
         with audio_store._connect(self.pid) as lock, patch.object(audio_store, 'TIMEOUT', .01):
@@ -684,6 +711,7 @@ os._exit(18)
         self.assertEqual(list(self.db.parent.glob('*.sqlite3')), [active])
         self.assertEqual(self.client.get(self.url).json['result']['rows'], [])
 
+    @expected_storage('audio.scan', 'disk')
     def test_failed_publication_keeps_previous_sqlite_snapshot(self):
         previous = self.scan()['result']
         before = self.profile()['snapshot']

@@ -7,6 +7,11 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.scan_history import scan_history_bp
 from app.services import scan_history
 from app.services.tmdb_service import TmdbService
@@ -123,6 +128,16 @@ class ScanHistoryPosterTests(unittest.TestCase):
                 self.seed(media_type, posterUrl='https://images.test/saved.jpg')
                 self.assertEqual(self.reopen()[0]['posterUrl'], 'https://images.test/saved.jpg')
 
+    @expected_logs(
+        'app.services.tmdb_service',
+        'Failed to recover poster for TMDB 1: offline',
+        'Failed to recover poster for TMDB 1: invalid JSON',
+    )
+    @expected_logs(
+        'app.services.tvdb_service',
+        'Failed to recover poster for TVDB 1: offline',
+        'Failed to recover poster for TVDB 1: invalid JSON',
+    )
     def test_provider_failures_preserve_results_and_allow_retry(self):
         for failure in (requests.Timeout('offline'), ValueError('invalid JSON')):
             for media_type in ('movie', 'tv'):

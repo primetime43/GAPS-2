@@ -5,6 +5,11 @@ from unittest.mock import Mock, patch
 
 import requests
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store
 from app.services.notification_service import NotificationService
 from app.services.schedule_service import ScheduleService
@@ -135,6 +140,10 @@ class TvdbScanFailureTests(unittest.TestCase):
         self.assertIn('Verified missing shows matching notification filters: 0', message)
         self.assertNotIn('library is complete', message)
 
+    @expected_logs(
+        'app.services.schedule_service',
+        'Scheduled TV scan failed for *: TheTVDB could not verify any franchises. *HTTP 503*HTTP 404*',
+    )
     def test_scheduled_scan_keeps_previous_results_when_no_coverage_is_available(self):
         self.responses['/series/2/extended'] = response(404)
         self.responses['/lists/10/extended'] = response(503)
@@ -159,6 +168,7 @@ class TvdbScanFailureTests(unittest.TestCase):
         self.assertEqual(self.saved['last_tv_scan_tvdb']['gaps'], [])
         notifications.notify_scan_results.assert_called_once_with(0, 0, 'TV, Anime', media_type='tv')
 
+    @expected_logs('app.services.tvdb_service', 'TheTVDB request to /series/3/extended failed (Timeout)')
     def test_missing_member_metadata_is_retried_on_next_scan(self):
         self.responses['/series/3/extended'] = requests.Timeout('private request details')
         progress = self.run_manual()
@@ -192,6 +202,7 @@ class TvdbScanFailureTests(unittest.TestCase):
         self.assertEqual([(gap['tvdbId'], gap['libraries']) for gap in progress['gaps']], [(4, ['Anime'])])
         self.assertNotIn(10, self.service._list_cache)
 
+    @expected_logs('app.services.tvdb_service', 'TheTVDB denied the scan. *owned show "Second show"* (HTTP 401).')
     def test_authentication_failure_aborts_even_when_another_show_has_valid_data(self):
         self.responses['/series/2/extended'] = response(401)
         progress = self.run_manual()

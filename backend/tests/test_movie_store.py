@@ -7,6 +7,11 @@ from unittest.mock import Mock, patch
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.scan_history import scan_history_bp
 
 from app.services import config_store, movie_scan, movie_store, scan_history
@@ -286,6 +291,12 @@ class MovieStoreTests(TestCase):
                 scan_history.load()
             self.assertEqual([p for p in self.root.rglob('*') if p.is_file()], [path])
 
+    @expected_logs('app.services.metadata_store', 'Restored metadata.sqlite3 from its verified peer')
+    @expected_logs(
+        'app.services.movie_store',
+        'Skipping unusable history entry in scan_history_*',
+        cause='InvalidSnapshot: Missing movie result',
+    )
     def test_history_recovers_manifest_and_isolates_only_missing_entry(self):
         for i in range(3):
             scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=i, year='2000')]))
@@ -301,6 +312,7 @@ class MovieStoreTests(TestCase):
         scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=4, year='2000')]))
         self.assertEqual(scan_history.load()[1:], expected[::2])
 
+    @expected_logs('app.services.metadata_store', 'Restored metadata.sqlite3 from its verified peer')
     def test_recover_first_publish_before_and_after_manifest_rename(self):
         key = 'scan_history_' + 'a' * 64
         folder = self.root / 'history'
@@ -335,6 +347,11 @@ class MovieStoreTests(TestCase):
         self.assertEqual(list(scan_history.get_by_id('legacy')['gaps']), [dict(tmdbId=2)])
         self.assertEqual(len(list(self.root.rglob('scan_history*.sqlite3'))), 1)
 
+    @expected_logs(
+        'app.services.movie_store',
+        'History compression deferred for scan_history_*.sqlite3',
+        cause='OSError: full',
+    )
     def test_migrate_v1_history_only_when_not_pinned(self):
         import sqlite3
         from contextlib import closing
@@ -374,6 +391,7 @@ class MovieStoreTests(TestCase):
         with self.assertRaises(OSError):
             saved.page_by_position([516])
 
+    @expected_logs('app.services.config_store', 'Isolated malformed historical JSON for scan_history_*')
     def test_startup_quarantines_only_malformed_legacy_json(self):
         path = self.root / ('scan_history_' + 'a' * 64 + '.json')
         path.write_text('[{"gaps":[{}]}')
@@ -382,6 +400,7 @@ class MovieStoreTests(TestCase):
         scan_history.record('movie', ['A'], 1, 1, gaps=movie_store.Rows([dict(tmdbId=8)]))
         self.assertEqual(len(scan_history.load()), 1)
 
+    @expected_logs('app.services.config_store', 'Isolated damaged cache tmdb_collections.sqlite3')
     def test_damaged_cache_is_rebuildable_and_not_silently_deleted(self):
         path = self.root / 'tmdb_collections.sqlite3'
         path.write_bytes(b'Not a SQLite database')

@@ -8,6 +8,11 @@ from unittest.mock import MagicMock, Mock, patch
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.updates import updates_bp
 from app.services.build_info import get_build_info
 from app.web_access import configure_web_access
@@ -374,6 +379,7 @@ class DockerUpdaterTests(unittest.TestCase):
         spec = self.docker.create.call_args.args[1]
         self.assertEqual(spec['HostConfig']['NetworkMode'], 'host')
 
+    @expected_logs('gaps-updater', 'Registry unavailable', level='ERROR')
     def test_download_failure_does_not_stop_the_app(self):
         self.docker.pull.side_effect = DockerError('Registry unavailable')
         self.updater.switch({'channel': 'stable'}, 'a' * 32)
@@ -407,6 +413,11 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertEqual(self.updater.status['state'], 'done')
         self.assertEqual(self.updater.status['message'], 'At the last check, the running Develop image matched the registry image.')
 
+    @expected_logs(
+        'gaps-updater',
+        'The running container does not match the selected image. The previous build was restored.',
+        level='ERROR',
+    )
     def test_wrong_running_image_is_not_reported_as_success_even_when_health_passes(self):
         self.docker.create.side_effect = None  # Simulate replacement not taking effect.
         self.assertFalse(self.updater.switch({'channel': 'develop'}, 'a' * 32))
@@ -423,6 +434,7 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertEqual(self.updater.status['completedAt'], completed)
         self.assertEqual(self.updater.status['heartbeat'], completed + 600)
 
+    @expected_logs('gaps-updater', 'Startup failed The previous build was restored.', level='ERROR')
     def test_failed_start_restores_previous_image_and_settings(self):
         def health():
             if self.updater.wait_healthy.call_count == 1:
@@ -438,6 +450,12 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertEqual((self.updater.data / 'config.enc').read_bytes(), b'original-settings')
         self.assertFalse((self.updater.state / 'selection.json').exists())
 
+    @expected_logs(
+        'gaps-updater',
+        'Target container is missing or is not opted in to updates.',
+        'The app and updater must share the same persistent data volume.',
+        level='ERROR',
+    )
     def test_unmanaged_container_and_wrong_volume_are_not_replaced(self):
         for change in ('label', 'volume'):
             with self.subTest(change=change):
@@ -449,6 +467,7 @@ class DockerUpdaterTests(unittest.TestCase):
                 self.updater.switch({'channel': 'develop'}, 'a' * 32)
                 self.docker.stop.assert_not_called()
 
+    @expected_logs('gaps-updater', 'Could not identify the running updater container.', level='ERROR')
     def test_identity_failure_does_not_pull_or_stop_the_app(self):
         self.docker.own_container.side_effect = DockerError('Could not identify the running updater container.')
         self.assertFalse(self.updater.switch({'channel': 'develop'}, 'a' * 32))
@@ -456,6 +475,11 @@ class DockerUpdaterTests(unittest.TestCase):
         self.docker.pull.assert_not_called()
         self.docker.stop.assert_not_called()
 
+    @expected_logs(
+        'gaps-updater',
+        'The app and updater must share the same persistent data volume.',
+        level='ERROR',
+    )
     def test_readonly_helper_data_is_rejected_before_stopping_the_app(self):
         self.docker.own_container.return_value['Mounts'][0]['RW'] = False
         self.assertFalse(self.updater.switch({'channel': 'develop'}, 'a' * 32))
@@ -478,6 +502,11 @@ class DockerUpdaterTests(unittest.TestCase):
         self.assertFalse((self.updater.control / 'request.json').exists())
         self.assertEqual(self.updater.status['requestId'], 'a' * 32)
 
+    @expected_logs(
+        'gaps-updater',
+        'This release predates in-app switching. Install it manually or choose a newer build.',
+        level='ERROR',
+    )
     def test_old_releases_without_update_support_are_rejected_before_stopping(self):
         self.docker.image.side_effect = None
         self.docker.image.return_value = {'Id': 'sha256:older', 'Config': {'Labels': {}}}

@@ -10,6 +10,11 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.tv_completeness import tv_completeness_bp
 from app.services import config_store, episode_store, movie_store
 from app.services.media_servers import load_item_episodes
@@ -80,6 +85,7 @@ class EpisodeStorageTests(unittest.TestCase):
         self.assertIsNotNone(reopened.path)
         self.assertEqual(list(reopened), expected)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
     def test_partial_output_batch_is_not_published_on_failure(self):
         media, active, scope = self.media('A')
         self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])
@@ -135,6 +141,7 @@ class EpisodeStorageTests(unittest.TestCase):
         for name, (_, _, scope) in zip(('A', 'B'), (first, second)):
             self.assertEqual(self.service.status(scope)['result']['shows'][0]['library'], name)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
     def test_legacy_and_active_reader_survive_failure_and_replacement(self):
         media, active, scope = self.media('A')
         config_store.put(RESULTS_KEY, {scope: dict(shows=[], checkedCount=9)})
@@ -322,6 +329,7 @@ class TvCompletenessTests(unittest.TestCase):
         status = self.service.set_exclusion(self.scope, 42, 1, 3, True)
         self.assertEqual(status['result']['incompleteCount'], 0)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_failed_rescan_keeps_last_results(self):
         result, _ = self.scan()
         self.media.get_shows.side_effect = None
@@ -330,6 +338,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Could not load shows', error)
         self.assertEqual(self.service.status(self.scope)['result'], result)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
     def test_manual_progress_never_loads_a_result_and_is_cleared_on_failure(self):
         with patch('app.services.tv_completeness.threading.Thread') as worker:
             self.service.start('jellyfin', self.media, self.active, ['TV'])
@@ -431,6 +440,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Show 1 (TMDB 1) · TV · HTTP 404', result['uncheckedDetails'])
         self.assertIn('Show 2 (TMDB 2) · TV · Season 1 · Invalid TMDB episode list', result['uncheckedDetails'])
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_global_provider_failure_keeps_last_successful_results(self):
         tmdb = self.prepare_episode_scan(lambda *_, **__: self.response(data={'seasons': []}))
         libraries = ['TV', 'Archive']
@@ -445,6 +455,7 @@ class TvCompletenessTests(unittest.TestCase):
                 self.assertIn(detail, error)
                 self.assertEqual(self.service.status(self.scope)['result'], prior)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_all_show_or_season_404s_preserve_results_in_manual_and_scheduled_scans(self):
         failed_lookup = None
 
@@ -547,6 +558,7 @@ class TvCompletenessTests(unittest.TestCase):
                 tmdb.get_tv_season_episodes(42, season)
         self.assertEqual(tmdb._session.get.call_count, 3)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_unnumbered_server_episodes_do_not_create_false_gaps(self):
         self.media.get_shows.return_value = ([{'name': 'Series', 'tmdbId': 42, 'serverId': 'one'}], None)
         self.media.episode_rows.return_value = ({'one': None}, None)

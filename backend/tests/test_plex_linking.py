@@ -3,6 +3,11 @@ from unittest.mock import Mock, patch
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.plex import plex_bp
 from app.services.plex_service import PLEX_CLIENT_HEADERS, PlexService
 from plexapi import BASE_HEADERS
@@ -61,6 +66,7 @@ class PlexLinkingTests(unittest.TestCase):
         self.service._get_server = Mock(return_value=None)
         self.assertEqual(self.service.fetch_libraries('NAS'), (None, None, 'Server not found'))
 
+    @expected_logs('app.services.plex_service', "Could not load Plex libraries for 'NAS': Forbidden")
     def test_library_access_error_is_a_failed_connection(self):
         self.service._get_server = Mock(return_value=self.server)
         self.server.library.sections.side_effect = RuntimeError('Forbidden')

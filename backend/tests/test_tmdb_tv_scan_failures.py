@@ -6,6 +6,11 @@ from unittest.mock import Mock, patch
 
 import requests
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store
 from app.services.notification_service import NotificationService
 from app.services.schedule_service import ScheduleService
@@ -143,6 +148,11 @@ class TmdbTvScanFailureTests(unittest.TestCase):
         self.assertNotIn('private', progress['scan_warning'])
         self.assertEqual(self.service._session.get.call_count, 5)
 
+    @expected_logs(
+        'app.services.tmdb_service',
+        'TMDB TV scan failed: TMDB denied the TV recommendation scan. *HTTP 401',
+        'TMDB TV scan failed: TMDB could not verify recommendations for any shows. *HTTP 503*',
+    )
     def test_auth_and_outage_failures_preserve_previous_results(self):
         with patch('app.services.tmdb_service.time.sleep'):
             for status, diagnostic in ((401, 'Check the TMDB API key'), (503, 'could not verify recommendations')):

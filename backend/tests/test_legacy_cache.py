@@ -7,6 +7,11 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store, legacy_cache
 from app.services.tmdb_service import TmdbService
 from app.services.tvdb_service import TvdbService
@@ -48,6 +53,7 @@ class LegacyCacheTests(TestCase):
         ids = json.loads((self.root / 'tmdb_external_ids.json').read_text())
         self.assertEqual(ids['imdb_ids']['1']['value'], 'tt1')
 
+    @expected_logs('app.services.legacy_cache', 'Keeping unreadable cache tvdb_cache.json')
     def test_replaced_invalid_and_uncommitted_inputs_are_kept(self):
         path = self.root / 'tvdb_cache.json'
         path.write_text('{')

@@ -8,6 +8,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import audio_store, config_store, movie_store
 
 
@@ -63,6 +68,16 @@ class ScanCleanupTests(unittest.TestCase):
         self.scope = 'a' * 64
         self.key = 'last_scan_' + self.scope
 
+    @expected_logs(
+        'app.services.config_store',
+        'Legacy result cleanup deferred for last_scan_*',
+        cause='DamagedCatalog: Conflicting copies of results',
+    )
+    @expected_logs(
+        'app.services.config_store',
+        'Legacy result cleanup deferred for last_scan_*',
+        cause='OSError: unreadable',
+    )
     def test_scoped_cleanup_requires_readable_rows_and_matching_mirror(self):
         old = self.root / (self.key + '.json')
         other = self.root / ('last_scan_' + 'b' * 64 + '.json')
@@ -95,6 +110,11 @@ class ScanCleanupTests(unittest.TestCase):
                              dict(provider=provider, gaps=movie_store.Rows([1])))
             self.assertEqual(old.exists(), provider == 'tmdb')
 
+    @expected_logs(
+        'app.services.config_store',
+        'Legacy result cleanup deferred for tv_completeness_results',
+        cause='InvalidHistory: Trailing episode data',
+    )
     def test_episode_map_requires_every_server_and_valid_end_of_document(self):
         old = self.root / 'tv_completeness_results.json'
         scopes = [self.scope, 'b' * 64]
@@ -159,7 +179,7 @@ class ScanCleanupTests(unittest.TestCase):
                         sys.executable, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["interrupt_cleanup"](*sys.argv[2:])',
                         os.path.abspath(__file__), folder, target, phase,
-                    ], timeout=30)
+                    ], timeout=30, env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)})
                     self.assertEqual(result.returncode, -signal.SIGKILL)
                     config_store.recover_scans()
                     config_store.recover_scans()
@@ -180,6 +200,11 @@ class ScanCleanupTests(unittest.TestCase):
                     config_store.put(self.key, dict(gaps=movie_store.Rows([3])))
                     self.assertEqual(list(config_store.get(self.key)['gaps']), [3])
 
+    @expected_logs(
+        'app.services.config_store',
+        'Legacy result cleanup deferred for last_scan_*',
+        cause='PermissionError: busy',
+    )
     def test_cleanup_io_error_is_retried_without_reverting_result(self):
         old = self.root / (self.key + '.json')
         old.write_text('{"gaps":[1]}')

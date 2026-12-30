@@ -9,6 +9,11 @@ from xml.etree import ElementTree as ET
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_storage
+else:
+    from expected_logs import expected_storage
+
 from app.models.media_connection import ItemServerConnection
 
 from app.blueprints.audio_analysis import audio_analysis_bp
@@ -230,6 +235,7 @@ class AudioProfileTests(TestCase):
             'key': 'item/1', 'excluded': False,
         }).json, {})
 
+    @expected_storage('audio.inventory', 'plex')
     def test_plex_short_pages_optional_artwork_and_failed_refresh(self):
         profile = self.create()
         url = f"{self.path}/{profile['id']}"

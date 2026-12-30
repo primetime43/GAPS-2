@@ -9,6 +9,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store
 from app.services.metadata_store import Catalog, DamagedCatalog
 
@@ -61,6 +66,11 @@ if sys.argv[3] == 'after':
                 expected['last_scan'] = {'id': 'after'}
             self.assertEqual(expected, catalog.verify(startup=True))
 
+    @expected_logs(
+        'app.services.metadata_store',
+        'Restored metadata.sqlite3 from its verified peer',
+        'Restored metadata.mirror.sqlite3 from its verified peer',
+    )
     def test_checksum_damage_and_truncated_peer_preserve_other_documents(self):
         with closing(sqlite3.connect(self.store.primary)) as db, db:
             db.execute("UPDATE documents SET data='{}' WHERE name='last_scan'")
@@ -69,6 +79,11 @@ if sys.argv[3] == 'after':
         self.store.write({'last_scan': None})
         self.assertEqual({'last_tv_scan': {'id': 'other'}}, self.store.verify())
 
+    @expected_logs(
+        'app.services.metadata_store',
+        'No valid results catalog. Isolated damaged files. Restore from backup.',
+        level='ERROR',
+    )
     def test_both_corrupt_quarantined_only_on_startup(self):
         for path in (self.store.primary, self.store.mirror):
             path.write_bytes(b'corrupt')

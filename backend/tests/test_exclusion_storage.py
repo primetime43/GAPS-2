@@ -6,6 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store as config, exclusion_store as store
 
 
@@ -43,6 +48,11 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertNotIn('2', config.episode_rules('s'))
         self.assertEqual(config.get(store.AUDIO)['p']['exclusions'], {})
 
+    @expected_logs(
+        'app.services.metadata_store',
+        'Restored profiles.sqlite3 from its verified peer',
+        'Restored profiles.mirror.sqlite3 from its verified peer',
+    )
     def test_profile_recovery_retains_schedule_and_encrypted_exclusions(self):
         profiles = config.get(store.AUDIO)
         profiles['p'].update(schedule={'enabled': True}, snapshot='run', name='Films')

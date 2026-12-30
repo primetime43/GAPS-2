@@ -4,6 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import audio_store, config_store as store, movie_store
 
 
@@ -32,6 +37,11 @@ class LegacyResultsTests(unittest.TestCase):
             self.assertEqual(list(store.get('last_scan')['gaps']), [{'id': 1}])
             self.assertEqual(list(store.get('last_tv_scan')['gaps']), [{'id': 2}])
 
+    @expected_logs(
+        'app.services.config_store',
+        'Keeping legacy result tv_completeness_results.json for retry',
+        cause='InvalidHistory: Invalid scan history delimiter',
+    )
     def test_mixed_episode_map_keeps_newer_scan_and_rejects_truncation(self):
         key = 'tv_completeness_results'
         first, second = 'a' * 64, 'b' * 64
@@ -48,6 +58,11 @@ class LegacyResultsTests(unittest.TestCase):
         for scope, expected in ((first, 42), (second, 2)):
             self.assertEqual(list(store.get(key + '_' + scope)['shows']), [{'id': expected}])
 
+    @expected_logs(
+        'app.services.config_store',
+        'Deferring manifest migration for last_scan_*',
+        'Isolating unreadable scan manifest last_scan_*.v1.json',
+    )
     def test_json_manifest_import_retries_and_reads_a_lone_mirror(self):
         key = 'last_scan_' + 'e' * 64
         store.put(key, dict(gaps=movie_store.Rows([{'id': 42}])))
@@ -70,6 +85,11 @@ class LegacyResultsTests(unittest.TestCase):
         self.assertIsNone(store.get(key))
         self.assertNotIn(key, catalog.verify())
 
+    @expected_logs(
+        'app.services.audio_store',
+        'Keeping legacy Audio result * for retry',
+        cause='ValueError: zip() argument 2 is shorter than argument 1',
+    )
     def test_audio_import_requires_exact_profile_and_all_rows(self):
         pid = 'c' * 32
         profile = dict(id=pid, scope='a' * 64, kind='movies', name='Test')

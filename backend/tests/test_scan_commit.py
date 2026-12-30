@@ -12,6 +12,11 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store, movie_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
 from app.services.tmdb_service import TmdbGapScanResult, TmdbService
@@ -78,7 +83,7 @@ class ScanCommitTest(unittest.TestCase):
                         sys.executable, '-c',
                         'import runpy,sys; runpy.run_path(sys.argv[1])["interrupt"](*sys.argv[2:])',
                         os.path.abspath(__file__), folder, key, kind, point,
-                    ], timeout=30)
+                    ], timeout=30, env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)})
                     self.assertEqual(child.returncode, -signal.SIGKILL)
                     config_store.recover_scans()
                     config_store.recover_scans()
@@ -155,6 +160,14 @@ class ScanCommitTest(unittest.TestCase):
             self.assertEqual(config_store.get('last_tv_scan_tmdb')['completed_at'],
                              tv.snapshot['completed_at'])
 
+    @expected_logs(
+        'app.services.scan_progress',
+        'Failed to persist last_scan: disk full',
+        'Failed to persist last_tv_scan_tmdb: disk full',
+        'Failed to persist last_tv_scan_tvdb: disk full',
+    )
+    @expected_logs('app.services.tmdb_service', 'TMDB TV scan failed', level='ERROR', cause='OSError: disk full')
+    @expected_logs('app.services.tvdb_service', 'TVDB scan failed', level='ERROR', cause='OSError: disk full')
     def test_write_failures_do_not_report_success(self):
         for kind, key in self.kinds:
             for broken in ('scan_history', key):

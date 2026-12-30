@@ -8,6 +8,11 @@ from unittest.mock import Mock, patch
 
 import requests
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store
 from app.services.notification_service import NotificationService
 from app.services.schedule_service import ScheduleService
@@ -62,6 +67,11 @@ class TmdbCollectionFailureTests(unittest.TestCase):
             'parts': [{'id': movie_id, 'title': f'Movie {movie_id}', 'release_date': '2020-01-01'} for movie_id in ids],
         })
 
+    @expected_logs(
+        'app.services.schedule_service',
+        'Scheduled movie scan failed for *: TMDB could not verify any movies. *: HTTP 429',
+        level='ERROR',
+    )
     def test_scheduled_rate_limit_preserves_results_and_does_not_notify(self):
         self.service._session.get.return_value = self.response(429, headers={'Retry-After': '120'})
         scheduler = ScheduleService()

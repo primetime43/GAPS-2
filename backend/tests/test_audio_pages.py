@@ -10,6 +10,11 @@ from zipfile import ZipFile
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs, expected_storage
+else:
+    from expected_logs import expected_logs, expected_storage
+
 from app.blueprints.audio_analysis import audio_analysis_bp
 from app.services import audio_analysis, audio_pages, audio_store, config_store
 
@@ -54,6 +59,8 @@ class MoviePagesTest(unittest.TestCase):
         return response.json
 
     @patch('app.services.storage_errors.time.sleep')
+    @expected_storage('audio.movies', 'busy', sqlite=517)
+    @expected_logs('app.services.storage_errors', 'operation=results_page category=busy attempt=[1-3]/3 sqlite=5')
     def test_transient_read_retry_revalidates_snapshot_and_stops_at_three(self, sleep):
         self.publish([movie(1)])
         busy = sqlite3.OperationalError('private')
@@ -75,6 +82,7 @@ class MoviePagesTest(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
 
     @patch('app.services.storage_errors.time.sleep')
+    @expected_storage('audio.query', 'filters')
     def test_read_failures_are_distinct_redacted_and_only_locks_retry(self, sleep):
         self.publish([movie(1)])
         secret = 'https://private.invalid/?X-Plex-Token=secret'
@@ -94,6 +102,8 @@ class MoviePagesTest(unittest.TestCase):
         invalid = self.client.post('/p/movies', json=dict(self.query, sort=secret))
         self.assertEqual(invalid.json['errorKey'], 'audio.error.filters')
 
+    @expected_storage('audio.movies', 'busy', sqlite=5)
+    @expected_logs('app.services.storage_errors', 'operation=results_page category=busy attempt=[1-3]/3 sqlite=5')
     def test_real_exclusive_lock_released_between_page_attempts(self):
         self.publish([movie(1)])
         with audio_store._connect('p') as writer, patch.object(audio_store, 'TIMEOUT', 0.01):
@@ -163,6 +173,7 @@ class MoviePagesTest(unittest.TestCase):
             self.assertEqual(page['groups'][0]['title'], f'{cycle}-000')
             self.assertEqual(len(audio_pages.projection.entries), 1)
 
+    @expected_storage('audio.movies', 'full', sqlite=13)
     def test_retirement_keeps_active_readers_and_full_disk_does_not_poison_next_page(self):
         self.publish([movie(1)])
         self.page()
@@ -280,6 +291,7 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual((group['posterUrl'], group['webUrl'], group['seasons'][0]['webUrl']),
                          ('cover', 'show', 'season'))
 
+    @expected_storage('audio.query', 'filters')
     def test_series_diagnostics_and_bounded_seasons(self):
         rows = [movie(i, (), seriesId='s', seriesTitle='Saga', season=0, episode=125-i,
                       seriesWebUrl='show', seasonWebUrl='specials') for i in range(125)]
@@ -575,6 +587,7 @@ class MoviePagesTest(unittest.TestCase):
         self.assertEqual(group['shown'], 2)
         self.assertEqual(calls, [])
 
+    @expected_storage('audio.query', 'filters')
     def test_reject_invalid_queries_and_cross_scope(self):
         self.publish([movie(1)])
         for kw in (dict(page=True), dict(page=-1), dict(sort='DROP'), dict(offset=-1), dict(excluded='true'),
