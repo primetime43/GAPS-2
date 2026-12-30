@@ -5,11 +5,12 @@ from tempfile import SpooledTemporaryFile
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.wsgi import wrap_file
 
-from app.api_json import result_page
+from app.api_json import result_page, result_error
 from app.services import audio_pages, orphans, exclusion_store
 from app.services.audio_analysis import AudioAnalysisError, SOURCES, language_options
 from app.services.audio_store import BATCH_SIZE
 from app.services.storage_errors import retry_read
+from app.services import storage_errors
 from app.services.media_servers import media_service_for, server_scope
 
 audio_analysis_bp = Blueprint('audio_analysis', __name__)
@@ -28,7 +29,18 @@ def _connection():
 
 @audio_analysis_bp.errorhandler(AudioAnalysisError)
 def handle_error(error):
+    kind = error.key.rsplit('.', 1)[-1]
+    if kind in storage_errors.MESSAGES:
+        if kind == 'filters':
+            storage_errors.report('audio.query', error, 'filters')
+        return result_error(kind, 'audio.error')
     return jsonify(error=str(error), errorKey=error.key), 400
+
+
+@audio_analysis_bp.errorhandler(sqlite3.Error)
+@audio_analysis_bp.errorhandler(OSError)
+def handle_storage_error(error):
+    return result_error(storage_errors.report(request.endpoint, error), 'audio.error')
 
 
 @audio_analysis_bp.route('', methods=['GET', 'POST'])
@@ -124,7 +136,7 @@ def results_page(profile_id, tv):
         with index.lock:
             index.initialize(profile)
             if index.tv != tv:
-                raise AudioAnalysisError('Invalid media type.', 'read')
+                raise AudioAnalysisError('Invalid media type.', 'filters')
             service.snapshot_profile(scope, profile_id, token)
             index.select(query, profile)
             if query.get('format'):
@@ -154,7 +166,8 @@ def results_page(profile_id, tv):
         return result_page(result)
     except (sqlite3.Error, OSError, ValueError) as exc:
         service.snapshot_profile(scope, profile_id, token)
-        raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from exc
+        operation = 'audio.export' if query.get('format') else ('audio.episodes' if tv else 'audio.movies')
+        raise AudioAnalysisError.failure(exc, operation) from exc
 
 
 @audio_analysis_bp.route('/<profile_id>/scan', methods=['POST', 'DELETE'])

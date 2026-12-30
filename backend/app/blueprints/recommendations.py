@@ -4,7 +4,7 @@ from app.services import movie_pages, movie_store
 from flask import Blueprint, jsonify, request, current_app, send_file
 from app.services.media_servers import media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
-from app.api_json import result_page
+from app.api_json import result_page, result_errors, result_error
 from app.services.storage_errors import retry_read
 
 recommendations_bp = Blueprint('recommendations', __name__)
@@ -63,13 +63,14 @@ def get_gaps_for_movie():
 
 
 @recommendations_bp.route('/results', methods=['POST'])
+@result_errors
 @retry_read
 def movie_results():
     data = request.get_json(silent=True)
     try:
         result = movie_pages.query(current_app, data)
     except ValueError:
-        return jsonify(error='Invalid movie query'), 400
+        return result_error('filters')
     except movie_pages.Expired:
         return jsonify(error='Movie results changed. Reopen the results.'), 409
     if data.get('format'):

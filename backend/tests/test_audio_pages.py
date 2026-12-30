@@ -73,6 +73,26 @@ class MoviePagesTest(unittest.TestCase):
             self.assertEqual(old.json['errorKey'], 'audio.error.exclusionMissing')
             self.assertEqual(read.call_count, 1)
 
+    @patch('app.services.storage_errors.time.sleep')
+    def test_read_failures_are_distinct_redacted_and_only_locks_retry(self, sleep):
+        self.publish([movie(1)])
+        secret = 'https://private.invalid/?X-Plex-Token=secret'
+        for code, key, status in ((sqlite3.SQLITE_FULL, 'full', 507), (sqlite3.SQLITE_BUSY, 'busy', 503),
+                                  (sqlite3.SQLITE_LOCKED, 'busy', 503), (sqlite3.SQLITE_ERROR, 'sqlite', 500),
+                                  (sqlite3.SQLITE_CORRUPT, 'corrupt', 500), (sqlite3.SQLITE_IOERR, 'disk', 500)):
+            failure = sqlite3.DatabaseError(secret)
+            failure.sqlite_errorcode = code
+            with self.assertLogs('app.services.storage_errors') as logs, patch.object(
+                    audio_store, 'populate_projection', side_effect=failure) as read:
+                response = self.client.post('/p/movies', json=self.query)
+            self.assertEqual(read.call_count, 3 if key == 'busy' else 1)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json['errorKey'], 'audio.error.' + key)
+            self.assertIn('operation=audio.movies', str(logs.output))
+            self.assertNotIn('private.invalid', str(logs.output) + str(response.json))
+        invalid = self.client.post('/p/movies', json=dict(self.query, sort=secret))
+        self.assertEqual(invalid.json['errorKey'], 'audio.error.filters')
+
     def test_compressed_audio_rows_round_trip_with_legacy_text_and_projection_fallback(self):
         rows = [movie(1, (), title='Évasion ' * 60), movie(2), movie(3, ())]
         self.publish(rows)

@@ -1,9 +1,28 @@
 import gzip
+import sqlite3
+from functools import wraps
 
 from flask import has_request_context, jsonify, request
 from flask.json.provider import DefaultJSONProvider
 
 from app.services.redaction import redact_text_field
+from app.services import storage_errors
+
+
+def result_error(kind, prefix='results.error'):
+    status = {'busy': 503, 'full': 507, 'filters': 400}.get(kind, 500)
+    return jsonify(error=storage_errors.MESSAGES[kind], errorKey=f'{prefix}.{kind}'), status
+
+
+def result_errors(read):
+    """Translate local storage failures before starting a result or export response."""
+    @wraps(read)
+    def wrapped(*args, **kwargs):
+        try:
+            return read(*args, **kwargs)
+        except (sqlite3.Error, OSError) as exc:
+            return result_error(storage_errors.report(read.__name__, exc))
+    return wrapped
 
 
 def result_page(data):

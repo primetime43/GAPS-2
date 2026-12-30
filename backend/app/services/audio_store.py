@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from app.services import config_store, movie_store
+from app.services import config_store, movie_store, storage_errors
 
 logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
@@ -573,8 +573,8 @@ def purge(scope, profile, keep=None):
                     _retire_legacy_result(db, scope, profile, keep)
                     return
                 _discard(db, old)
-    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
-        logger.warning('Could not reclaim unused audio snapshots.')
+    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError) as error:
+        storage_errors.report('audio.cleanup', error)
 
 
 def _metadata(db, profile):

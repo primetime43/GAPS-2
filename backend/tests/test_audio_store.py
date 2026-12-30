@@ -324,7 +324,7 @@ class MovieSnapshotTests(TestCase):
                      lambda start: self.page([dict(Id='x')]*501, 501)):
             self.pages['0'] = data
             state = self.scan()
-            self.assertEqual(state['errorKey'], 'audio.error.read')
+            self.assertEqual(state['errorKey'], 'audio.error.jellyfin')
             self.assertEqual(state['result'], previous)
 
         def switch(start):
@@ -609,7 +609,7 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
             self.assertEqual(state['result'], previous)
         with audio_store._connect(self.pid) as db:
             db.execute('PRAGMA user_version=99')
-        self.assertEqual(self.scan()['errorKey'], 'audio.error.read')
+        self.assertEqual(self.scan()['errorKey'], 'audio.error.sqlite')
         db = sqlite3.connect(self.db)
         self.addCleanup(db.close)
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 99)

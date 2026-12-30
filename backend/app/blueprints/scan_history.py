@@ -7,12 +7,14 @@ from flask import Blueprint, current_app, jsonify, request
 from app.blueprints.scan_response import scan_response
 from app.services import history_export, movie_pages, movie_store, scan_history
 from app.services.storage_errors import retry_read
+from app.api_json import result_errors
 from app.services.media_servers import scan_scope
 
 scan_history_bp = Blueprint('scan_history', __name__)
 
 
 @scan_history_bp.route('', methods=['GET'])
+@result_errors
 @retry_read
 def get_scan_history():
     """Return recent scan history with the latest entry per media type.
@@ -59,6 +61,7 @@ def get_scan_history():
 
 
 @scan_history_bp.route('/<entry_id>', methods=['GET'])
+@result_errors
 @retry_read
 def get_scan_entry(entry_id: str):
     """Return a single history entry (including its gaps) by id."""
@@ -89,6 +92,7 @@ def get_scan_entry(entry_id: str):
 
 
 @scan_history_bp.route('/<entry_id>/gaps', methods=['GET'])
+@result_errors
 def get_scan_entry_gaps(entry_id: str):
     """Return a saved scan's gap list rehydrated for the Missing view.
 

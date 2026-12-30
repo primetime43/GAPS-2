@@ -41,7 +41,7 @@ def inline_episodes(season, rows, compact):
 
 def validate(query):
     if not isinstance(query, dict):
-        raise AudioAnalysisError('Invalid page.', 'read')
+        raise AudioAnalysisError('Invalid page.', 'filters')
     f = query.get('filters')
     if (not isinstance(f, dict)
             or not all(isinstance(f.get(k), str) for k in ('query', 'available', 'missing', 'library'))
@@ -61,7 +61,7 @@ def validate(query):
                     (query['season'] is not None and type(query['season']) is not int)))
             or type(query.get('complete', False)) is not bool
             or query.get('format') not in (None, 'csv', 'xlsx')):
-        raise AudioAnalysisError('Invalid movie filters.', 'read')
+        raise AudioAnalysisError('Invalid filters.', 'filters')
 
 
 # Common French and English punctuation in localeCompare order. Keep the
@@ -394,7 +394,7 @@ class Projection:
         gid = query['group']
         row = self.db.execute('SELECT exclusion FROM groups WHERE gid=? AND NOT unavailable', (gid,)).fetchone()
         if not row or query.get('complete'):
-            raise AudioAnalysisError('Invalid series.', 'read')
+            raise AudioAnalysisError('Invalid series.', 'filters')
         offset = query.get('offset', 0)
         if 'season' in query:
             positions = self.db.execute("""
@@ -501,7 +501,7 @@ class Projection:
     def _page(self, query, fetch):
         if 'group' in query:
             if self.flat:
-                raise AudioAnalysisError('Invalid collection.', 'read')
+                raise AudioAnalysisError('Invalid collection.', 'filters')
             if self.tv:
                 return self.tv_children(query, fetch)
             rows = self.children(fetch, query['group'], query['excluded'], query.get('offset', 0),
@@ -600,7 +600,7 @@ def export_file(index, query):
             or not isinstance(columns, list) or len(columns) != (9 if index.tv else 7) + excluded
             or not all(isinstance(c, str) and len(c) <= 128 for c in columns)
             or query.get('language') not in ('en', 'fr')):
-        raise AudioAnalysisError('Invalid export.', 'read')
+        raise AudioAnalysisError('Invalid export.', 'filters')
 
     def names(codes):
         return ', '.join(languages.get(c, c) for c in codes) or labels['noKnownLanguage']

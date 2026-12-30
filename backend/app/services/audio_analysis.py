@@ -14,6 +14,7 @@ import pycountry
 from app.services import audio_store, config_store
 from app.services.audio_inventory import AUDIO_ITEM_LIMIT, AudioInventoryError, ItemAudioInventory, plex_items
 from app.services import orphans
+from app.services import storage_errors
 from app.services.storage_errors import retry_read
 from app.services.media_servers import legacy_server_scope, media_service_for, server_scope
 
@@ -33,6 +34,11 @@ class AudioAnalysisError(Exception):
     def __init__(self, message, code):
         super().__init__(message)
         self.key = f'audio.error.{code}'
+
+    @classmethod
+    def failure(cls, error, operation, fallback='saved'):
+        kind = storage_errors.report(operation, error, fallback)
+        return cls(storage_errors.MESSAGES[kind], kind)
 
 
 def language_code(value):
@@ -315,7 +321,7 @@ class AudioAnalysisService:
             try:
                 return audio_store.label(profile, key)
             except (sqlite3.Error, OSError, ValueError) as error:
-                raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from error
+                raise AudioAnalysisError.failure(error, 'audio.exclusion') from error
         result = config_store.get(result_key(profile['id']))
         return exclusion_labels(result).get(key)
 
@@ -355,7 +361,7 @@ class AudioAnalysisService:
                             result['rows'] = list(rows)
                             return status
                     except (sqlite3.Error, OSError, ValueError) as exc:
-                        raise AudioAnalysisError('Could not read the saved audio scan.', 'read') from exc
+                        raise AudioAnalysisError.failure(exc, 'audio.status') from exc
                 result = config_store.get(result_key(profile_id))
                 codes = {code for row in result['rows'] for code in (*row['languages'], *row['missing'])} if result else set()
                 status.update(profile=self._public(profile), result=result,
@@ -495,7 +501,7 @@ class AudioAnalysisService:
         def report_total(total):
             update(libraryItemsTotal=total)
 
-        def items(library):
+        def provider_items(library):
             if source == 'plex':
                 yield from plex_items(media, library, kind, report_total=report_total, check=check)
             else:
@@ -503,6 +509,16 @@ class AudioAnalysisService:
                 for rows, total in pages(library, audio_store.BATCH_SIZE, check):
                     report_total(total)
                     yield from rows
+
+        def items(library):
+            try:
+                yield from provider_items(library)
+            except (ScanCancelled, AudioAnalysisError):
+                raise
+            except Exception as error:
+                # Attribute only inventory failures to the provider. Writes to
+                # the snapshot happen in the caller, outside this generator.
+                raise AudioAnalysisError.failure(error, 'audio.inventory', source) from error
 
         check()
         kind = settings['kind']
@@ -583,11 +599,9 @@ class AudioAnalysisService:
         except AudioAnalysisError as error:
             failure = error
         except AudioInventoryError as error:
-            failure = AudioAnalysisError(str(error), 'read')
+            failure = AudioAnalysisError.failure(error, 'audio.inventory', source)
         except Exception as error:
-            # Provider exceptions may contain credentials or private server URLs.
-            logger.warning('Audio scan failed (%s).', type(error).__name__)
-            failure = AudioAnalysisError('Could not read the selected media libraries. Check the server connection.', 'read')
+            failure = AudioAnalysisError.failure(error, 'audio.scan')
         finally:
             recorded = False
             with self._lock:
@@ -601,8 +615,8 @@ class AudioAnalysisService:
                             snapshot_id = self._record_run(profile_id, trigger, outcome,
                                                            failure.key if failure else None)
                         recorded = True
-                    except (OSError, AudioAnalysisError):
-                        logger.warning('Could not store audio scan outcome.')
+                    except (OSError, sqlite3.Error, AudioAnalysisError) as error:
+                        storage_errors.report('audio.outcome', error)
                     finally:
                         if not recorded:
                             self._running.pop(profile_id, None)
