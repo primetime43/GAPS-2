@@ -28,6 +28,7 @@ import { PageRead } from '../result-pagination/page-read-retry';
 import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
+import { CardBodyDirective } from '../result-pagination/card-body.directive';
 
 type AudioSeason = AudioGroup['seasons'][number];
 type AudioScopes = Record<string, { libraries: string[]; count: number }>;
@@ -36,7 +37,7 @@ type AudioDisplay = 'cards' | 'table';
 @Component({
   host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent],
+  imports: [ CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, CardBodyDirective],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
