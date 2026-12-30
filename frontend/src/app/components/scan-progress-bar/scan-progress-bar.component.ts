@@ -1,5 +1,15 @@
 import { Component, computed, input } from '@angular/core';
 
+export function scanPercent(processed: number | null | undefined, total: number | null | undefined): number | null {
+  if (total == null || total <= 0 || !Number.isFinite(total) ||
+      processed == null || !Number.isFinite(processed)) return null;
+  return Math.max(0, Math.min(100, processed / total * 100));
+}
+
+export function roundedScanPercent(percent: number | null): number | null {
+  return percent === null ? null : percent === 100 ? 100 : Math.min(99, Math.round(percent));
+}
+
 @Component({
   selector: 'app-scan-progress-bar',
   template: `
@@ -40,16 +50,6 @@ export class ScanProgressBarComponent {
   readonly processed = input.required<number | null | undefined>();
   readonly total = input.required<number | null | undefined>();
 
-  readonly percent = computed(() => {
-    const total = this.total();
-    const processed = this.processed();
-    if (total == null || total <= 0 || !Number.isFinite(total) ||
-        processed == null || !Number.isFinite(processed)) return null;
-    return Math.max(0, Math.min(100, processed / total * 100));
-  });
-
-  readonly roundedPercent = computed(() => {
-    const percent = this.percent();
-    return percent === null ? null : Math.round(percent);
-  });
+  readonly percent = computed(() => scanPercent(this.processed(), this.total()));
+  readonly roundedPercent = computed(() => roundedScanPercent(this.percent()));
 }

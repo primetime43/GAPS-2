@@ -1,0 +1,45 @@
+:host {
+  display: block;
+  margin-top: 1rem;
+  padding-top: .75rem;
+  border-top: 1px solid #474747;
+  overflow-wrap: anywhere;
+}
+
+.summary, .quantity, .panel-footer, .last-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem .875rem;
+}
+
+.quantity {
+  font-variant-numeric: tabular-nums;
+  color: #d0d4d8;
+  font-size: .9375rem;
+  strong { color: #54dcb8; }
+}
+
+app-scan-progress-bar { margin: .625rem 0; }
+.panel-footer, .info { color: #bec4c9; font-size: .875rem; }
+.scan-progress-container + .panel-footer { margin-top: .75rem; }
+.panel-footer { min-height: 2rem; }
+.last-run { flex-wrap: nowrap; gap: .375rem; min-width: 0; }
+.refresh {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  flex: none;
+  color: inherit;
+  border-radius: 50%;
+  &:hover { background: #444; color: white; }
+}
+
+@media (max-width: 767px) {
+  .summary, .panel-footer { flex-direction: column; align-items: stretch; }
+  .last-run { justify-content: flex-start; }
+  .refresh { width: 44px; height: 44px; }
+}

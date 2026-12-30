@@ -1,0 +1,34 @@
+@if (running()) {
+  <div class="scan-progress-container">
+    <div class="summary">
+      <strong role="status">{{ phase() }}</strong>
+      @if (percent() !== null) {
+        <div class="quantity">
+          <span>{{ processed() | number }} / {{ total() | number }} {{ unit() }}</span>
+          <strong>{{ percent() }} %</strong>
+        </div>
+      }
+    </div>
+    <app-scan-progress-bar [label]="phase()" [processed]="processed()" [total]="total()" />
+    <div class="info"><ng-content select="[scan-info]" /></div>
+  </div>
+}
+<div class="panel-footer">
+  <div class="last-run">
+    <div><ng-content select="[scan-last]" /></div>
+    @if (!running()) {
+      <button class="btn refresh" type="button" [disabled]="refreshing() || refreshDisabled()" (click)="refresh.emit()"
+              [attr.aria-label]="'scan.refresh' | translate" [title]="'scan.refresh' | translate">
+        @if (refreshing()) {
+          <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+        } @else {
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6v5h-5 M20 11a8 8 0 1 0-2 6.5" />
+          </svg>
+        }
+      </button>
+    }
+  </div>
+  <ng-content select="[scan-options]" />
+</div>

@@ -6,6 +6,15 @@ type Translation = Record<InterfaceLanguage, string>;
 
 export const TRANSLATIONS: Record<string, Translation> = {
   ...AUDIO_TRANSLATIONS,
+  'scan.start': { en: 'Start scan', fr: 'Lancer l’analyse' },
+  'scan.stop': { en: 'Stop scan', fr: 'Arrêter l’analyse' },
+  'scan.stopping': { en: 'Stopping…', fr: 'Arrêt en cours…' },
+  'scan.stopped': { en: 'Scan stopped. Previous results were kept.', fr: 'Analyse arrêtée. Les résultats précédents sont conservés.' },
+  'scan.refresh': { en: 'Reload saved results without starting a scan', fr: 'Actualiser les résultats enregistrés sans relancer l’analyse' },
+  'scan.previous': { en: 'Previous scan', fr: 'Analyse précédente' },
+  'scan.last': { en: 'Last scan', fr: 'Dernière analyse' },
+  'scan.loading': { en: 'Loading libraries…', fr: 'Chargement des bibliothèques…' },
+  'scan.audioDescription': { en: 'Check the audio languages of your movies and episodes.', fr: 'Vérifiez les langues des pistes audio de vos films et épisodes.' },
   'pagination.results': { en: 'Result pages', fr: 'Pages de résultats' },
   'pagination.controls': { en: 'Page navigation', fr: 'Navigation entre les pages' },
   'pagination.first': { en: 'First page', fr: 'Première page' },
