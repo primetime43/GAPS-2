@@ -563,7 +563,6 @@
         <div *ngFor="let group of visibleGroups; let groupIndex = index; trackBy: trackByResultGroup"
           class="collection-group collection-stack-tile" [class.collection-stack-expanded]="isGroupOpen(group)">
           @let groupOpen = isGroupOpen(group);
-          <ng-container *appCardBody="visibleGroups.length > 180 && !groupOpen ? group.name : null">
           @let fullGroup = fullGroupOf(group);
           @let countLabel = showMissingCount
             ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
@@ -648,7 +647,6 @@
                 </div>
               </div>
             </div>
-          </ng-container>
           </ng-container>
         </div>
       </div>

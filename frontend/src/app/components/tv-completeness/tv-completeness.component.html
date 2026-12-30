@@ -232,7 +232,6 @@
                     @let open = expandable && expansion.has(key);
                     @let affected = show.exclusion?.wholeShow ? '—' : (show.affectedSeasonCount | number);
                     <tr class="show-row" [class.show-open]="open" [class.expandable]="expandable" (click)="expandable && toggleShow(key)">
-                      <ng-container *appCardBody="display === 'cards' && $count > 180 && !open ? show.name : null">
                       <th scope="row">
                         <div class="show-cell">
                           <img *ngIf="show.posterUrl; else noPoster" class="show-poster" [src]="show.posterUrl"
@@ -283,7 +282,6 @@
                             [disabled]="scanning || saving">{{ 'tvCompleteness.excludeShow' | translate }}</button>
                         }
                       </td>
-                      </ng-container>
                     </tr>
                     @if (open) {
                       <tr>

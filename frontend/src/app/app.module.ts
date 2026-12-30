@@ -20,7 +20,6 @@ import { CardLoaderComponent } from './components/result-pagination/card-loader.
 import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
 import { SettingsLoadComponent } from './components/settings/settings-load.component';
 import { ResultLoadingComponent } from './components/result-pagination/result-loading.component';
-import { CardBodyDirective } from './components/result-pagination/card-body.directive';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
 import { IndexComponent } from './index/index.component';
@@ -70,7 +69,7 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
     ],
     bootstrap: [AppComponent], imports: [ConfirmModalComponent, ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
         SettingsLoadComponent,
-        ResultPaginationComponent, ResultLoadingComponent, CardBodyDirective, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
+        ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [

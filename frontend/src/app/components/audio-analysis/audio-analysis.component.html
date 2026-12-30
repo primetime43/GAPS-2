@@ -690,9 +690,8 @@
           </div>
         </ng-template>
 
-        <ng-template #itemCard let-item let-nested="nested" let-windowed="windowed">
+        <ng-template #itemCard let-item let-nested="nested">
           <article class="audio-item audio-card" [class.audio-standalone]="!nested" [class.rec-card]="nested">
-            <ng-container *appCardBody="windowed ? item.title : null">
             <ng-container [ngTemplateOutlet]="poster" [ngTemplateOutletContext]="{ $implicit: item.posterUrl }"></ng-container>
             <div class="audio-item-info audio-card-info rec-info">
               <ng-container [ngTemplateOutlet]="itemTitle" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
@@ -704,7 +703,6 @@
               <ng-container [ngTemplateOutlet]="statusLabel" [ngTemplateOutletContext]="{ $implicit: item.status }"></ng-container>
               <ng-container [ngTemplateOutlet]="itemAction" [ngTemplateOutletContext]="{ $implicit: item }"></ng-container>
             </div>
-            </ng-container>
           </article>
         </ng-template>
 
@@ -743,7 +741,7 @@
         <ng-template #collectionItemsView let-items>
           <div class="audio-card-grid rec-grid">
             @for (item of items; track audioKey(item)) {
-              <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: item, nested: true, windowed: items.length > 180 }"></ng-container>
+              <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: item, nested: true }"></ng-container>
             }
           </div>
         </ng-template>
@@ -920,10 +918,9 @@
               @if (group.unavailable; as entry) {
                 <ng-container [ngTemplateOutlet]="unavailable" [ngTemplateOutletContext]="{ $implicit: entry }"></ng-container>
               } @else if (!grouped || (collection && !group.exclusion.startsWith('collection/'))) {
-                <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: group.rows[0], windowed: $count > 180 }"></ng-container>
+                <ng-container [ngTemplateOutlet]="itemCard" [ngTemplateOutletContext]="{ $implicit: group.rows[0] }"></ng-container>
               } @else {
                 <article class="audio-group audio-group-card" [class.audio-group-expanded]="openGroups.has(group.key)">
-                  <ng-container *appCardBody="$count > 180 && !openGroups.has(group.key) ? group.title : null">
                   <div class="audio-group-heading">
                     <ng-container [ngTemplateOutlet]="groupToggle" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
                     <div class="audio-card-info small">
@@ -940,7 +937,6 @@
                     </div>
                   </div>
                   <ng-container [ngTemplateOutlet]="groupDetails" [ngTemplateOutletContext]="{ $implicit: group, index: groupIndex, collection: collection }"></ng-container>
-                  </ng-container>
                 </article>
               }
             }
