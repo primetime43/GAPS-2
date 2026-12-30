@@ -77,6 +77,35 @@ describe('TV completeness', () => {
     expect(service.details).not.toHaveBeenCalled();
   });
 
+  it('uses inline detail when expanding twice and keeps the top pager stationary', fakeAsync(() => {
+    const row = { ...status.result!.shows[0], position: 1 };
+    const window = {
+      snapshotId: 'generation', shows: [row], years: [2020], excludedYears: [],
+      exclusionCount: 0, exclusionLibraries: [], issueCount: 0,
+      counts: { missing: 1, owned: 1, all: 2 }, total: 70, page: 1,
+    };
+    service.status.and.returnValue(of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    const key = row.tmdbId + '/' + row.library;
+    for (let i = 0; i < 2; i++) {
+      component.toggleShow(key);
+      component.toggleSeason(key, row.seasons[2].number);
+      component.toggleShow(key);
+    }
+    expect(service.details).not.toHaveBeenCalled();
+    const scroll = spyOn(HTMLElement.prototype, 'scrollIntoView');
+    component.goToPage(2);
+    expect(scroll).not.toHaveBeenCalled();
+    component.sortColumn('name');
+    expect(component.options.descending).toBeFalse();
+    component.sortColumn('name');
+    expect(component.options.descending).toBeTrue();
+    fixture.destroy();
+  }));
+
   it('reads a page and loads only expanded episode details', fakeAsync(() => {
     const row = { ...status.result!.shows[0], position: 1, seasons: [] as any[] };
     const window = {

@@ -36,6 +36,18 @@ class EpisodePagesTest(unittest.TestCase):
     def window(self, params=''):
         return self.client.get(self.url + params).json['window']
 
+    def test_inline_episodes_match_lazy_detail_with_filters(self):
+        for view in ('all', 'missing', 'owned'):
+            params = '&view=' + view + '&sort=name&descending=true'
+            direct = self.window(params + '&inline=true')
+            lazy = self.window(params)
+            self.assertEqual(direct['total'], lazy['total'])
+            self.assertEqual([s['position'] for s in direct['shows']], [s['position'] for s in lazy['shows']])
+            first = direct['shows'][0]
+            self.assertEqual([s['number'] for s in first['seasons']], [1])
+            detail = self.client.get(self.url + params + '&detail=' + str(first['position']) + '&season=1')
+            self.assertEqual(first['seasons'][0]['episodes'], detail.json['episodes'])
+
     def test_publication_during_first_read_only_retries_unpinned_status_once(self):
         service = self.client.application.tv_completeness_service
         old = service.snapshot('demo')
