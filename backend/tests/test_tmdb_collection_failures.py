@@ -40,6 +40,7 @@ class TmdbCollectionFailureTests(unittest.TestCase):
 
     def make_service(self):
         service = TmdbService('https://tmdb.invalid', 'https://images.invalid')
+        self.addCleanup(service._movie_db.db.close)
         service._session.close()
         service._session = Mock()
         return service

@@ -345,6 +345,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         with patch('app.services.config_store.data_dir', return_value=folder.name):
             tmdb = TmdbService('https://tmdb.invalid', 'https://images.invalid')
+        self.addCleanup(tmdb._movie_db.db.close)
         tmdb._api_key = 'test-key'
         tmdb._session.close()
         tmdb._session = Mock()

@@ -38,6 +38,7 @@ class TvdbScanFailureTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.service = TvdbService('https://tvdb.invalid')
+        self.addCleanup(self.service._disk.close)
         self.service._session.close()
         self.service._session = Mock()
         self.service._get_token = Mock(return_value='test-token')
@@ -98,7 +99,10 @@ class TvdbScanFailureTests(unittest.TestCase):
             self.assertEqual({gap['tvdbId'] for gap in progress['gaps']}, {3, 4})
             self.assertEqual(self.saved['last_tv_scan_tvdb']['last_verified'], self.prior)
             self.assertEqual(self.saved['scan_history'][0]['status'], 'partial')
-        restored = TvdbService('https://tvdb.invalid').last_completed_scan
+        reloaded = TvdbService('https://tvdb.invalid')
+        self.addCleanup(reloaded._session.close)
+        self.addCleanup(reloaded._disk.close)
+        restored = reloaded.last_completed_scan
         self.assertEqual(restored['scan_warning'], progress['scan_warning'])
         self.assertEqual(restored['gaps'], progress['gaps'])
         self.assertIn(4, self.service._series_cache)

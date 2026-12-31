@@ -568,6 +568,18 @@ with audio_store.build(sys.argv[2], sys.argv[3]) as abandoned:
         self.assertFalse(self.db.exists())
         self.assertEqual(self.scan()['result']['rows'], previous['rows'])
 
+    def test_attached_legacy_uri_is_read_only_even_with_escaped_path(self):
+        source = self.root / 'old #1.sqlite3'
+        with audio_store._connect(path=source, create=True):
+            pass
+        with audio_store._connect(path=self.root / 'new.sqlite3', create=True) as db:
+            db.execute('ATTACH DATABASE ? AS legacy', (source.resolve().as_uri() + '?mode=ro',))
+            self.assertEqual(db.execute('SELECT count(*) FROM legacy.audio_runs').fetchone(), (0,))
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                db.execute('CREATE TABLE legacy.unexpected (id)')
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_READONLY)
+        source.unlink()
+
     @expected_logs(
         'app.services.audio_store',
         'Audio migration deferred. Keeping the original database.',

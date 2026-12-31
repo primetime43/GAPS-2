@@ -197,7 +197,9 @@ def _connect(profile_id=None, *, create=False, path=None):
         os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
     elif not os.path.isfile(path):
         raise sqlite3.DatabaseError('Missing scan database')
-    db = sqlite3.connect(path, timeout=TIMEOUT)
+    # ATTACH inherits URI handling from the main connection. The legacy
+    # database must open with mode=ro even on builds without SQLITE_USE_URI.
+    db = sqlite3.connect(path, timeout=TIMEOUT, uri=True)
     try:
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('PRAGMA cache_size=-512')

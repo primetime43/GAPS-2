@@ -41,6 +41,8 @@ class ErrorRedactionTests(unittest.TestCase):
         self.enterContext(patch('app.services.log_handler.configure_logging'))
         self.enterContext(patch('app.services.schedule_service.BackgroundScheduler.start'))
         self.app = create_app()
+        self.addCleanup(self.app.tmdb_service._movie_db.db.close)
+        self.addCleanup(self.app.tvdb_service._disk.close)
         self.client = self.app.test_client()
 
     def get_config(self, key, default=None):
