@@ -721,9 +721,12 @@ def get(key: str, default=None):
     if _is_sidecar(key):
         with _SIDECAR_LOCK:
             if key == exclusion_store.AUDIO:
+                token = exclusion_token()
+                if not token and (os.path.isfile(_sidecar_path(key)) or key in load()):
+                    # The catalog may be from a rolled-back or unfinished import.
+                    return _sidecar_get(key, default)
                 profiles = Catalog(_DATA_DIR, 'audio').read()
                 if profiles is not None:
-                    token = exclusion_token()
                     return exclusion_store.profiles_with_rules(token, profiles) if token else profiles
             if _scan_document(key):
                 saved = _manifest(key)

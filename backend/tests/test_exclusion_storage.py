@@ -31,7 +31,8 @@ class ExclusionStorageTests(unittest.TestCase):
         store.migrate()
         self.assertNotIn(b'Secret title', self.db.read_bytes())
         self.assertNotIn(config._EPISODE_KEY, config.load())
-        self.assertFalse((self.root / 'audio_scan_profiles.json').exists())
+        legacy = self.root / 'audio_scan_profiles.json'
+        self.assertTrue(legacy.exists())
         self.assertNotIn('exclusions', store.Catalog(self.root, 'audio').verify()['p'])
         self.assertEqual(config.get('ignored_movies'), [1, 2])
         config.put('ignored_movies', [2])
@@ -44,6 +45,7 @@ class ExclusionStorageTests(unittest.TestCase):
         config.put(store.AUDIO, profiles)
         config._cache = None
         store.migrate()
+        self.assertFalse(legacy.exists())
         self.assertEqual(config.get('ignored_movies'), [2])
         self.assertNotIn('2', config.episode_rules('s'))
         self.assertEqual(config.get(store.AUDIO)['p']['exclusions'], {})
@@ -69,16 +71,19 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertEqual(catalog.verify(), store.stripped(profiles))
         self.assertTrue(catalog.mirror.exists())
 
-    def test_interrupted_profile_transfer_retries_after_exclusion_activation(self):
+    def test_interrupted_profile_transfer_retries_before_exclusion_activation(self):
         before = config.get(store.AUDIO)
         legacy = self.root / 'audio_scan_profiles.json'
         with patch.object(store.Catalog, 'write', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 store.migrate()
         self.assertTrue(legacy.exists())
+        self.assertIsNone(config.exclusion_token())
         self.assertEqual(config.get(store.AUDIO), before)
         store.migrate()
         self.assertEqual(config.get(store.AUDIO), before)
+        self.assertTrue(legacy.exists())
+        store.migrate()
         self.assertFalse(legacy.exists())
         config.put(store.AUDIO, {})
         store.migrate()

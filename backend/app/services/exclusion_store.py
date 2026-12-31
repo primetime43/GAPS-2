@@ -1,4 +1,5 @@
 """Encrypted exclusion sets. Activate only after a verified, atomic import."""
+import hashlib
 import json
 import os
 import re
@@ -7,8 +8,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from cryptography.fernet import InvalidToken
+
 from app.services import config_store as config
 from app.services.metadata_store import Catalog
+from update_protocol import read_json, write_json
 
 MARKER = 'exclusion_store_id'
 IGNORED = re.compile(r'ignored_(?:movies|shows|tmdb_shows)(?:_[a-f0-9]{64})?')
@@ -85,31 +89,76 @@ def write(db, owner, values):
         db.execute('INSERT INTO rules VALUES (?,?,?)', (owner, i, config._fernet.encrypt(data)))
 
 
+def _rollback_import(receipt):
+    """The deployed updater restores config.enc, but leaves new SQLite files in place."""
+    try:
+        encrypted = read_json(receipt)
+        if not isinstance(encrypted, str) or config._fernet is None:
+            raise ValueError
+        record = json.loads(config._fernet.decrypt(encrypted.encode()))
+        token = record['pending_exclusion_import']
+        if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
+            raise ValueError
+        return token, record['profiles']
+    except (InvalidToken, ValueError, TypeError, KeyError):
+        raise ValueError('Unclaimed exclusion database') from None
+
+
+def _upgrade_confirmed():
+    directory = os.environ.get('GAPS_UPDATES_DIR')
+    if not directory:
+        return True
+    status = read_json(Path(directory) / 'status.json')
+    return isinstance(status, dict) and status.get('state') in ('done', 'idle')
+
+
 def migrate():
     """Called before workers start. An interrupted import has no activation marker."""
     with config._SIDECAR_LOCK, config._WRITE_LOCK:
         data = config.load()
         path = Path(config._sidecar_path(AUDIO))
+        receipt = path.parent / 'exclusions.pending'
+        database = path.parent / 'exclusions.sqlite3'
+        if path.is_symlink() or receipt.is_symlink() or database.is_symlink():
+            raise OSError('Unexpected migration link')
+        pending = 'pending_exclusion_import'
+        importing = not data.get(MARKER)
+        token = data.get(MARKER) or data.get(pending)
+        digest = None
+        if receipt.exists():
+            previous, digest = _rollback_import(receipt)
+            if token and previous != token:
+                raise ValueError('Unexpected exclusion import')
+            if importing:
+                token = previous
+                if digest and not path.exists():
+                    raise ValueError('Missing original Audio profiles')
         catalog = Catalog(config.data_dir(), 'audio')
         saved = catalog.verify(startup=True)
-        if path.is_symlink():
-            raise OSError('Unexpected Audio profile link')
-        profiles = saved
+        # A previous attempt may already have written the stripped catalog.
+        # After rollback the old build can also have edited the JSON.
+        profiles = None if importing and (path.exists() or AUDIO in data) else saved
         if profiles is None:
-            profiles = json.loads(path.read_text(encoding='utf-8')) if path.exists() else data.get(AUDIO, {})
+            if path.exists():
+                raw = path.read_bytes()
+                profiles = json.loads(raw)
+                digest = hashlib.sha256(raw).hexdigest()
+            else:
+                profiles = data.get(AUDIO, {})
         if not isinstance(profiles, dict) or any(
                 not isinstance(p, dict) or p.get('id') != pid or not p.get('scope')
                 for pid, p in profiles.items()):
             raise ValueError('Invalid Audio profiles')
-        token = data.get(MARKER)
-        if not token:
-            pending = 'pending_exclusion_import'
-            token = data.get(pending)
+        if importing:
             if not token:
-                if (Path(config.data_dir()) / 'exclusions.sqlite3').exists():
+                if database.exists():
                     raise ValueError('Unclaimed exclusion database')
                 token = uuid4().hex
                 config.save({**data, pending: token})
+            # Keep an authenticated, short-lived association independent of
+            # config.enc, even if the updater restores it during this import.
+            proof = config._fernet.encrypt(json.dumps({pending: token, 'profiles': digest}).encode())
+            write_json(receipt, proof.decode())
             data.pop(pending, None)
             with connection(token, create=True) as db:
                 def transfer(owner, values):
@@ -127,20 +176,27 @@ def migrate():
                         owner = audio_key(profile)
                         transfer(owner, profile['exclusions'])
                         write(db, 'seen/' + owner, dict(absent={}, libraries=profile.get('libraries', [])))
-            data[MARKER] = token
-            config.save(data)
         with connection(token) as db:
             if db.execute('PRAGMA quick_check').fetchone() != ('ok',):
                 raise sqlite3.DatabaseError('Damaged exclusion store')
             for profile in profiles.values():
                 if profile.get('exclusions') and read(db, audio_key(profile), {}) != profile['exclusions']:
                     raise ValueError('Conflicting audio exclusions')
-        if saved is None and (profiles or path.exists() or AUDIO in data):
+        if (saved is None or importing) and (profiles or path.exists() or AUDIO in data):
             catalog.write(stripped(profiles), replace=True)
             saved = catalog.verify()
             if saved != stripped(profiles):
                 raise OSError('Audio profile verification failed')
-        if path.exists():
+        if importing:
+            data[MARKER] = token
+            config.save(data)
+        # Do not retire the old build's only copy during the first boot or
+        # during a worker restart while its health check is still pending.
+        if receipt.exists() and not importing and _upgrade_confirmed():
+            if digest and saved is not None and path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                path.unlink()
+            receipt.unlink()
+        if path.exists() and not receipt.exists():
             original = json.loads(path.read_text(encoding='utf-8'))
             if isinstance(original, dict) and all(isinstance(p, dict) for p in original.values()):
                 if saved == stripped(original):
