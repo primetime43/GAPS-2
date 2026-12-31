@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 if __package__:
@@ -14,6 +14,9 @@ else:
     from expected_logs import expected_logs
 
 from app.services import audio_store, config_store as config, exclusion_store as store
+from app.services import orphans
+from app.services.media_servers import server_scope
+from app.services.tv_completeness import TvCompletenessService
 from docker_updater import Updater
 
 
@@ -200,7 +203,6 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertEqual(config.get(store.AUDIO), {})
 
     def test_manual_cleanup_is_scoped_and_rejects_stale_preview(self):
-        from app.services import orphans
         store.migrate()
         owner = 'audio/s/p'
         start = orphans.begin(owner)
@@ -218,7 +220,6 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertEqual(len(config.episode_rules('s')), 600)
 
     def test_automatic_cleanup_needs_distinct_complete_observations(self):
-        from app.services import orphans
         store.migrate()
         config.put('preferences', {'orphanCleanup': 'automatic'})
         owner = 'episodes/s'
@@ -227,6 +228,70 @@ class ExclusionStorageTests(unittest.TestCase):
             self.assertEqual('42' in config.episode_rules('s'), generation == 'a')
         self.assertEqual(len(config.episode_rules('s')), 599)
         self.assertFalse(orphans.marks(owner))
+
+    def _scheduled_scans(self, libraries, populated):
+        media = Mock(_api_key='fake')
+        active = dict(server='QA', serverUrl='http://lab.invalid',
+                      libraries=[dict(title=name, type='show') for name in libraries])
+        media.get_active_server.return_value = active
+        scope = server_scope('jellyfin', active, media)
+        rule = {'100': {'tmdbId': 100, 'name': 'Previous show'}}
+        config.save({'preferences': {'orphanCleanup': 'automatic'}, config._EPISODE_KEY: {scope: rule}})
+        store.migrate()
+
+        def inventory(name, **kwargs):
+            shows = [dict(serverId=name, tmdbId=42, name='Series')] if name in populated else []
+            return dict(shows=iter(shows)), None
+
+        def episodes(name, *, sink):
+            if name in populated:
+                sink.items([dict(SeriesId=name, ParentIndexNumber=1, IndexNumber=1)])
+            return {}, None
+
+        media.get_show_inventory.side_effect = inventory
+        media.get_library_episodes.side_effect = episodes
+        tmdb = Mock(api_key='fake')
+        tmdb.get_tv_scan_metadata.return_value = dict(name='Series', seasons=[1], posterUrl=None)
+        tmdb.get_tv_season_episodes.return_value = [dict(episode_number=1, air_date='2020-01-01')]
+        service = TvCompletenessService(tmdb)
+
+        def scan():
+            result, error = service.run_scheduled('jellyfin', media, active, libraries)
+            self.assertIsNone(error)
+            self.assertEqual(result['checkedCount'], int(bool(populated)))
+            self.assertEqual(result['uncheckedCount'], 0)
+            return set(config.episode_rules(scope)), orphans.marks('episodes/' + scope)
+
+        return scan
+
+    def test_two_empty_scheduled_inventories_do_not_mark_or_delete(self):
+        scan = self._scheduled_scans(['TV'], set())
+        for _ in range(2):
+            self.assertEqual(scan(), ({'100'}, {}))
+
+    def test_partial_inventory_does_not_count_as_evidence_of_absence(self):
+        populated = {'TV'}
+        scan = self._scheduled_scans(['Anime', 'TV'], populated)
+        for _ in range(2):
+            self.assertEqual(scan(), ({'100'}, {}))
+        populated.add('Anime')
+        rules, marks = scan()
+        self.assertEqual(rules, {'100'})
+        self.assertEqual(set(marks), {'100'})
+        populated.remove('TV')
+        self.assertEqual(scan(), (rules, marks))
+        populated.add('TV')
+        self.assertEqual(scan(), (set(), {}))
+
+    def test_audio_requires_rows_from_every_selected_library_before_cleanup(self):
+        store.migrate()
+        observation = orphans.begin('audio/s/p')
+        with audio_store.build('s', 'a' * 32) as snapshot:
+            row = dict(id='2', title='Film', library='Films')
+            snapshot.append([(row, json.dumps(row))], 0)
+            snapshot.finish({'settings': {}})
+            self.assertIsNone(orphans.audio_missing(snapshot, observation, ['Films', 'Anime']))
+            self.assertEqual(orphans.audio_missing(snapshot, observation, ['Films']), {'item/1'})
 
     def test_interrupted_import_and_missing_database(self):
         with patch.object(store, 'write', side_effect=OSError('full')):

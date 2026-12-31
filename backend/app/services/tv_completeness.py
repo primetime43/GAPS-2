@@ -300,6 +300,7 @@ class TvCompletenessService:
         with closing(movie_store.workspace()) as db:
             check = self._running[scope].check
             catalog = episode_store.Catalog(db, check=check)
+            complete = True
             for library in libraries:
                 check()
                 inventory, error = media.get_show_inventory(library, refresh=True, cache_result=False)
@@ -310,12 +311,16 @@ class TvCompletenessService:
                 check()
                 if error:
                     raise CompletenessError(f'Could not load episodes in "{library}".')
-                catalog.library(library, inventory['shows'], self._tmdb.resolve_tv_tmdb_id)
+                if not catalog.library(library, inventory['shows'], self._tmdb.resolve_tv_tmdb_id):
+                    # A successful empty inventory can mean an unmounted volume.
+                    # Still process and publish results from the other libraries.
+                    complete = False
                 del inventory
             result = self._compare(scope, catalog, media, active, libraries)
             check()
             rules = config_store.episode_rules(scope)
-            if rules and not result['uncheckedCount'] and config_store.exclusion_token():
+            if (rules and complete and result['checkedCount'] > 0 and not result['uncheckedCount']
+                    and config_store.exclusion_token()):
                 previous = {library['title'] for library in active.get('libraries', [])
                             if library.get('type') in ('show', 'tvshows')}
                 if previous and previous.issubset(libraries) and orphans.allow('episodes/' + scope, libraries):

@@ -81,7 +81,7 @@ def audio_missing(snapshot, start, libraries):
         return None
     missing = set(start[2])
     # Empty providers may indicate an unmounted volume. Never prune on that evidence alone.
-    if not snapshot.count:
+    if not snapshot.count or not snapshot.populated_libraries.issuperset(range(len(libraries))):
         return None
     for sql in ("SELECT 'item/' || media_id FROM audio_movies WHERE run=?",
                 "SELECT key FROM audio_labels WHERE run=?",

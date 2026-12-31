@@ -103,8 +103,11 @@ class Catalog:
         self.db.execute('INSERT OR IGNORE INTO unchecked VALUES (?)', (json.dumps(key),))
 
     def library(self, name, shows, lookup):
+        """Consume the inventory once and report whether this library returned shows."""
         db = self.db
+        nonempty = False
         for page in movie_store.batches(shows):
+            nonempty = True
             self.check()
             keys = [self.resolve(show, lookup) for show in page]
             seeds = []
@@ -132,6 +135,7 @@ class Catalog:
             db.execute('DELETE FROM seeds')
             db.execute('DELETE FROM ranges')
             db.execute('DELETE FROM seen')
+        return nonempty
 
     def ids(self):
         return (row[0] for row in self.db.execute('SELECT id FROM titles ORDER BY rowid'))

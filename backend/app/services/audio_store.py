@@ -386,6 +386,7 @@ class Snapshot:
         self.db = db
         self.run = run
         self.count = 0
+        self.populated_libraries = set()
         self.inline_collections = False
         self.simple_titles = True
         self.simple_libraries = self.simple_series = True
@@ -465,6 +466,8 @@ class Snapshot:
                 movie_store.insert_batches(self.db, 'INSERT OR REPLACE INTO audio_labels',
                                            ((self.run, key, label) for key, label in labels.items()), 100)
         self.count += len(rows)
+        if rows:
+            self.populated_libraries.add(library_index)
         self._write_time += time.perf_counter() - started
 
     def add_groups(self, position, groups):
