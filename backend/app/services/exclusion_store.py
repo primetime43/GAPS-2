@@ -17,6 +17,7 @@ from update_protocol import read_json, write_json
 MARKER = 'exclusion_store_id'
 IGNORED = re.compile(r'ignored_(?:movies|shows|tmdb_shows)(?:_[a-f0-9]{64})?')
 AUDIO = 'audio_scan_profiles'
+RECEIPT = 'exclusions.pending'
 
 
 def audio_key(profile):
@@ -117,7 +118,7 @@ def migrate():
     with config._SIDECAR_LOCK, config._WRITE_LOCK:
         data = config.load()
         path = Path(config._sidecar_path(AUDIO))
-        receipt = path.parent / 'exclusions.pending'
+        receipt = path.parent / RECEIPT
         database = path.parent / 'exclusions.sqlite3'
         if path.is_symlink() or receipt.is_symlink() or database.is_symlink():
             raise OSError('Unexpected migration link')

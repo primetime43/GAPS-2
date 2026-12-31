@@ -13,7 +13,7 @@ from itertools import islice
 from pathlib import Path
 from uuid import uuid4
 
-from app.services import config_store, movie_store, storage_errors
+from app.services import config_store, exclusion_store, movie_store, storage_errors
 
 logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
@@ -638,6 +638,10 @@ def _retire_legacy_result(db, scope, profile, keep):
         return
     path = Path(config_store.data_dir()) / f'audio_scan_result_{profile}.json'
     if path.is_symlink() or not path.is_file():
+        return
+    # The old updater restores config.enc but does not restore Audio sidecars.
+    # Keep the result with its original profile until the upgrade is confirmed.
+    if (path.parent / exclusion_store.RECEIPT).exists():
         return
     profiles = config_store.get('audio_scan_profiles', {})
     saved = profiles.get(profile) if isinstance(profiles, dict) else None

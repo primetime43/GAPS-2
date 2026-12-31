@@ -1,8 +1,10 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
@@ -11,7 +13,8 @@ if __package__:
 else:
     from expected_logs import expected_logs
 
-from app.services import config_store as config, exclusion_store as store
+from app.services import audio_store, config_store as config, exclusion_store as store
+from docker_updater import Updater
 
 
 class ExclusionStorageTests(unittest.TestCase):
@@ -49,6 +52,113 @@ class ExclusionStorageTests(unittest.TestCase):
         self.assertEqual(config.get('ignored_movies'), [2])
         self.assertNotIn('2', config.episode_rules('s'))
         self.assertEqual(config.get(store.AUDIO)['p']['exclusions'], {})
+
+    def test_deployed_updater_rollback_and_retry(self):
+        # Freeze the list used by the already deployed helper, independently
+        # of files that a future updater might also back up.
+        files = ('config.enc', '.config.key', 'last_scan.json', 'last_tv_scan.json', 'scan_history.json')
+        self.enterContext(patch('docker_updater.DATA_FILES', files))
+        helper = SimpleNamespace(data=self.root)
+        backup = self.root / 'backup'
+        original = config.get(store.AUDIO)
+        legacy = self.root / 'audio_scan_profiles.json'
+        raw = legacy.read_bytes()
+        Updater.backup(helper, backup)
+        config.recover_storage()
+        self.assertTrue(config.exclusion_token())
+        self.assertEqual(config.get(store.AUDIO), original)
+        Updater.restore(helper, backup)
+        config._cache = None
+        # Read exactly what the old build sees without consulting SQLite.
+        restored = config.load()
+        self.assertNotIn(store.MARKER, restored)
+        self.assertEqual(restored[config._EPISODE_KEY]['s'], self.rules)
+        self.assertEqual(restored['ignored_movies'], [1, 2])
+        self.assertEqual(legacy.read_bytes(), raw)
+        self.assertEqual(config._sidecar_get(store.AUDIO, None), original)
+        original['p'].update(name='Edited after rollback', exclusions={'item/2': 'Other'})
+        config._sidecar_write(store.AUDIO, original)
+        config.put('ignored_movies', [3])
+        config.recover_storage()
+        self.assertTrue(config.exclusion_token())
+        self.assertEqual(config.get(store.AUDIO), original)
+        self.assertEqual(config.get('ignored_movies'), [3])
+        self.assertEqual(dict(config.episode_rules('s')), self.rules)
+        self.assertTrue(legacy.exists())
+        config.recover_storage()
+        self.assertFalse(legacy.exists())
+        self.assertFalse((self.root / 'exclusions.pending').exists())
+        self.assertEqual(config.get(store.AUDIO), original)
+
+    def test_worker_restarts_wait_for_updater_confirmation(self):
+        control = self.root / 'control'
+        self.enterContext(patch.dict(os.environ, GAPS_UPDATES_DIR=str(control)))
+        legacy = self.root / 'audio_scan_profiles.json'
+        store.migrate()
+        for state in ('restarting', 'checking', 'rolling-back', 'done'):
+            store.write_json(control / 'status.json', {'state': state})
+            config._cache = None
+            store.migrate()
+            self.assertEqual(legacy.exists(), state != 'done')
+            self.assertEqual((self.root / 'exclusions.pending').exists(), state != 'done')
+
+    def test_audio_scan_survives_rollback_and_is_reimported_with_its_profile(self):
+        pid = 'a' * 32
+        settings = dict(kind='movie', libraries=['Films'])
+        profile = dict(id=pid, scope='s', exclusions={'item/1': 'Title'}, **settings)
+        item = dict(id='1', title='Title', library='Films', languages=['fr'], missing=['en'])
+        config.put(store.AUDIO, {pid: profile})
+        key = 'audio_scan_result_' + pid
+        config.put(key, dict(settings=settings, rows=[item]))
+        original = config.load()
+        config.recover_storage()
+        self.assertIn('snapshot', config.get(store.AUDIO)[pid])
+        config.save(original)
+        self.assertEqual(config._sidecar_get(key, None)['rows'], [item])
+        config.recover_storage()
+        config.recover_storage()
+        saved = config.get(store.AUDIO)[pid]
+        self.assertEqual(saved['exclusions'], profile['exclusions'])
+        with audio_store.read(saved) as (_, rows):
+            self.assertEqual(list(rows), [item])
+        self.assertFalse((self.root / (key + '.json')).exists())
+
+    def test_restored_config_cannot_claim_unrelated_or_unverified_database(self):
+        original = config.load()
+        store.migrate()
+        token = config.exclusion_token()
+        receipt = self.root / 'exclusions.pending'
+        config.save(original)
+        before = self.db.read_bytes()
+        store.write_json(receipt, 'invalid')
+        with self.assertRaisesRegex(ValueError, 'Unclaimed'):
+            store.migrate()
+        receipt.unlink()
+        with self.assertRaisesRegex(ValueError, 'Unclaimed'):
+            store.migrate()
+        self.assertEqual(before, self.db.read_bytes())
+        self.assertEqual(config.load(), original)
+        with store.connection(token) as db:
+            self.assertEqual(store.read(db, 'episodes/s', {}), self.rules)
+
+    def test_rollback_after_interrupted_activation_preserves_audio_rules(self):
+        before = config.load()
+        original = config.get(store.AUDIO)
+        save = config.save
+
+        def interrupt(data):
+            if store.MARKER in data:
+                raise OSError('disk full')
+            save(data)
+
+        with patch.object(config, 'save', side_effect=interrupt):
+            with self.assertRaises(OSError):
+                store.migrate()
+        self.assertEqual(config.get(store.AUDIO), original)
+        config.save(before)
+        store.migrate()
+        self.assertEqual(config.get(store.AUDIO), original)
+        self.assertEqual(dict(config.episode_rules('s')), self.rules)
 
     @expected_logs(
         'app.services.metadata_store',
