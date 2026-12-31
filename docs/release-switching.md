@@ -175,7 +175,17 @@ Specific versions must be complete release numbers, such as `2.11.0`, and must s
 
 ## Backups and rollback
 
-The updater retains the last three settings/scan backups in its private `updates-state` volume. It backs up `config.enc`, `.config.key`, and saved scan JSON files, not rebuildable metadata caches or the IMDb dataset. Docker images are retained for rollback; remove unused images through your normal Docker maintenance. Stopping this Compose stack stops both containers and leaves data intact. Do not delete the data or updater-state volumes unless you intend to reset the installation.
+The updater retains the last three backups in its private `updates-state` volume. Each backup covers five files when present — `config.enc`, `.config.key`, `last_scan.json`, `last_tv_scan.json` and `scan_history.json`. SQLite databases, Audio profiles and per-profile results are outside this backup. For a full restore point, stop GAPS and back up the entire persistent data directory before upgrading. Keep any externally supplied encryption key with your recovery materials.
+
+### First upgrade from JSON to SQLite
+
+The first startup can take longer while GAPS imports existing data. Leave the data directory intact. GAPS keeps the original Audio profiles and their JSON results during the startup check. The encrypted `exclusions.pending` file lets GAPS recognize its own unfinished migration if the updater restores the old configuration.
+
+If the startup check fails, the previous build can still read its Audio profiles and exclusions. Retry the upgrade with the same data volume and encryption key. Changes made in the old build after rollback are included on retry. GAPS refuses to claim an unrelated exclusion database.
+
+On a subsequent startup after a successful update, GAPS can remove the unchanged profile JSON and the temporary migration record. It checks each migrated Audio result before retiring its JSON file. When GAPS is available, rerun your scans to refresh results. A later manual downgrade may no longer be able to read the migrated data.
+
+Docker images are retained for rollback. Remove unused images through your normal Docker maintenance. Stopping this Compose stack stops both containers and leaves data intact. Do not delete the data or updater-state volumes unless you intend to reset the installation.
 
 ## Other installation types
 
