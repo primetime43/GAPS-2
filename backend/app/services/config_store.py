@@ -480,7 +480,7 @@ def _source_version(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _retire_json(key, kind, *, version=None, expected=None):
+def _retire_json(key, kind, *, version=None, expected=None, replaced=None):
     path = Path(_sidecar_path(key))
     try:
         if path.is_symlink() or not path.is_file():
@@ -498,11 +498,15 @@ def _retire_json(key, kind, *, version=None, expected=None):
         elif kind == 'shared_episodes':
             # At startup every scope was just reconciled. A later live scan
             # only replaces one server and must not retire another's changes.
-            if version is None:
+            if replaced is not None:
                 version = _source_version(path)
                 for scope, result in movie_store.legacy_episodes(path):
-                    saved = _manifest(key + '_' + scope)
-                    if not _reconcile_result(key + '_' + scope, result, saved, 'completedAt', publish=False):
+                    scoped = key + '_' + scope
+                    if scoped == replaced and not result.get('completedAt'):
+                        # The scan that just finished supersedes its own
+                        # undated fallback. Other servers still need proof.
+                        continue
+                    if not _reconcile_result(scoped, result, _manifest(scoped), 'completedAt', publish=False):
                         return
             scopes = movie_store.episode_scopes(path)
             with closing(scopes):
@@ -530,7 +534,7 @@ def _retire_json(key, kind, *, version=None, expected=None):
 def _retire_result(key):
     _retire_json(key, 'result')
     if key.startswith('tv_completeness_results_'):
-        _retire_json('tv_completeness_results', 'shared_episodes')
+        _retire_json('tv_completeness_results', 'shared_episodes', replaced=key)
     elif key.startswith(('last_tv_scan_tvdb', 'last_tv_scan_tmdb')):
         _retire_json('last_tv_scan' + key[len('last_tv_scan_tmdb'):], 'shared_tv')
 

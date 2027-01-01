@@ -179,11 +179,13 @@ The updater retains the last three backups in its private `updates-state` volume
 
 ### First upgrade from JSON to SQLite
 
-The first startup can take longer while GAPS imports existing data. Leave the data directory intact. GAPS keeps the original Audio profiles and their JSON results during the startup check. The encrypted `exclusions.pending` file lets GAPS recognize its own unfinished migration if the updater restores the old configuration.
+The first startup can take longer while GAPS imports existing data. Leave the data directory intact. GAPS keeps the original Audio profiles, scan results and per-server history JSON during the startup check. The encrypted `exclusions.pending` file lets GAPS recognize its own unfinished migration if the updater restores the old configuration.
 
-If the startup check fails, the previous build can still read its Audio profiles and exclusions. Retry the upgrade with the same data volume and encryption key. Changes made in the old build after rollback are included on retry. GAPS refuses to claim an unrelated exclusion database.
+If the startup check fails, the previous build can still read its history, Audio profiles and exclusions. Retry the upgrade with the same data volume and encryption key. GAPS refuses to claim an unrelated exclusion database.
 
-On a subsequent startup after a successful update, GAPS can remove the unchanged profile JSON and the temporary migration record. It checks each migrated Audio result before retiring its JSON file. When GAPS is available, rerun your scans to refresh results. A later manual downgrade may no longer be able to read the migrated data.
+On retry, GAPS merges scans recorded after rollback with the history already in SQLite. It matches scan IDs separately for each server and keeps the 50 most recent scans per history. For example, if the old build recorded scan A before the update and scan B after rollback, both appear once, with B first. GAPS also compares completion times for movie, series and episode results so an older snapshot cannot replace a newer one.
+
+On a subsequent startup after a successful update, GAPS can remove verified JSON files and the temporary migration record. It checks the history catalog, its mirror and the saved rows before removing a history file. If the same scan ID has different contents in both formats, GAPS keeps the SQLite entry and leaves the JSON available for review. Keep a full volume backup for later manual downgrades. When GAPS is available, rerun your scans to refresh results.
 
 Docker images are retained for rollback. Remove unused images through your normal Docker maintenance. Stopping this Compose stack stops both containers and leaves data intact. Do not delete the data or updater-state volumes unless you intend to reset the installation.
 
