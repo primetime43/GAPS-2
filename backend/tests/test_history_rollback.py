@@ -2,6 +2,9 @@
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -12,6 +15,20 @@ from cryptography.fernet import Fernet
 from app.services import config_store as config, scan_history
 from app.services.media_servers import scan_scope
 from docker_updater import Updater
+
+
+def interrupt_merge(folder, phase):
+    config._DATA_DIR = folder
+    config._cache = {}
+    publish = config._publish_manifest
+
+    def interrupt(key, data):
+        if phase == 'after':
+            publish(key, data)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    with patch.object(config, '_publish_manifest', interrupt):
+        config.recover_scans()
 
 
 class HistoryRollbackTests(unittest.TestCase):
@@ -132,3 +149,82 @@ class HistoryRollbackTests(unittest.TestCase):
         self.restart()
         self.assert_history(self.b, self.a)
         self.assertFalse((self.root / 'scan_history.json').exists())
+
+    @unittest.skipUnless(hasattr(signal, 'SIGKILL'), 'Linux container interruption')
+    def test_kill_before_and_after_catalog_commit(self):
+        self.restart()
+        config._sidecar_write(self.key, [self.b, self.a])
+        original = self.path.read_bytes()
+        for phase in ('before', 'after'):
+            child = subprocess.run([
+                sys.executable, '-c',
+                'import runpy,sys; runpy.run_path(sys.argv[1])["interrupt_merge"](*sys.argv[2:])',
+                os.path.abspath(__file__), str(self.root), phase,
+            ], timeout=30, env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)})
+            self.assertEqual(child.returncode, -signal.SIGKILL)
+            self.assertEqual(self.path.read_bytes(), original)
+        self.restart()
+        self.restart()
+        self.assert_history(self.b, self.a)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(len(list((self.root / 'history').glob('scan_history_*.sqlite3'))), 2)
+        self.assertFalse(list((self.root / 'history').glob('*.pending')))
+
+    def test_disk_full_during_retry_does_not_retire_new_json(self):
+        self.restart()
+        config._sidecar_write(self.key, [self.b])
+        original = self.path.read_bytes()
+        with patch.object(config, '_publish_manifest', side_effect=OSError('disk full')):
+            with self.assertLogs(config.logger, level='WARNING'):
+                self.restart()
+        self.assert_history(self.a)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.restart()
+        self.assert_history(self.b, self.a)
+        self.assertFalse(self.path.exists())
+
+    def test_changed_json_is_not_deleted_after_verification(self):
+        self.restart()
+        verify = config._verified_result
+
+        def replace(*args, **kwargs):
+            valid = verify(*args, **kwargs)
+            config._sidecar_write(self.key, [self.b])
+            return valid
+
+        with patch.object(config, '_verified_result', replace):
+            with self.assertLogs(config.logger, level='WARNING'):
+                self.restart()
+        self.assertTrue(self.path.exists())
+        self.restart()
+        self.assert_history(self.b, self.a)
+
+    def test_readable_but_incomplete_publication_cannot_authorize_cleanup(self):
+        self.restart()
+        config._sidecar_write(self.key, [self.b, self.a])
+        with patch.object(config.movie_store, 'publish', return_value=None):
+            self.restart()
+        self.assertTrue(self.path.exists())
+        self.restart()
+        self.assert_history(self.b, self.a)
+
+    def test_same_id_with_different_rows_keeps_original_and_imports_new_ids(self):
+        self.restart()
+        config._sidecar_write(self.key, [self.b, dict(self.a, gaps=[dict(tmdbId=99)])])
+        original = self.path.read_bytes()
+        with self.assertLogs(config.logger, level='WARNING'):
+            self.restart()
+        self.assert_history(self.b, self.a)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_missing_snapshot_blocks_retirement_until_repaired(self):
+        self.restart()
+        snapshot = scan_history.get_by_id(self.a['id'])['gaps'].path
+        offline = snapshot.rename(self.root / 'unavailable')
+        config._sidecar_write(self.key, [self.b])
+        with self.assertLogs(config.movie_store.logger, level='WARNING'):
+            self.restart()
+        self.assertTrue(self.path.exists())
+        offline.rename(snapshot)
+        self.restart()
+        self.assert_history(self.b, self.a)

@@ -445,12 +445,14 @@ def _catalog(key):
     return Catalog(_DATA_DIR, 'history' if key.startswith('scan_history') else 'results')
 
 
-def _verified_result(key):
+def _verified_result(key, expected=None):
     """Only retire the previous format after both catalogs and their rows are readable."""
     raw = (_catalog(key).verify() or {}).get(key)
     if not raw:
         return False
     data = movie_store.decode(_DATA_DIR, key, raw)
+    if expected is not None and data != expected:
+        return False
     if key.startswith('scan_history'):
         if not isinstance(raw, list) or len(raw) != len(data) or not movie_store.has_rows(data):
             return False
@@ -472,7 +474,12 @@ def _verified_result(key):
     return True
 
 
-def _retire_json(key, kind):
+def _source_version(path):
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _retire_json(key, kind, *, version=None, expected=None):
     path = Path(_sidecar_path(key))
     try:
         if path.is_symlink() or not path.is_file():
@@ -492,9 +499,12 @@ def _retire_json(key, kind):
                         return
                     ready = True
         else:
-            ready = _verified_result(key)
+            ready = _verified_result(key, expected)
         if ready:
             size = path.stat().st_size
+            if version is not None and version != _source_version(path):
+                logger.warning('Keeping changed legacy %s JSON for %s', kind, key)
+                return
             path.unlink()
             logger.info('Retired verified legacy %s result %s (%d bytes)', kind, key, size)
         else:
@@ -643,6 +653,7 @@ def _recover_history(root, source, allow_cleanup):
     from app.services import scan_history
 
     key = source.stem
+    version = _source_version(source)
     saved = _manifest(key)
     if saved is not None:
         # A tombstone or skipped snapshot is not a complete history.
@@ -657,7 +668,7 @@ def _recover_history(root, source, allow_cleanup):
     if conflict:
         logger.warning('Keeping conflicting historical JSON for %s', key)
     elif allow_cleanup:
-        _retire_json(key, 'history')
+        _retire_json(key, 'history', version=version, expected=merged)
 
 
 def recover_scans(*, allow_cleanup=True):
