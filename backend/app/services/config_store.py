@@ -9,6 +9,7 @@ import platform
 import re
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 import threading
 import uuid
 from collections.abc import Mapping
@@ -484,6 +485,10 @@ def _retire_json(key, kind, *, version=None, expected=None):
     try:
         if path.is_symlink() or not path.is_file():
             return
+        # A scan may finish during the updater's health check, before the
+        # next startup has a chance to reconcile legacy files.
+        if (path.parent / exclusion_store.RECEIPT).exists() or not exclusion_store.upgrade_confirmed():
+            return
         if kind == 'shared_tv' and not _verified_result(key):
             # Without reading the old, potentially huge gaps array we cannot
             # tell which provider it belongs to. Protect both fallback paths.
@@ -491,6 +496,14 @@ def _retire_json(key, kind, *, version=None, expected=None):
             keys = ['last_tv_scan_' + provider + suffix for provider in ('tvdb', 'tmdb')]
             ready = all(_verified_result(k) for k in keys)
         elif kind == 'shared_episodes':
+            # At startup every scope was just reconciled. A later live scan
+            # only replaces one server and must not retire another's changes.
+            if version is None:
+                version = _source_version(path)
+                for scope, result in movie_store.legacy_episodes(path):
+                    saved = _manifest(key + '_' + scope)
+                    if not _reconcile_result(key + '_' + scope, result, saved, 'completedAt', publish=False):
+                        return
             scopes = movie_store.episode_scopes(path)
             with closing(scopes):
                 ready = False
@@ -522,6 +535,27 @@ def _retire_result(key):
         _retire_json('last_tv_scan' + key[len('last_tv_scan_tmdb'):], 'shared_tv')
 
 
+def _reconcile_result(key, result, saved, field, *, publish=True):
+    """Only a strictly later completed scan can replace an existing result."""
+    if saved is not None:
+        if not saved:
+            return False  # Durable tombstone.
+        if not result.get(field) and not saved.get(field):
+            return True  # Preserve the original untimed fallback policy.
+        if not result.get(field) or not saved.get(field):
+            return False
+        before = datetime.fromisoformat(saved[field])
+        after = datetime.fromisoformat(result[field])
+        if after == before:
+            return result == saved
+        if after < before:
+            return True
+    if not publish:
+        return False
+    movie_store.publish(_DATA_DIR, key, result, _publish_manifest)
+    return _manifest(key) == result
+
+
 def _import_fallback(path, kind):
     """Keep global results global. A scoped scan does not establish their owner."""
     key = path.stem
@@ -529,14 +563,24 @@ def _import_fallback(path, kind):
         # Validate the whole map before publishing even its first server.
         for _ in movie_store.legacy_episodes(path):
             pass
+        complete = True
         for scope, result in movie_store.legacy_episodes(path):
             scoped = key + '_' + scope
-            if _manifest(scoped) is None:
-                movie_store.publish(_DATA_DIR, scoped, result, _publish_manifest)
-    elif (key == 'last_scan' or kind == 'shared_tv') and _manifest(key) is None:
-        result = movie_store.read_legacy_result(path, ('gaps', 'owned_keys'))
-        if isinstance(result.get('gaps'), movie_store.Rows):
-            movie_store.publish(_DATA_DIR, key, result, _publish_manifest)
+            if not _reconcile_result(scoped, result, _manifest(scoped), 'completedAt'):
+                complete = False
+        return complete
+
+    saved = _manifest(key)
+    if key != 'last_scan' and kind != 'shared_tv':
+        # Scoped JSON remains readable in place until the first SQLite scan.
+        if saved is None or not saved.get('completed_at'):
+            return bool(saved)
+    result = movie_store.read_legacy_result(path, ('gaps', 'owned_keys'))
+    if not isinstance(result.get('gaps'), movie_store.Rows):
+        return False
+    if key.startswith(('last_tv_scan_tmdb', 'last_tv_scan_tvdb')) and result.get('provider') != key.split('_')[3]:
+        return False
+    return _reconcile_result(key, result, saved, 'completed_at')
 
 
 def _publish_manifest(key, value):
@@ -729,11 +773,13 @@ def recover_scans(*, allow_cleanup=True):
         for source, kind in _legacy_documents(root):
             if kind not in ('audio', 'history'):
                 try:
-                    _import_fallback(source, kind)
+                    version = _source_version(source)
+                    ready = _import_fallback(source, kind)
                 except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
                     logger.warning('Keeping legacy result %s for retry', source.name, exc_info=True)
                     continue
-                _retire_json(source.stem, kind)
+                if ready and allow_cleanup:
+                    _retire_json(source.stem, kind, version=version)
     audio_store.recover()
     audio_store.migrate_shared()
     profiles = get('audio_scan_profiles', {}) if (

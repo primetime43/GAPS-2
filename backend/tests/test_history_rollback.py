@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 
-from app.services import config_store as config, scan_history
+from app.services import config_store as config, movie_store, scan_history
 from app.services.media_servers import scan_scope
 from docker_updater import Updater
 
@@ -228,3 +228,80 @@ class HistoryRollbackTests(unittest.TestCase):
         offline.rename(snapshot)
         self.restart()
         self.assert_history(self.b, self.a)
+
+    def test_scoped_movie_and_tv_scans_during_upgrade_then_json_retry(self):
+        keys = ['last_scan', 'last_tv_scan_tvdb', 'last_tv_scan_tmdb']
+
+        def result(key, n, rows=list):
+            provider = 'tvdb' if key.endswith('tvdb') else 'tmdb'
+            return dict(completed_at=self.entry(n)['timestamp'], provider=provider,
+                        gaps=rows([dict(title=str(n))]), owned_keys=rows([str(n)]))
+
+        for key in keys:
+            config._sidecar_write(key + '_' + self.scope, result(key, 1))
+        self.restart()
+        for key in keys:
+            config.put(key, result(key, 2, movie_store.Rows))
+        Updater.restore(self.updater, self.backup)
+        for key in keys:
+            name = key + '_' + self.scope
+            self.assertEqual(config._sidecar_get(name, None), result(key, 1))
+            config._sidecar_write(name, result(key, 3))
+        self.restart()
+        self.restart()
+        for key in keys:
+            self.assertEqual(config.get(key), result(key, 3))
+            self.assertFalse((self.root / (key + '_' + self.scope + '.json')).exists())
+
+    def test_mixed_episode_map_compares_completion_for_each_server(self):
+        key = 'tv_completeness_results'
+        other = 'b' * 64
+
+        def result(n, rows=list):
+            return dict(completedAt=self.entry(n)['timestamp'], shows=rows([dict(id=n)]),
+                        uncheckedDetails=rows([dict(title=str(n))]))
+
+        config._sidecar_write(key, {self.scope: result(1), other: result(1)})
+        self.restart()
+        config.put(key + '_' + other, result(3, movie_store.Rows))
+        Updater.restore(self.updater, self.backup)
+        self.assertEqual(config._sidecar_get(key, None), {self.scope: result(1), other: result(1)})
+        config._sidecar_write(key, {self.scope: result(2), other: result(1)})
+        self.restart()
+        self.restart()
+        self.assertEqual(config.get(key + '_' + self.scope), result(2))
+        self.assertEqual(config.get(key + '_' + other), result(3))
+        self.assertFalse((self.root / (key + '.json')).exists())
+
+    def test_restored_global_movie_does_not_replace_a_newer_result(self):
+        scan_scope.set(None)
+        key = 'last_scan'
+        original = dict(completed_at=self.a['timestamp'], gaps=self.a['gaps'])
+        config._sidecar_write(key, original)
+        self.restart()
+        replacement = dict(completed_at=self.b['timestamp'], gaps=movie_store.Rows(self.b['gaps']))
+        config.put(key, replacement)
+        self.restart()
+        self.assertEqual(config.get(key), replacement)
+        self.assertFalse((self.root / 'last_scan.json').exists())
+
+    def test_same_time_but_divergent_results_keep_both_copies(self):
+        key = 'last_scan_' + self.scope
+        config.put(key, dict(completed_at=self.a['timestamp'], gaps=movie_store.Rows(self.a['gaps'])))
+        config._sidecar_write(key, dict(completed_at=self.a['timestamp'], gaps=self.b['gaps']))
+        self.restart()
+        self.restart()
+        self.assertEqual(config.get(key)['gaps'], self.a['gaps'])
+        self.assertEqual(config._sidecar_get(key, {})['gaps'], self.b['gaps'])
+
+    def test_live_episode_scan_cannot_discard_another_servers_pending_update(self):
+        key = 'tv_completeness_results'
+        other = 'b' * 64
+        dated = dict(completedAt=self.a['timestamp'], shows=movie_store.Rows([dict(id=1)]))
+        config.put(key + '_' + other, dated)
+        config._sidecar_write(key, {other: dict(completedAt=self.b['timestamp'], shows=[dict(id=2)])})
+        config.put(key + '_' + self.scope, dated)
+        self.assertTrue((self.root / (key + '.json')).exists())
+        config.recover_scans()
+        self.assertEqual(config.get(key + '_' + other)['shows'], [dict(id=2)])
+        self.assertFalse((self.root / (key + '.json')).exists())
