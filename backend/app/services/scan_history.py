@@ -204,6 +204,37 @@ def _load_raw() -> list[dict]:
     return list(raw) if isinstance(raw, list) else []
 
 
+def merge_legacy(saved, incoming):
+    """Reconcile a single server's JSON and SQLite histories before workers start."""
+    entries = {}
+    conflict = False
+    missing_id = False
+    for source in (saved, incoming):
+        for entry in source:
+            identity = entry.get('id')
+            if not isinstance(identity, str) or not identity:
+                # Finish validating the JSON stream before classifying it.
+                missing_id = True
+                continue
+            previous = entries.setdefault(identity, entry)
+            # Rows compares lazily. Keep existing immutable snapshots and
+            # protect divergent originals for a separate recovery decision.
+            if previous != entry:
+                conflict = True
+    if missing_id:
+        raise ValueError('Missing legacy scan identity')
+
+    def completed(entry):
+        stamp = entry.get('timestamp')
+        if not stamp:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        value = datetime.fromisoformat(stamp)
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+    merged = sorted(entries.values(), key=completed, reverse=True)
+    return merged[:MAX_HISTORY], conflict
+
+
 def _summary(entry: dict) -> dict:
     """Strip the gap list for list responses, exposing hasGaps as a flag."""
     summary = {k: v for k, v in entry.items() if k != 'gaps'}

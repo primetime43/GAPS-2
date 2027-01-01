@@ -140,10 +140,9 @@ class _HistoryReader:
         return entry
 
     def read(self):
-        entries = list(self._array(self._entry))
+        yield from self._array(self._entry)
         if self._peek():
             raise OSError('Trailing scan history data')
-        return entries
 
 
 def read_legacy_result(path, fields):
@@ -188,16 +187,20 @@ def episode_scopes(path):
             raise InvalidHistory('Trailing episode data')
 
 
-def import_history(folder, key, path, write):
-    # Publish only after validating the entire source. Keep the legacy file
-    # untouched for rollback and retry after an interrupted import.
+def legacy_history(path):
+    """Stream entries so a retry can release duplicate gap sets as it reads."""
     try:
         with open(path, encoding='utf-8') as source:
-            entries = _HistoryReader(source).read()
+            yield from _HistoryReader(source).read()
     except UnicodeError as error:
         raise InvalidHistory('Invalid history encoding') from error
     except (ValueError, sqlite3.Error) as error:
         raise OSError('Cannot import scan history') from error
+
+
+def import_history(folder, key, path, write):
+    # Publish only after validating the entire source.
+    entries = list(legacy_history(path))
     if has_rows(entries):
         return decode(folder, key, publish(folder, key, entries, write))
     return entries

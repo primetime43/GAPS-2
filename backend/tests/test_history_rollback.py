@@ -94,3 +94,41 @@ class HistoryRollbackTests(unittest.TestCase):
                 self.restart()
         self.assert_history(self.a)
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_scopes_are_independent_and_existing_snapshots_are_reused(self):
+        other = 'b' * 64
+        unrelated = dict(self.a, libraries=['Other'])
+        config._sidecar_write('scan_history_' + other, [unrelated])
+        self.restart()
+        snapshot = scan_history.get_by_id(self.a['id'])['gaps'].path
+        config._sidecar_write(self.key, [self.b, self.b, self.a])
+        self.restart()
+        self.restart()
+        self.assert_history(self.b, self.a)
+        self.assertEqual(scan_history.get_by_id(self.a['id'])['gaps'].path, snapshot)
+        self.assertEqual(len(list((self.root / 'history').glob('scan_history_*.sqlite3'))), 3)
+        token = scan_scope.set(other)
+        try:
+            self.assert_history(unrelated)
+        finally:
+            scan_scope.reset(token)
+
+    def test_merge_keeps_newest_fifty_distinct_scans_across_time_zones(self):
+        entries = [self.entry(i) for i in range(1, 52)]
+        config._sidecar_write(self.key, entries[48::-1])
+        self.restart()
+        newest = dict(entries[-1], timestamp='2026-01-01T06:51:00-04:00')
+        config._sidecar_write(self.key, [newest, entries[-2], entries[1]])
+        self.restart()
+        self.restart()
+        self.assert_history(newest, *entries[-2:0:-1])
+        self.assertFalse(self.path.exists())
+
+    def test_unscoped_history_also_merges_after_restore(self):
+        scan_scope.set(None)
+        config._sidecar_write('scan_history', [self.a])
+        self.restart()
+        config._sidecar_write('scan_history', [self.b, self.a])
+        self.restart()
+        self.assert_history(self.b, self.a)
+        self.assertFalse((self.root / 'scan_history.json').exists())

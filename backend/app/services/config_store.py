@@ -639,6 +639,27 @@ def recover_storage():
         logger.warning('Scan recovery deferred', exc_info=True)
 
 
+def _recover_history(root, source, allow_cleanup):
+    from app.services import scan_history
+
+    key = source.stem
+    saved = _manifest(key)
+    if saved is not None:
+        # A tombstone or skipped snapshot is not a complete history.
+        raw = (_catalog(key).verify() or {}).get(key)
+        if not saved or not isinstance(raw, list) or len(raw) != len(saved):
+            return
+    merged, conflict = scan_history.merge_legacy(saved or [], movie_store.legacy_history(source))
+    if not movie_store.has_rows(merged):
+        return
+    if merged != saved:
+        movie_store.publish(root, key, merged, _publish_manifest)
+    if conflict:
+        logger.warning('Keeping conflicting historical JSON for %s', key)
+    elif allow_cleanup:
+        _retire_json(key, 'history')
+
+
 def recover_scans(*, allow_cleanup=True):
     """Called before scheduling, with no active scans in the application worker."""
     from app.services import audio_store
@@ -658,20 +679,17 @@ def recover_scans(*, allow_cleanup=True):
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.warning('Cannot clean incomplete scan document %s', path.name)
-        # Import historical JSON one entry at a time through the streaming reader.
-        # A completed import has a primary and a mirror. Neither may be shadowed
-        # by a second import after an interrupted deployment.
+        # A rolled-back build can append to JSON after SQLite was published.
         for source, kind in _legacy_documents(root):
             if kind != 'history':
                 continue
             key = source.stem
             try:
-                if _manifest(key) is None:
-                    movie_store.import_history(root, key, source, _publish_manifest)
+                _recover_history(root, source, allow_cleanup)
             except movie_store.InvalidHistory:
                 source.rename(source.with_name(source.name + '.' + uuid.uuid4().hex + '.damaged'))
                 logger.warning('Isolated malformed historical JSON for %s', key)
-            except (OSError, ValueError):
+            except (OSError, sqlite3.Error, ValueError, TypeError):
                 logger.warning('History import deferred for %s', key, exc_info=True)
         legacy = {p.name.removesuffix(suffix) for suffix in ('.v1.json', '.v1.mirror.json')
                   for p in root.glob('*' + suffix) if not p.is_symlink()}
@@ -698,9 +716,7 @@ def recover_scans(*, allow_cleanup=True):
             except (OSError, ValueError):
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
         for source, kind in _legacy_documents(root):
-            if kind == 'history' and not allow_cleanup:
-                continue
-            if kind != 'audio':
+            if kind not in ('audio', 'history'):
                 try:
                     _import_fallback(source, kind)
                 except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
