@@ -623,17 +623,23 @@ def recover_storage():
     # Verify the original profiles before Audio imports add new snapshot ids.
     # Otherwise a previously migrated exclusion store would route the updated
     # profiles straight to SQLite and leave an unmatched JSON file behind.
+    allow_cleanup = False
     try:
         exclusion_store.migrate()
+        # The deployed updater only backs up the unscoped history. Its
+        # restore also resets config.enc, so the existing migration receipt
+        # protects both first boot and a retry after rollback.
+        allow_cleanup = (not (Path(_DATA_DIR) / exclusion_store.RECEIPT).exists()
+                         and exclusion_store.upgrade_confirmed())
     except (OSError, ValueError, sqlite3.Error):
         logger.warning('Exclusion migration deferred. Check the data volume.', exc_info=True)
     try:
-        recover_scans()
+        recover_scans(allow_cleanup=allow_cleanup)
     except (OSError, ValueError, sqlite3.Error):
         logger.warning('Scan recovery deferred', exc_info=True)
 
 
-def recover_scans():
+def recover_scans(*, allow_cleanup=True):
     """Called before scheduling, with no active scans in the application worker."""
     from app.services import audio_store
     root = Path(_DATA_DIR)
@@ -692,6 +698,8 @@ def recover_scans():
             except (OSError, ValueError):
                 logger.warning('Cannot recover %s at startup', key, exc_info=True)
         for source, kind in _legacy_documents(root):
+            if kind == 'history' and not allow_cleanup:
+                continue
             if kind != 'audio':
                 try:
                     _import_fallback(source, kind)

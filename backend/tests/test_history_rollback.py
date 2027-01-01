@@ -1,5 +1,6 @@
 """Compatibility with the updater and JSON-only builds already deployed."""
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -70,3 +71,26 @@ class HistoryRollbackTests(unittest.TestCase):
         self.assert_history(self.b, self.a)
         self.restart()
         self.assert_history(self.b, self.a)
+
+    def test_worker_restarts_keep_original_until_upgrade_confirmation(self):
+        original = self.path.read_bytes()
+        with patch.dict(os.environ, GAPS_UPDATES_DIR=str(self.root / 'updates')):
+            status = self.root / 'updates' / 'status.json'
+            status.parent.mkdir()
+            for state in ('restarting', 'checking', 'rolling-back', 'checking'):
+                status.write_text(json.dumps({'state': state}), encoding='utf-8')
+                self.restart()
+                self.assert_history(self.a)
+                self.assertEqual(self.path.read_bytes(), original)
+            status.write_text('{"state":"done"}', encoding='utf-8')
+            self.restart()
+            self.assert_history(self.a)
+            self.assertFalse(self.path.exists())
+
+    def test_failed_upgrade_check_leaves_json_intact(self):
+        original = self.path.read_bytes()
+        with patch.object(config.exclusion_store, 'migrate', side_effect=OSError('unavailable')):
+            with self.assertLogs(config.logger, level='WARNING'):
+                self.restart()
+        self.assert_history(self.a)
+        self.assertEqual(self.path.read_bytes(), original)

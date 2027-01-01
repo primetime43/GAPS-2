@@ -105,7 +105,7 @@ def _rollback_import(receipt):
         raise ValueError('Unclaimed exclusion database') from None
 
 
-def _upgrade_confirmed():
+def upgrade_confirmed():
     directory = os.environ.get('GAPS_UPDATES_DIR')
     if not directory:
         return True
@@ -193,7 +193,7 @@ def migrate():
             config.save(data)
         # Do not retire the old build's only copy during the first boot or
         # during a worker restart while its health check is still pending.
-        if receipt.exists() and not importing and _upgrade_confirmed():
+        if receipt.exists() and not importing and upgrade_confirmed():
             if digest and saved is not None and path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
                 path.unlink()
             receipt.unlink()
