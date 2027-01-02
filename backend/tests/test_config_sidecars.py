@@ -6,6 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 from cryptography.fernet import Fernet
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.services import config_store
 from app.services.media_servers import scan_scope
 
@@ -29,6 +34,11 @@ class ConfigSidecarTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    @expected_logs(
+        'app.services.config_store',
+        'Failed to write sidecar */scan_history.json: disk full',
+        "Could not finish migrating 'scan_history': disk full",
+    )
     def test_failed_migration_keeps_the_original_for_retry(self):
         history = [{'id': 'saved-scan'}]
         config_store.save({'scan_history': history, 'preferences': {'language': 'en'}})
@@ -47,6 +57,7 @@ class ConfigSidecarTests(unittest.TestCase):
         self.assertEqual(config_store.load()['preferences'], {'language': 'en'})
         self.assertEqual(json.loads((self.folder / 'scan_history.json').read_text()), history)
 
+    @expected_logs('app.services.config_store', 'Failed to write sidecar */last_scan.json: disk full')
     def test_failed_save_is_reported_and_preserves_previous_results(self):
         config_store.put('last_scan', {'gaps': [1]})
         with patch.object(config_store.os, 'replace', side_effect=OSError('disk full')):

@@ -4,6 +4,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.libraries import libraries_bp, _image_cache, _poster_session
 from app.services.poster_urls import poster_url, POSTER_HEIGHT, POSTER_WIDTH
 
@@ -165,6 +170,7 @@ class PosterLoadingTests(unittest.TestCase):
         self.assertEqual(self.session.get.call_count, 1)
         self.assertFalse(self.session.get.call_args.kwargs['allow_redirects'])
 
+    @expected_logs('app.blueprints.libraries', 'Image proxy failed for source=plex (ValueError)')
     def test_declines_invalid_image_data_and_oversized_decoded_bodies(self):
         with patch('app.blueprints.libraries._IMAGE_MAX_BYTES', 12):
             for data in (b'not an image', b'\xff\xd8\xff' + b'x' * 20):

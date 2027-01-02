@@ -53,7 +53,7 @@
 
   <!-- Main content -->
   <div *ngIf="!loading && hasServer">
-    <app-discovery-header section="intro" idPrefix="rec" [mediaType]="mediaType"
+    <app-discovery-header section="intro" class="scan-header" idPrefix="rec" [mediaType]="mediaType"
       [title]="mediaType === 'tv' ? 'recommended.findMissingTvShows' : 'recommended.findMissingMovies'"
       [description]="mediaType === 'tv'
         ? (tvProvider === 'tmdb' ? 'recommended.findRelatedTvShowsDescription' : 'recommended.findMissingTvShowsDescription')
@@ -66,40 +66,45 @@
         <a [routerLink]="[tvProvider === 'tmdb' ? '/settings/tmdb' : '/settings/tvdb']" class="alert-link">{{ 'recommended.configureProvider' | translate }}</a>
       </div>
 
-      <div library-actions class="scan-action">
-        <button type="button"
-          class="btn btn-primary"
-          [disabled]="scanDisabled"
-          (click)="runPrimaryScan()"
-          aria-describedby="scan-action-help">
-          {{ (loadingGaps && scanMode ? 'recommended.checkingGaps' : canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps') | translate }}
-        </button>
-        <p id="scan-action-help" class="scan-help mb-0 mt-2">
-          {{ (canQuickUpdate
-            ? 'recommended.quickUpdateHelp'
-            : mediaType === 'tv' ? (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp')
-            : 'recommended.movieScanHelp') | translate }}
-        </p>
-      </div>
+      <app-scan-action library-actions class="scan-action" [disabled]="scanDisabled" [running]="scanningLibrary"
+        [label]="canQuickUpdate ? 'recommended.checkNewGaps' : 'recommended.scanForGaps'"
+        [help]="(canQuickUpdate ? 'recommended.quickUpdateHelp' : mediaType === 'tv' ?
+          (tvProvider === 'tmdb' ? 'recommended.tmdbScanHelp' : 'recommended.tvdbScanHelp') : 'recommended.movieScanHelp') | translate"
+        [stopDisabled]="!scanProgress" [stopping]="stopping" (start)="runPrimaryScan()" (stop)="stopScan()" />
       <div library-details>
-        <div class="scan-details d-flex flex-wrap align-items-center justify-content-between gap-2">
-          <div class="scan-help" role="status">
+        <app-scan-panel class="scan-details" [running]="scanningLibrary" [refreshing]="refreshing" [stopping]="stopping" (resume)="checkForUpdates()"
+          [refreshDisabled]="loadingGaps || loadingItems || fetchingMovies || !!selectedItem || groupExclusionSaving"
+          (refresh)="refreshResults()" [phase]="scanProgress?.label || ('recommended.startingScan' | translate)"
+          [unit]="(scanProgress?.unit || 'scan.titles') | translate" [processed]="scanProgress?.processed" [total]="scanProgress?.total">
+          <div scan-info>
+            @if (scanProgress; as progress) {
+              {{ progress.groupsFound }} {{ progress.groupsLabel }}
+              @if (progress.currentLabel) { · {{ 'recommended.checkingTitle' | translate }} {{ progress.currentLabel }} }
+            }
+            @if (freshScanActive) {
+              {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
+            }
+            @if (incrementalActive) { {{ 'recommended.quickUpdateProgress' | translate }} }
+          </div>
+          <div scan-last role="status">
             <ng-container *ngIf="hasCompletedScan; else notScanned">
-              <span *ngIf="lastCheckedAt; else checkedWithoutDate">{{ 'tvCompleteness.lastChecked' | translate }} {{ lastCheckedAt | date:'medium':undefined:i18n.language }}</span>
+              <span *ngIf="lastCheckedAt; else checkedWithoutDate">{{ (scanningLibrary ? 'scan.previous' : 'tvCompleteness.lastChecked') | translate }} {{ lastCheckedAt | date:'medium':undefined:i18n.language }}</span>
               <ng-template #checkedWithoutDate>{{ 'recommended.previousScanAvailable' | translate }}</ng-template>
               <span *ngIf="lastCheckedLibraries.length"> · {{ lastCheckedLibraries.join(', ') }}</span>
             </ng-container>
             <ng-template #notScanned>
+              @if (!scanningLibrary) {
               {{ (savedScanInfo ? 'recommended.viewingSaved' : selectedLibraries.length ? 'recommended.readyToCheck' : 'recommended.chooseLibraries') | translate }}
+              }
             </ng-template>
           </div>
-          <button *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
+          <button scan-options *ngIf="mediaType === 'movie' || tvProvider === 'tvdb'" type="button" class="btn btn-link btn-sm advanced-toggle p-0"
                   (click)="showAdvanced = !showAdvanced"
                   [attr.aria-expanded]="showAdvanced" aria-controls="scan-options">
             <span class="advanced-caret" [class.open]="showAdvanced">▸</span>
             {{ 'recommended.scanOptions' | translate }}
           </button>
-        </div>
+        </app-scan-panel>
 
         <div *ngIf="showAdvanced && (mediaType === 'movie' || tvProvider === 'tvdb')" id="scan-options" class="scan-options mt-3">
           <div class="scan-option-row">
@@ -113,6 +118,7 @@
       </div>
     </app-discovery-header>
 
+    @if (stopped) { <p class="text-muted" role="status">{{ 'scan.stopped' | translate }}</p> }
     <!-- Loading items -->
     <div *ngIf="loadingItems" class="text-center mt-4">
       <div class="spinner"></div>
@@ -141,7 +147,7 @@
       <p *ngIf="selectedLibraries.length && !errorMessage">{{ (mediaType === 'tv' ? 'recommended.emptyLibraryShows' : 'recommended.emptyLibraryMovies') | translate }}</p>
       <button *ngIf="hasCompletedScan" type="button" class="btn btn-outline-light btn-sm" (click)="showScanResults()">{{ 'recommended.viewScanResults' | translate }}</button>
     </div>
-    <button *ngIf="!loadingGaps && !showExclusions && !allGaps.length && ignoredIds.size" type="button"
+    <button *ngIf="!loadingGaps && !showExclusions && !resultSize && ignoredIds.size" type="button"
       class="btn btn-sm btn-outline-light mb-3" (click)="displayExclusions()">
       {{ 'tvCompleteness.exclusions' | translate }} ({{ ignoredIds.size }})
     </button>
@@ -211,40 +217,12 @@
     </div>
 
     <!-- Loading gaps -->
-    <div *ngIf="loadingGaps" class="mt-4">
-      <div *ngIf="!scanMode" class="text-center">
+    <div *ngIf="loadingGaps && !scanningLibrary" class="mt-4">
+      <div class="text-center">
         <div class="spinner"></div>
         <p class="text-muted mt-2">{{ (mediaType === 'movie'
           ? 'recommended.findingCollectionGaps'
           : tvProvider === 'tmdb' ? 'recommended.findingRecommendedShows' : 'recommended.findingFranchiseGaps') | translate }}</p>
-      </div>
-
-      <div *ngIf="scanMode" class="scan-progress-container">
-        <div *ngIf="scanProgress" class="mb-3">
-          <div class="d-flex justify-content-between text-muted mb-1">
-            <span>{{ scanProgress.label }}</span>
-            <span>{{ scanProgress.groupsFound }} {{ scanProgress.groupsLabel }}</span>
-          </div>
-          <div class="progress-bar-track">
-            <div class="progress-bar-fill" [style.width.%]="scanProgress.percent"></div>
-          </div>
-          <p class="text-muted mt-2 current-movie" *ngIf="scanProgress.currentLabel">
-            {{ 'recommended.checkingTitle' | translate }} {{ scanProgress.currentLabel }}
-          </p>
-        </div>
-        <div *ngIf="!scanProgress" class="text-center">
-          <div class="spinner"></div>
-          <p class="text-muted mt-2">{{ 'recommended.startingScan' | translate }}</p>
-        </div>
-        <div *ngIf="freshScanActive" class="fresh-scan-notice mt-2">
-          {{ 'recommended.cacheCleared' | translate:{ provider: (mediaType === 'tv' && tvProvider === 'tvdb' ? 'TheTVDB' : 'TMDB') } }}
-        </div>
-        <div *ngIf="incrementalActive" class="fresh-scan-notice mt-2">
-          {{ 'recommended.quickUpdateProgress' | translate }}
-        </div>
-        <div class="text-center mt-3">
-          <button class="btn btn-outline-danger btn-sm" (click)="stopScan()">{{ 'recommended.stopScan' | translate }}</button>
-        </div>
       </div>
     </div>
 
@@ -253,14 +231,17 @@
     </p>
 
     <!-- Gaps results -->
-    <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && allGaps.length > 0))">
+    @if (fetchingMovies && !loadingGaps && nextPage.state !== 'loading') {
+      <app-result-loading [overResults]="filteredGroups.length > 0" />
+    }
+    <div *ngIf="!loadingGaps && (showExclusions || ((scanMode || selectedItem) && resultSize > 0))">
       <app-discovery-header class="gap-results-header" idPrefix="rec" [mediaType]="mediaType" backLabel="recommended.yourLibrary" (back)="browseLibrary()"
         [title]="resultsTitle"
          [view]="view" (viewChange)="setView($event)" [allCount]="tvResultCount" [ownedCount]="ownedCount" [missingCount]="missingCount"
         [exclusionCount]="exclusionCount" [showingExclusions]="showExclusions" (exclusionsSelected)="displayExclusions()"
         [(showImdbRatings)]="showImdbRatings" (showImdbRatingsChange)="onRatingPrefsChange()"
         [(showTmdbRatings)]="showTmdbRatings" (showTmdbRatingsChange)="onRatingPrefsChange()"
-        [(search)]="searchFilter" (searchChange)="applyFilter()"
+        [(search)]="searchFilter" (searchChange)="applyFilter(true, !!$event)"
         [searchPlaceholder]="mediaType === 'movie' ? 'recommended.filterMovieResults' : tvProvider === 'tmdb' ? 'recommended.filterRecommendations' : 'recommended.filterTvResults'"
         [groupSortLabel]="resultView === 'table' ? groupSortLabel : null" [sortBy]="sortBy" (sortByChange)="setResultSort($event)" [sortOptions]="sortOptions"
         [sortDirection]="sortDirection" (sortDirectionChange)="setResultSortDirection($event)"
@@ -272,7 +253,7 @@
         [(minVoteCount)]="minVoteCount" (minVoteCountChange)="onRatingFilterChange()"
         [ratingHelp]="mediaType === 'movie' ? 'recommended.movieRatingHelp' : ''"
         [showLinkProvider]="mediaType === 'movie'" [(linkProvider)]="externalLinkProvider" (linkProviderChange)="onLinkProviderChange()">
-          <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && allGaps.length && !imdbRatingsLoaded"
+          <button toolbar-actions *ngIf="mediaType === 'movie' && showImdbRatings && ratingSource !== 'imdb' && resultSize && !imdbRatingsLoaded"
                   class="btn btn-sm btn-outline-warning"
                   [title]="'recommended.imdbLoadHelp' | translate"
                   (click)="loadImdbRatings()" [disabled]="loadingImdbRatings">
@@ -396,10 +377,10 @@
         </div>
       </ng-template>
 
-      <ng-template #resultPager>
+      <ng-template #resultPager let-bottom="bottom">
         @if (resultView === 'table') {
           <app-result-pagination [total]="resultEntryCount" [pageSize]="tablePageSize" [page]="tablePage" [showSinglePage]="true"
-            (pageChange)="tablePage = $event; resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
+            (pageChange)="tablePage = $event; bottom && resultStart.scrollIntoView({ block: 'start' })"></app-result-pagination>
         }
       </ng-template>
       <div #resultStart class="d-flex gap-2 flex-wrap align-items-center justify-content-end mb-2">
@@ -423,7 +404,7 @@
         </th>
       </ng-template>
       <!-- Groups -->
-      <p *ngIf="!filteredGroups.length" class="text-muted">
+      <p *ngIf="!fetchingMovies && !errorMessage && !filteredGroups.length" class="text-muted">
         {{ (showExclusions ? 'discovery.noExclusions' : 'recommended.noResultsMatchYourSearchAndFiltersTryAnotherSearchOrChangeTheFiltersAbov') | translate }}
       </p>
       @let tableView = resultView === 'table';
@@ -456,7 +437,7 @@
         @let fullGroup = fullGroupOf(group);
         @let countLabel = showMissingCount
           ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
-          : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
+          : (((fullGroup.total ?? fullGroup.gaps.length) === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: ((fullGroup.total ?? fullGroup.gaps.length) | number) });
         @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
         <div class="collection-heading" [class.mb-2]="resultView === 'cards'">
           <h6 class="collection-name mb-0" [class.collection-table-heading]="resultView === 'table'">
@@ -563,7 +544,7 @@
           @let fullGroup = fullGroupOf(group);
           @let countLabel = showMissingCount
             ? ('recommended.cardStackMissingCount' | translate:{ count: (missingTitlesInGroup(group) | number) })
-            : ((fullGroup.gaps.length === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: (fullGroup.gaps.length | number) });
+            : (((fullGroup.total ?? fullGroup.gaps.length) === 1 ? 'recommended.cardStackSingle' : 'recommended.cardStackCount') | translate:{ count: ((fullGroup.total ?? fullGroup.gaps.length) | number) });
           @let groupAction = (groupOpen ? 'recommended.collapseResultGroup' : 'recommended.expandResultGroup') | translate:{ group: groupDisplayName(group.name, true) };
           @if (groupOpen) {
             <ng-container *ngTemplateOutlet="groupHeading; context: { $implicit: group, index: groupIndex }"></ng-container>
@@ -648,14 +629,16 @@
         </div>
       </div>
 
-      <app-card-loader *ngIf="hasMoreToRender" (more)="loadMore()"></app-card-loader>
+      <app-card-loader *ngIf="hasMoreToRender" [page]="moviePage" [automatic]="!moviePageFailure"
+                       [state]="nextPage.state" [class.invisible]="fetchingMovies && nextPage.state !== 'loading'"
+                       (more)="loadMore()"></app-card-loader>
       <div *ngIf="tableView && resultEntryCount > 0" class="mt-3">
-        <ng-container [ngTemplateOutlet]="resultPager"></ng-container>
+        <ng-container [ngTemplateOutlet]="resultPager" [ngTemplateOutletContext]="{ bottom: true }"></ng-container>
       </div>
     </div>
 
     <!-- No gaps found -->
-    <div *ngIf="!loadingGaps && !showExclusions && (scanMode || selectedItem) && allGaps.length === 0 && !errorMessage" class="mt-3">
+    <div *ngIf="!fetchingMovies && !loadingGaps && !showExclusions && (scanMode || selectedItem) && resultSize === 0 && !errorMessage" class="mt-3">
       <button class="btn btn-sm btn-outline-light mb-2" (click)="browseLibrary()">&larr; {{ 'recommended.yourLibrary' | translate }}</button>
       <p class="text-muted">
         <span *ngIf="selectedItem && mediaType === 'movie'">{{ 'recommended.collectionComplete' | translate }}</span>

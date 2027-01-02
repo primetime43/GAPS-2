@@ -1,3 +1,4 @@
+import { SettingsLoadComponent } from '../settings-load.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { FormsModule } from '@angular/forms';
@@ -12,7 +13,7 @@ describe('JellyfinSettingsComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule, FormsModule, TranslatePipe],
+      imports: [HttpClientTestingModule, FormsModule, TranslatePipe, SettingsLoadComponent],
       declarations: [JellyfinSettingsComponent],
     }).compileComponents();
 

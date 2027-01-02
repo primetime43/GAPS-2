@@ -1,3 +1,4 @@
+import type { TvdbGap } from './tvdb.service';
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
@@ -8,7 +9,27 @@ import { Show } from '../models/show.model';
 import { Movie } from '../models/movie.model';
 import { ScanStatus } from '../models/scan-status.model';
 
-export interface ScanProgress {
+export interface MovieSnapshot {
+  snapshotId?: string;
+  resultSize?: number;
+  allOwned?: boolean;
+}
+
+export interface MoviePage {
+  groups: { name: string; total: number; missing: number; eligible: boolean; gaps: (CollectionGap | TvdbGap)[] }[];
+  seriesYears?: string[];
+  seriesGroups?: string[];
+  libraries: string[];
+  genres: number[];
+  page: number;
+  missingCount: number;
+  ownedCount: number;
+  exclusionCount: number;
+  ratingHiddenCount: number;
+  resultEntryCount: number;
+}
+
+export interface ScanProgress extends MovieSnapshot {
   status: 'idle' | 'scanning' | 'done' | 'error' | 'cancelled';
   processed: number;
   total: number;
@@ -30,14 +51,28 @@ export class RecommendationService {
 
   constructor(private http: HttpClient) {}
 
+  moviePage(query: object): Observable<MoviePage> {
+    return this.http.post<MoviePage>(`${environment.apiUrl}/recommendations/results`, query);
+  }
+
+  movieAction(query: object): Observable<{ count: number; signature: string; shared: string[] }> {
+    return this.http.post<{ count: number; signature: string; shared: string[] }>(
+      `${environment.apiUrl}/recommendations/results`, query);
+  }
+
+  exportMovies(query: object): Observable<Blob> {
+    return this.http.post(`${environment.apiUrl}/recommendations/results`, query, { responseType: 'blob' });
+  }
+
   getGapsForMovie(
     movie: Movie,
     libraryName: string,
     showExisting: boolean,
     source: string = 'plex',
     additionalLibraries: string[] = []
-  ): Observable<CollectionGap[]> {
+  ): Observable<MovieSnapshot & { gaps: CollectionGap[] }> {
     let params = new HttpParams()
+      .set('paged', 'true')
       .set('showExisting', showExisting.toString())
       .set('source', source);
 
@@ -62,7 +97,7 @@ export class RecommendationService {
 
     return this.http.get<{ gaps: CollectionGap[] }>(
       `${environment.apiUrl}/recommendations/movie`, { params }
-    ).pipe(map(res => res.gaps));
+    );
   }
 
   getSimilarMovies(
@@ -109,7 +144,7 @@ export class RecommendationService {
   getScanProgress(completed = false): Observable<ScanProgress> {
     return this.http.get<ScanProgress>(
       `${environment.apiUrl}/recommendations/scan/progress`,
-      { params: completed ? { completed: 'true' } : undefined },
+      { params: completed ? { completed: 'true', paged: 'true' } : { paged: 'true' } },
     );
   }
 

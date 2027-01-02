@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { catchError, forkJoin, of } from 'rxjs';
 import { SonarrService, SonarrConfig, SonarrQualityProfile, SonarrRootFolder, SonarrTag, SonarrLibrary } from '../../../services/sonarr.service';
 
@@ -69,8 +70,14 @@ export class SonarrSettingsComponent implements OnInit {
     return this.rootFolders.some(folder => folder.path === path);
   }
 
+  readonly initial = new SettingsLoad();
+
   ngOnInit(): void {
-    this.sonarr.getConfig().subscribe({
+    this.loadSettings();
+  }
+
+  loadSettings(): void {
+    this.initial.read(this.sonarr.getConfig()).subscribe({
       next: (cfg) => {
         this.config = cfg;
         if (cfg.enabled) {

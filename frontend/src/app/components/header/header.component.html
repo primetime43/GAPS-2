@@ -11,7 +11,7 @@
     <ul #menu id="primary-navigation" class="navbar-nav nav-links" [class.is-open]="menuOpen">
       @for (link of links; track link.path) {
         <li class="nav-item">
-          <a class="nav-link" [routerLink]="link.path" [class.active]="isActive(link.path)"
+          <a class="nav-link" [routerLink]="link.path === '/recommended' ? missingPath : link.path" [class.active]="isActive(link.path)"
             [attr.aria-current]="isActive(link.path) ? 'page' : null"
             (click)="menuOpen = false">
             <img alt="" [src]="'assets/images/' + link.icon + '.svg'" width="32" height="32">

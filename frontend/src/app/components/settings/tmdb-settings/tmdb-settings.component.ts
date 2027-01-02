@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { TmdbService } from '../../../services/tmdb/tmdb.service';
 
@@ -22,12 +23,18 @@ export class TmdbSettingsComponent implements OnInit {
     private tmdbService: TmdbService
   ) {}
 
+  readonly initial = new SettingsLoad();
+
   ngOnInit(): void {
     this.tmdbForm = this.fb.group({
       movieDbApiKey: ['', Validators.required]
     });
 
-    this.tmdbService.getStatus().subscribe({
+    this.loadSettings();
+  }
+
+  loadSettings(): void {
+    this.initial.read(this.tmdbService.getStatus()).subscribe({
       next: (status) => {
         this.hasKey = status.hasKey;
       },

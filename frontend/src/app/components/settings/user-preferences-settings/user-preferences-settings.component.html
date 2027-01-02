@@ -199,6 +199,19 @@
 
     <div class="pref-section-body" *ngIf="!isCollapsed('performance')">
 
+      <div class="pref-row">
+        <div class="pref-row-text">
+          <h5><label for="orphan-cleanup">{{ 'cleanup.title' | translate }}</label></h5>
+          <p class="small">{{ (prefs.orphanCleanup === 'automatic' ? 'cleanup.autoHelp' : 'cleanup.manualHelp') | translate }}</p>
+        </div>
+        <div class="pref-row-control">
+          <select id="orphan-cleanup" class="form-select dark-select" [(ngModel)]="prefs.orphanCleanup">
+            <option value="manual">{{ 'cleanup.manual' | translate }}</option>
+            <option value="automatic">{{ 'cleanup.automatic' | translate }}</option>
+          </select>
+        </div>
+      </div>
+
       <!-- Poster Prefetch -->
       <div class="pref-row">
         <div class="pref-row-text">

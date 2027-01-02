@@ -66,6 +66,7 @@ export interface AudioItem extends AudioVersion {
 }
 
 export interface AudioProgress {
+  trigger?: 'manual' | 'scheduled';
   processed: number;
   total: number;
   library: string;
@@ -92,6 +93,7 @@ export interface AudioScanStatus {
 }
 
 export interface AudioStatus extends AudioScanStatus {
+  snapshotId?: string;
   profile: AudioProfile;
   result: AudioResult | null;
   languageLabels?: AudioLanguage[];
@@ -131,7 +133,19 @@ export class AudioAnalysisService {
   }
 
   status(source: MediaServerSource, id: string) {
-    return this.http.get<AudioStatus>(`${this.url}/${id}`, { params: { source } });
+    return this.http.get<AudioStatus>(`${this.url}/${id}`, { params: { source, paged: true, monitor: true } });
+  }
+
+  cleanOrphans(source: MediaServerSource, id: string, version: string, search: string, snapshotId: string) {
+    return this.http.post<void>(`${this.url}/${id}/orphans`, { version, search, snapshotId }, { params: { source } });
+  }
+
+  resultsPage<T>(source: MediaServerSource, id: string, query: { kind?: AudioMedia; [key: string]: unknown }) {
+    return this.http.post<T>(`${this.url}/${id}/${query.kind === 'tv' ? 'episodes' : 'movies'}`, query, { params: { source } });
+  }
+
+  downloadResults(source: MediaServerSource, id: string, query: { kind?: AudioMedia; [key: string]: unknown }) {
+    return this.http.post(`${this.url}/${id}/${query.kind === 'tv' ? 'episodes' : 'movies'}`, query, { params: { source }, responseType: 'blob' });
   }
 
   progress(source: MediaServerSource, id: string) {
@@ -155,8 +169,8 @@ export class AudioAnalysisService {
     return this.http.delete<void>(`${this.url}/${id}/scan`, { params: { source } });
   }
 
-  exclude(source: MediaServerSource, id: string, key: string, excluded: boolean) {
-    return this.http.put<Record<string, string>>(`${this.url}/${id}/exclusions`, { key, excluded }, {
+  exclude(source: MediaServerSource, id: string, key: string, excluded: boolean, snapshotId?: string) {
+    return this.http.put<Record<string, string>>(`${this.url}/${id}/exclusions`, { key, excluded, snapshotId }, {
       params: { source },
     });
   }

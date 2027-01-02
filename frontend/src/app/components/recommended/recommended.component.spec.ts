@@ -1,6 +1,7 @@
 import { DiscoveryHeaderComponent } from '../discovery-header/discovery-header.component';
 import { MissingTabsComponent } from '../missing-tabs/missing-tabs.component';
 import { CardLoaderComponent } from '../result-pagination/card-loader.component';
+import { ScanActionComponent, ScanPanelComponent } from '../scan-panel/scan-panel.component';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
@@ -9,7 +10,7 @@ import { RouterTestingModule } from '@angular/router/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
-import { of, Subject, throwError } from 'rxjs';
+import { defer, of, Subject, throwError } from 'rxjs';
 import { RecommendedComponent } from './recommended.component';
 import { ActiveServerService, ActiveServer, MediaServerSource } from '../../services/active-server.service';
 import { MediaLibrary } from '../../models/media-server.model';
@@ -74,7 +75,7 @@ describe('RecommendedComponent', () => {
     activeServerService = jasmine.createSpyObj('ActiveServerService', ['getActive']);
     libraryService = jasmine.createSpyObj('LibraryService', ['getMovies', 'getShows']);
     recommendationService = jasmine.createSpyObj('RecommendationService', [
-      'getGapsForMovie', 'startScan', 'getScanProgress', 'cancelScan', 'getIgnored',
+      'getGapsForMovie', 'moviePage', 'movieAction', 'startScan', 'getScanProgress', 'cancelScan', 'getIgnored',
       'addIgnored', 'removeIgnored', 'addIgnoredBulk', 'removeIgnoredBulk',
     ]);
     tvdbService = jasmine.createSpyObj('TvdbService', [
@@ -110,7 +111,7 @@ describe('RecommendedComponent', () => {
     tmdbService.getGenres.and.returnValue(of([]));
 
     await TestBed.configureTestingModule({
-      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent,
+      imports: [DiscoveryHeaderComponent, MissingTabsComponent, ResultPaginationComponent, CardLoaderComponent, ScanActionComponent, ScanPanelComponent,
         HttpClientTestingModule, FormsModule, RouterTestingModule, TranslatePipe],
       declarations: [RecommendedComponent, MockConfirmModalComponent, CompactNumberPipe],
       providers: [
@@ -960,6 +961,42 @@ describe('RecommendedComponent', () => {
     component.setResultSortDirection('asc');
     component.setResultView('cards');
     expect(component.visibleGroups.map(group => group.name)).toEqual(['Z', 'A']);
+  });
+
+  it('keeps loaded posters and actions mounted when paging past 180 cards and returning', async () => {
+    fixture.detectChanges();
+    component.hasServer = true;
+    component.scanMode = true;
+    component.allGaps = Array.from({ length: 240 }, (_, index) => gap({
+      id: index + 1, name: 'Film ' + index, groupName: 'Group ' + index,
+      posterUrl: 'assets/images/imdb-logo.svg',
+    }));
+    component.applyFilter();
+    component.renderLimit = 180;
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const first = page.querySelector<HTMLButtonElement>('.result-stack-toggle')!;
+    const poster = first.querySelector('img')!;
+    expect(poster.loading).toBe('lazy');
+    component.loadMore();
+    fixture.detectChanges();
+    const stacks = page.querySelectorAll<HTMLButtonElement>('.result-stack-toggle');
+    expect(stacks.length).toBe(240);
+    const last = stacks[stacks.length - 1];
+    const settle = () => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    last.scrollIntoView({ behavior: 'instant' });
+    await settle();
+    expect(first.isConnected).toBeTrue();
+    expect(poster.isConnected).toBeTrue();
+    first.scrollIntoView({ behavior: 'instant' });
+    await settle();
+    expect(last.isConnected).toBeTrue();
+    expect(page.querySelector('.result-stack-toggle img')).toBe(poster);
+    first.click();
+    fixture.detectChanges();
+    expect(first.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('previews the full group and keeps clicked stacks open independently', () => {
@@ -1991,11 +2028,91 @@ describe('RecommendedComponent', () => {
     expect(component.ratingHiddenCount).toBe(0);
   });
 
+  it('keeps series options across pages and uses the selected provider for IDs', () => {
+    component.mediaType = 'tv';
+    component.tvProvider = 'tvdb';
+    tvdbService.getShowGaps.and.returnValue(of({
+      snapshotId: 'series', resultSize: 61, gaps: [], customLists: [], hasOfficialList: true,
+    }));
+    recommendationService.moviePage.and.returnValue(of({
+      page: 1, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0, seriesGroups: ['Family'], seriesYears: ['2000'],
+      groups: [{ name: 'Family', eligible: true, total: 61, missing: 61, gaps: [
+        { name: 'Show', tvdbId: 7, tmdbId: 9, year: '2000', franchiseName: 'Family' },
+      ] }],
+    } as any));
+    component.selectItem({ name: 'Show', tvdbId: 3 } as any);
+    expect(component.seriesGroups).toEqual(['Family']);
+    expect(component.visibleGroups[0].gaps[0].id).toBe(7);
+    component.seriesYear = '2000';
+    component.applyFilter();
+    expect(recommendationService.moviePage.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({ seriesYear: '2000', seriesProvider: 'tvdb', options: false }));
+  });
+
+  it('waits for three failed reads before offering a manual retry on the same page', fakeAsync(() => {
+    const page = (n: number) => ({
+      page: n, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0, groups: [],
+    } as any);
+    let attempts = 0;
+    const failure = defer(() => {
+      attempts++;
+      return throwError(() => ({ status: 503 }));
+    });
+    recommendationService.moviePage.and.returnValues(of(page(1)), failure, of(page(2)));
+    component.resultView = 'cards';
+    component.showImdbRatings = false;
+    recommendationService.getGapsForMovie.and.returnValue(of({ snapshotId: 's', resultSize: 61, gaps: [] }));
+    component.selectItem({ name: 'Movie', tmdbId: 3 } as any);
+    component.loadMore();
+    tick(500);
+    component.loadMore();
+    expect(attempts).toBe(2);
+    expect(component.errorMessage).toBeFalsy();
+    tick(1000);
+    expect(component.errorMessage).toBeTruthy();
+    tick(5000);
+    expect(attempts).toBe(3);
+    expect(component.hasMoreToRender).toBeTrue();
+    component.loadMore();
+    expect(component.errorMessage).toBe('');
+    expect(component.hasMoreToRender).toBeFalse();
+    const calls = recommendationService.moviePage.calls;
+    expect(calls.count()).toBe(3);
+    for (const index of [1, 2]) {
+      expect(calls.argsFor(index)[0]).toEqual(jasmine.objectContaining({ page: 2 }));
+    }
+  }));
+
+  it('discards late pages and keeps a split card stack together', () => {
+    const late = new Subject<any>();
+    const page = (n: number) => ({
+      page: n, genres: [], libraries: [], resultEntryCount: 61, missingCount: 61, ownedCount: 0,
+      exclusionCount: 0, ratingHiddenCount: 0,
+      groups: [{ name: 'Saga', eligible: true, total: 61, missing: 61, gaps: [
+        { name: 'Film', tmdbId: n, year: '2000', collectionName: 'Saga' },
+      ] }],
+    } as any);
+    recommendationService.moviePage.and.returnValues(late, of(page(1)), of(page(2)));
+    component.resultView = 'cards';
+    component.showImdbRatings = false;
+    recommendationService.getGapsForMovie.and.returnValue(of({ snapshotId: 's', resultSize: 61, gaps: [] }));
+    component.selectItem({ name: 'Movie', tmdbId: 3 } as any);
+    component.searchFilter = 'Film';
+    component.applyFilter();
+    late.next(page(99));
+    component.loadMore();
+    expect(component.visibleGroups.length).toBe(1);
+    expect(component.visibleGroups[0].gaps.map(g => g.id)).toEqual([1, 2]);
+    expect(component.hasMoreToRender).toBeFalse();
+  });
+
   it('distinguishes actual zero ratings from missing metadata in API results', () => {
-    recommendationService.getGapsForMovie.and.returnValue(of([
+    recommendationService.getGapsForMovie.and.returnValue(of({ gaps: [
       { tmdbId: 1, name: 'Unrated', year: '2000', voteAverage: 0, voteCount: 0 },
       { tmdbId: 2, name: 'Unknown', year: '2000' },
-    ] as any));
+    ] } as any));
     component.minRating = 6;
     component.minVoteCount = 110;
     component.selectItem({ name: 'Movie', year: 2000, posterUrl: null, tmdbId: 3 });
@@ -2359,6 +2476,64 @@ describe('RecommendedComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('No gaps found for the selected libraries');
   });
 
+  it('reloads completed results on the active provider without scan mutations', () => {
+    fixture.detectChanges();
+    recommendationService.getScanProgress.calls.reset();
+    component.refreshResults();
+    expect(recommendationService.getScanProgress).toHaveBeenCalledOnceWith(true);
+    expect(component.refreshing).toBeFalse();
+    component.mediaType = 'tv';
+    for (const provider of ['tmdb', 'tvdb'] as const) {
+      component.tvProvider = provider;
+      tvdbService.getScanProgress.calls.reset();
+      component.refreshResults();
+      expect(tvdbService.getScanProgress).toHaveBeenCalledOnceWith(provider, true);
+    }
+    expect(recommendationService.startScan).not.toHaveBeenCalled();
+    expect(tvdbService.startScan).not.toHaveBeenCalled();
+  });
+
+  it('allows refresh after a failure and discards a pending read when switching to TV', () => {
+    fixture.detectChanges();
+    const pending = new Subject<never>();
+    recommendationService.getScanProgress.calls.reset();
+    recommendationService.getScanProgress.and.returnValues(throwError(() => new Error('offline')), pending);
+    component.refreshResults();
+    expect(component.errorMessage).toContain('Could not load the latest scan');
+    expect(component.refreshing).toBeFalse();
+    component.refreshResults();
+    component.refreshResults();
+    expect(recommendationService.getScanProgress).toHaveBeenCalledTimes(2);
+    expect(component.refreshing).toBeTrue();
+    expect(pending.observed).toBeTrue();
+    component.setMediaType('tv', false);
+    expect(pending.observed).toBeFalse();
+    expect(component.refreshing).toBeFalse();
+    expect(component.errorMessage).toBe('');
+    expect(recommendationService.startScan).not.toHaveBeenCalled();
+  });
+
+  it('keeps polling after a stop request until the worker confirms it', fakeAsync(() => {
+    dashboardLink('movie');
+    const scanning = {
+      status: 'scanning' as const, processed: 1, total: 3, current_movie: 'A', collections_found: 1,
+      gaps: [], total_owned: 3, libraries: ['Movies'], completed_at: null, error: null,
+    };
+    recommendationService.getScanProgress.and.returnValue(of(scanning));
+    recommendationService.cancelScan.and.returnValue(of({ cancelled: true }));
+    fixture.detectChanges();
+    tick();
+    component.stopScan();
+    component.stopScan();
+    expect(component.stopping).toBeTrue();
+    expect(recommendationService.cancelScan).toHaveBeenCalledTimes(1);
+    recommendationService.getScanProgress.and.returnValue(of({ ...scanning, status: 'cancelled' }));
+    tick(1000);
+    expect(component.stopping).toBeFalse();
+    expect(component.loadingGaps).toBeFalse();
+    fixture.destroy();
+  }));
+
   it('attaches to a running dashboard scan without starting or cancelling another', fakeAsync(() => {
     dashboardLink('movie');
     recommendationService.getScanProgress.and.returnValue(of({
@@ -2368,7 +2543,8 @@ describe('RecommendedComponent', () => {
     fixture.detectChanges();
     tick();
     expect(component.loadingGaps).toBeTrue();
-    expect(component.scanProgress?.percent).toBe(50);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50');
     expect(recommendationService.startScan).not.toHaveBeenCalled();
     expect(recommendationService.cancelScan).not.toHaveBeenCalled();
     fixture.destroy();

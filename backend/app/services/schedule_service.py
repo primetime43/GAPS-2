@@ -7,7 +7,7 @@ from tzlocal import get_localzone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from app.services import config_store, scan_history
+from app.services import config_store, movie_store, scan_history
 from app.services.media_servers import (
     DISCONNECTED_SCAN_SCOPE, active_scan_scope, collect_tv_inventory,
     load_scan_library_cache, media_service_for, scan_scope,
@@ -96,6 +96,10 @@ class ScheduleService:
         self._scheduler = BackgroundScheduler(daemon=True)
         self._scheduler.start()
         self._app = None  # Set after app init
+
+    def shutdown(self):
+        if self._scheduler.running:
+            self._scheduler.shutdown(wait=True)
 
     def init_app(self, app):
         """Store app reference and restore saved schedules."""
@@ -255,21 +259,8 @@ class ScheduleService:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=error)
                 return
 
-            owned_movies: list[dict] = []
-            owned_ids: set = set()
-            seen_movies: dict = {}
-            for name in library_names:
-                data = cache.get(name, {})
-                for movie in data.get('movies', []):
-                    key = movie.get('tmdbId') or f"{movie.get('name')}|{movie.get('year')}"
-                    if key not in seen_movies:
-                        tagged = {**movie, 'libraries': [name]}
-                        seen_movies[key] = tagged
-                        owned_movies.append(tagged)
-                    elif name not in seen_movies[key]['libraries']:
-                        seen_movies[key]['libraries'].append(name)
-                owned_ids.update(data.get('tmdbIds', []))
-
+            owned_movies, owned_ids = movie_store.merge(cache, library_names)
+            del cache  # The merged inventory owns the references it still needs.
             result = tmdb.find_collection_gaps(
                 api_key=api_key, owned_movies=owned_movies, owned_tmdb_ids=owned_ids, show_existing=True,
             )
@@ -278,16 +269,13 @@ class ScheduleService:
                 self._record_last_run(status='error', libraries=library_names, source=source, server=server, message=result.error)
                 return
 
-            # Persist last_scan the same way a manual scan does (shared helper), so
-            # the Missing page / incremental Update reflect scheduled runs too.
+            completed_at = datetime.now(timezone.utc).isoformat()
+            missing = scan_history.actionable_missing('movie', result.gaps)
+            self._archive_result('movie', library_names, owned_ids, missing, result.warning, completed_at)
             tmdb.persist_last_scan(
-                result.gaps, owned_movies, owned_ids, library_names,
-                datetime.now(timezone.utc).isoformat(), warning=result.warning,
+                result.gaps, owned_movies, owned_ids, library_names, completed_at, warning=result.warning,
             )
-
-            missing = [g for g in result.gaps if not g.get('owned')]
-            missing = scan_history.actionable_missing('movie', missing)
-            collections = len(set(g['collectionName'] for g in missing)) if missing else 0
+            collections = len(movie_store.IdSet(g['collectionName'] for g in missing)) if missing else 0
             logger.info(
                 "Scheduled movie scan complete for %s: %d missing across %d collections",
                 library_names, len(missing), collections,
@@ -296,12 +284,13 @@ class ScheduleService:
                 status='partial' if result.warning else 'success',
                 libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=collections, total_owned=len(owned_ids),
-                gaps=missing, message=result.warning,
+                gaps=missing, message=result.warning, archived_at=completed_at,
             )
             if not owned_movies:
                 return
             notification_gaps = tmdb.notification_gaps(missing)
-            notification_collections = len({g['collectionName'] for g in notification_gaps})
+            notification_collections = (collections if notification_gaps is missing else
+                                        len(movie_store.IdSet(g['collectionName'] for g in notification_gaps)))
             verification = {}
             if result.warning:
                 verification = {
@@ -372,16 +361,17 @@ class ScheduleService:
                         message=result.error, media_type='tv', provider=provider,
                     )
                     return
-                tmdb.persist_last_tv_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
             else:
                 result = tvdb.find_franchise_gaps(owned_shows, owned_ids, show_existing=True)
-                tvdb.persist_last_scan(result, owned_ids, library_names, datetime.now(timezone.utc).isoformat())
 
+            completed_at = datetime.now(timezone.utc).isoformat()
             warning = result.warning
-            missing = [g for g in result.gaps if not g.get('owned')]
-            missing = scan_history.actionable_missing('tv', missing, provider)
+            missing = scan_history.actionable_missing('tv', result.gaps, provider)
+            self._archive_result('tv', library_names, owned_ids, missing, warning, completed_at, provider)
+            persist = tmdb.persist_last_tv_scan if provider == 'tmdb' else tvdb.persist_last_scan
+            persist(result, owned_ids, library_names, completed_at)
             group_key = 'recommendationSource' if provider == 'tmdb' else 'franchiseName'
-            franchises = len({g.get(group_key) for g in missing}) if missing else 0
+            franchises = len(movie_store.IdSet(g.get(group_key) or '' for g in missing)) if missing else 0
             logger.info(
                 "Scheduled TV scan complete for %s: %d missing across %d franchises",
                 library_names, len(missing), franchises,
@@ -390,7 +380,7 @@ class ScheduleService:
                 status='partial' if warning else 'success',
                 libraries=library_names, source=source, server=server, missing=len(missing),
                 collections=franchises, media_type='tv', total_owned=len(owned_ids),
-                gaps=missing, provider=provider, message=warning,
+                gaps=missing, provider=provider, message=warning, archived_at=completed_at,
             )
             if not owned_shows:
                 return
@@ -412,6 +402,15 @@ class ScheduleService:
     # -- Run history --
 
     @staticmethod
+    def _archive_result(media_type, libraries, owned_ids, gaps, warning, completed_at, provider=None):
+        # A dashboard can open a persisted result immediately, even after restart.
+        scan_history.record(
+            media_type=media_type, libraries=list(libraries), total_owned=len(owned_ids),
+            missing=len(gaps), trigger='scheduled', provider=provider, gaps=gaps,
+            status='partial' if warning else 'success', message=warning, completed_at=completed_at,
+        )
+
+    @staticmethod
     def _record_last_run(
         status: str,
         libraries: list[str],
@@ -425,8 +424,9 @@ class ScheduleService:
         server: str = '',
         provider: str | None = None,
         unchecked_count: int | None = None,
+        archived_at: str | None = None,
     ) -> None:
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = archived_at or datetime.now(timezone.utc).isoformat()
         message = redact_sensitive_text(message)
         entry = {
             'timestamp': timestamp,
@@ -454,7 +454,7 @@ class ScheduleService:
             logger.warning("Failed to persist scheduled scan history: %s", e)
         # Mirror into the unified scan history so the dashboard sees scheduled
         # runs alongside manual ones.
-        if media_type == 'episodes':
+        if media_type == 'episodes' or archived_at is not None:
             return
         scan_history.record(
             media_type=media_type,

@@ -63,25 +63,23 @@ describe('ScanHistoryComponent', () => {
 
   it('cancels a previous history request when the media filter changes', () => {
     fixture.detectChanges();
-    const previous = httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`);
+    const previous = httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`);
     queryParamMap$.next(convertToParamMap({ type: 'tv' }));
     expect(previous.cancelled).toBeTrue();
-    httpMock.expectOne(`${environment.apiUrl}/scan-history?mediaType=tv&limit=50`)
-      .flush({ history: [], lastMovie: null, lastTv: null });
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?mediaType=tv&page=1&pageSize=10`)
+      .flush({ history: [], page: 1, total: 0, pageSize: 10, snapshotId: 'v1' });
     expect(component.entries).toEqual([]);
   });
 
   it('keeps export busy and blocks duplicate downloads until the workbook is built', fakeAsync(() => {
-    let finish!: () => void;
-    spyOn<any>(component, 'writeWorkbook').and.returnValue(new Promise<void>(resolve => finish = resolve));
+    const save = spyOn<any>(component, 'saveFile');
     component.exportRow(exportableEntry, 'xlsx');
-    httpMock.expectOne(`${environment.apiUrl}/scan-history/${exportableEntry.id}`).flush({
-      ...exportableEntry, gaps: [{ tmdbId: 1, name: 'Movie' }],
-    });
+    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history/abc123?format=xlsx&language=en`);
     component.exportRow(exportableEntry, 'csv');
-    httpMock.expectNone(`${environment.apiUrl}/scan-history/${exportableEntry.id}`);
+    httpMock.expectNone(r => r.url.includes('abc123'));
     expect(component.isExporting(exportableEntry, 'xlsx')).toBeTrue();
-    finish();
+    req.flush(new Blob(['workbook']));
+    expect(save).toHaveBeenCalledTimes(1);
     tick();
     expect(component.isExporting(exportableEntry, 'xlsx')).toBeFalse();
   }));
@@ -90,9 +88,9 @@ describe('ScanHistoryComponent', () => {
     fixture.detectChanges();
     tick();
 
-    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`);
+    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`);
     expect(req.request.method).toBe('GET');
-    req.flush({ history: [exportableEntry], lastMovie: null, lastTv: null });
+    req.flush({ history: [exportableEntry], page: 1, total: 1, pageSize: 10, snapshotId: 'v1' });
 
     expect(component.entries.length).toBe(1);
     expect(component.loading).toBeFalse();
@@ -104,8 +102,8 @@ describe('ScanHistoryComponent', () => {
     fixture.detectChanges();
     tick();
 
-    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?mediaType=tv&limit=50`);
-    req.flush({ history: [], lastMovie: null, lastTv: null });
+    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?mediaType=tv&page=1&pageSize=10`);
+    req.flush({ history: [], page: 1, total: 0, pageSize: 10, snapshotId: 'v1' });
 
     expect(component.mediaTypeFilter).toBe('tv');
   }));
@@ -114,7 +112,7 @@ describe('ScanHistoryComponent', () => {
     fixture.detectChanges();
     tick();
 
-    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`);
+    const req = httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`);
     req.flush({ error: 'kaboom' }, { status: 500, statusText: 'Server Error' });
 
     expect(component.error).toBe('kaboom');
@@ -133,43 +131,30 @@ describe('ScanHistoryComponent', () => {
     expect(msg).toContain('re-run the scan');
   });
 
-  it('fetches per-row gaps and writes a workbook on export', fakeAsync(() => {
+  it('downloads the selected export without requesting the full gaps JSON', fakeAsync(() => {
     fixture.detectChanges();
     tick();
 
-    httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`)
-      .flush({ history: [exportableEntry], lastMovie: null, lastTv: null });
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`)
+      .flush({ history: [exportableEntry], page: 1, total: 1, pageSize: 10, snapshotId: 'v1' });
 
-    const writeSpy = spyOn<any>(component, 'writeWorkbook').and.returnValue(Promise.resolve());
-
+    const save = spyOn<any>(component, 'saveFile');
     component.exportRow(exportableEntry, 'xlsx');
+    const file = new Blob(['workbook']);
+    const request = httpMock.expectOne(`${environment.apiUrl}/scan-history/abc123?format=xlsx&language=en`);
+    expect(request.request.responseType).toBe('blob');
+    request.flush(file);
     tick();
-
-    httpMock.expectOne(`${environment.apiUrl}/scan-history/${exportableEntry.id}`).flush({
-      ...exportableEntry,
-      gaps: [{ tmdbId: 1, name: 'Movie A', year: '2020', collectionName: 'Coll', owned: false }],
-    });
-    tick();
-
-    expect(writeSpy).toHaveBeenCalled();
+    expect(save).toHaveBeenCalledWith(exportableEntry, 'xlsx', file);
     expect(component.exportingFor[exportableEntry.id!]).toBeNull();
   }));
 
-  it('exports localized TMDB TV groups and the TMDB ID', () => {
+  it('passes the current language to the TMDB TV exporter', () => {
     const i18n = TestBed.inject(I18nService);
     i18n.use('fr');
-    const rows = (component as any).exportRows({
-      ...exportableEntry,
-      mediaType: 'tv',
-      provider: 'tmdb',
-      gaps: [{
-        tmdbId: 10, name: 'Related', year: 2020,
-        recommendationSource: 'Owned', franchiseName: '', owned: false,
-      }],
-    });
-
-    expect(rows[0].Group).toBe('Recommandé à partir de Owned');
-    expect(rows[0].ID).toBe(10);
+    spyOn<any>(component, 'saveFile');
+    component.exportRow({ ...exportableEntry, mediaType: 'tv', provider: 'tmdb' }, 'csv');
+    httpMock.expectOne(`${environment.apiUrl}/scan-history/abc123?format=csv&language=fr`).flush(new Blob(['csv']));
     i18n.use('en');
   });
 
@@ -177,26 +162,41 @@ describe('ScanHistoryComponent', () => {
     fixture.detectChanges();
     tick();
 
-    httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`)
-      .flush({ history: [exportableEntry], lastMovie: null, lastTv: null });
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`)
+      .flush({ history: [exportableEntry], page: 1, total: 1, pageSize: 10, snapshotId: 'v1' });
 
     component.exportRow(exportableEntry, 'csv');
     tick();
 
-    httpMock.expectOne(`${environment.apiUrl}/scan-history/${exportableEntry.id}`)
-      .flush({ error: 'nope' }, { status: 404, statusText: 'Not Found' });
+    httpMock.expectOne(`${environment.apiUrl}/scan-history/abc123?format=csv&language=en`)
+      .flush(new Blob(['{"error":"Scan history entry not found"}']), { status: 404, statusText: 'Not Found' });
     tick();
 
-    expect(component.rowError[exportableEntry.id!]).toBe('nope');
+    expect(component.rowError[exportableEntry.id!]).toBe('Scan history entry not found');
     expect(component.exportingFor[exportableEntry.id!]).toBeNull();
   }));
+
+  it('cancels superseded pages and uses the returned page after publication', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`)
+      .flush({ history: [exportableEntry], total: 32, page: 1, snapshotId: 'a' });
+    component.load(2);
+    const previous = httpMock.expectOne(`${environment.apiUrl}/scan-history?page=2&pageSize=10&snapshotId=a`);
+    component.load(4);
+    expect(previous.cancelled).toBeTrue();
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?page=4&pageSize=10&snapshotId=a`)
+      .flush({ history: [legacyEntry], total: 33, page: 1, snapshotId: 'b' });
+    expect(component.page).toBe(1);
+    expect(component.total).toBe(33);
+    expect(component.entries).toEqual([legacyEntry]);
+  });
 
   it('does not fetch when the entry is not exportable', fakeAsync(() => {
     fixture.detectChanges();
     tick();
 
-    httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=50`)
-      .flush({ history: [legacyEntry], lastMovie: null, lastTv: null });
+    httpMock.expectOne(`${environment.apiUrl}/scan-history?page=1&pageSize=10`)
+      .flush({ history: [legacyEntry], page: 1, total: 1, pageSize: 10, snapshotId: 'v1' });
 
     component.exportRow(legacyEntry, 'csv');
     tick();

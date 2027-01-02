@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from app.services import scan_history
+from app.services import movie_store, scan_history
 from app.services.scan_progress import ScanProgressTracker
 from app.services.tmdb_service import TmdbGapScanResult, TmdbService
 from app.services.schedule_service import ScheduleService
@@ -25,6 +25,21 @@ class RatingFilterTests(unittest.TestCase):
             {'id': 4, 'title': 'Future', 'release_date': '2099-01-01', 'vote_average': 0, 'vote_count': 0},
         ]
 
+    @patch('app.services.scan_history.config_store.get', return_value=None)
+    def test_scheduled_archive_reuses_the_filtered_blocks_without_changing_notifications(self, get):
+        gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, set(), True)
+        missing = scan_history.actionable_missing('movie', movie_store.Rows(gaps))
+        self.assertIsInstance(missing, movie_store.HistoryRows)
+        with patch.object(scan_history, '_load_raw', return_value=[]), patch.object(scan_history.config_store, 'put') as put:
+            scan_history.record('movie', ['TV'], 1, 0, trigger='scheduled', gaps=missing)
+        saved = put.call_args.args[1][0]
+        self.assertIs(saved['gaps'], missing)
+        self.assertEqual(saved['missing'], 3)
+        self.assertEqual([g['tmdbId'] for g in self.service.notification_gaps(missing)], [3])
+        self.assertEqual([g['tmdbId'] for g in missing], [1, 2, 3])
+        self.service._quality_filter_enabled = False
+        self.assertIs(self.service.notification_gaps(missing), missing)
+
     def test_scan_retains_low_rated_titles_but_notifications_obey_thresholds(self):
         gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, set(), True)
         self.assertEqual([g['tmdbId'] for g in gaps], [1, 2, 3])
@@ -45,6 +60,7 @@ class RatingFilterTests(unittest.TestCase):
     @patch('app.services.scan_history.config_store.get', return_value=None)
     @patch('app.services.schedule_service.load_scan_library_cache')
     def test_scheduled_scan_saves_all_results_and_only_limits_notifications(self, load, get):
+        self.enterContext(patch("app.services.scan_history.record"))
         load.return_value = ({'Movies': {'movies': [{'tmdbId': 9}], 'tmdbIds': [9]}}, None)
         gaps = self.service._build_gap_entries({'name': 'Collection', 'parts': self.parts}, {9}, True)
         self.service._api_key = 'key'

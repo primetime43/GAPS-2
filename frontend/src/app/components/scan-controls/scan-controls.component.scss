@@ -23,8 +23,6 @@ legend { font-size: 14px; color: var(--dashboard-secondary, #c6ccd2); }
 .scan-help { margin: 8px 0; overflow-wrap: anywhere; }
 .current-title { overflow-wrap: anywhere; margin-bottom: 0; }
 .scan-error { color: #ffbc9a; margin-bottom: 8px; }
-.progress { height: 8px; background: var(--dashboard-border, #50555a); }
-.progress-bar { background-color: #00bc8c; }
 .results-link { color: #72e4c7; }
 
 :host { display: block; color: var(--dashboard-text, #edf0f2); }

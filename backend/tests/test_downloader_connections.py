@@ -4,6 +4,11 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.radarr import radarr_bp
 from app.blueprints.sonarr import sonarr_bp
 from app.services import config_store
@@ -111,6 +116,7 @@ class TvdbRedirectTests(unittest.TestCase):
         )
         response.json.assert_not_called()
 
+    @expected_logs('app.services.tvdb_service', 'TheTVDB returned an unexpected redirect (HTTP 307).')
     def test_metadata_request_rejects_redirect_and_keeps_401_retry(self):
         self.service._session.get.side_effect = [Mock(status_code=307), Mock(status_code=401), Mock(status_code=200)]
         self.assertIsNone(self.service._request('/series/1/extended'))

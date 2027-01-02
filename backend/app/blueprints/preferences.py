@@ -16,6 +16,7 @@ DEFAULTS = {
     # Provider used by Find Missing TV Shows. TVDB uses official franchise
     # lists; TMDB uses its localized TV recommendations feed.
     'tvMetadataProvider': 'tvdb',
+    'orphanCleanup': 'manual',
     'posterPrefetch': False,
     'imageCacheEnabled': False,
     'mediaServerTimeout': 30,
@@ -71,6 +72,8 @@ def save_preferences():
         return jsonify({'error': 'Unsupported language. Choose English or French.'}), 400
     if 'tvMetadataProvider' in data and data['tvMetadataProvider'] not in ('tvdb', 'tmdb'):
         return jsonify({'error': 'Unsupported TV metadata provider.'}), 400
+    if data.get('orphanCleanup', 'manual') not in ('manual', 'automatic'):
+        return jsonify(error='Invalid exclusion cleanup mode.'), 400
     # Only save known keys
     saved = _saved_preferences()
     for key in DEFAULTS:

@@ -108,6 +108,7 @@ describe('HeaderComponent', () => {
   it('marks Missing active when viewing TV episodes', async () => {
     await TestBed.inject(Router).navigateByUrl('/tv-completeness');
     fixture.detectChanges();
-    expect(menu.querySelector('a.active')?.getAttribute('href')).toBe('/recommended');
+    expect(menu.querySelector('a.active')?.getAttribute('href')).toBe('/tv-completeness');
+    sessionStorage.removeItem('gaps-last-missing');
   });
 });

@@ -10,6 +10,7 @@ import { RecommendationService } from '../../services/recommendation.service';
 import { TvdbService } from '../../services/tvdb.service';
 import { ScanStatus } from '../../models/scan-status.model';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { ScanProgressBarComponent } from '../scan-progress-bar/scan-progress-bar.component';
 
 type MediaType = 'movie' | 'tv';
 interface ScanState {
@@ -29,7 +30,7 @@ interface ScanState {
 @Component({
   selector: 'app-scan-controls',
   standalone: true,
-  imports: [CommonModule, RouterModule, TranslatePipe],
+  imports: [CommonModule, RouterModule, TranslatePipe, ScanProgressBarComponent],
   templateUrl: './scan-controls.component.html',
   styleUrls: ['./scan-controls.component.scss'],
 })
@@ -183,11 +184,6 @@ export class ScanControlsComponent implements OnInit {
         scan.error = 'scanControls.cancelFailed';
       },
     });
-  }
-
-  percent(scan: ScanState): number {
-    const p = scan.progress;
-    return p?.total ? Math.min(100, Math.max(0, Math.round(p.processed / p.total * 100))) : 0;
   }
 
   phase(scan: ScanState): string {

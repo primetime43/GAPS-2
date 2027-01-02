@@ -32,6 +32,7 @@
     </div>
   </div>
 
+  @if (refreshing) { <app-result-loading [overResults]="true" /> }
   <div *ngIf="loading" class="text-center py-4">
     <div class="spinner"></div>
     <p class="text-muted mt-2 mb-0">{{ 'scanHistory.loadingScanHistory' | translate }}</p>
@@ -59,7 +60,7 @@
       </thead>
       <tbody>
         <tr
-          *ngFor="let entry of entries | slice:(page - 1) * pageSize:page * pageSize"
+          *ngFor="let entry of entries"
           [class.row-error]="entry.status === 'error'"
           [class.row-skipped]="entry.status === 'skipped'"
           [class.clickable]="canOpen(entry)"
@@ -108,6 +109,6 @@
       </tbody>
     </table>
   </div>
-  <app-result-pagination [total]="entries.length" [pageSize]="pageSize" [page]="page"
-    (pageChange)="page = $event"></app-result-pagination>
+  <app-result-pagination [total]="total" [pageSize]="pageSize" [page]="page"
+    (pageChange)="load($event)"></app-result-pagination>
 </div>

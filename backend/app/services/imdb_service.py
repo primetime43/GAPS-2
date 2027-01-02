@@ -33,7 +33,7 @@ class ImdbService:
 
     def __init__(self, default_dataset_url: str):
         self._default_url = (default_dataset_url or '').strip()
-        self._db_path = os.path.join(config_store.data_dir(), DB_FILE)
+        self._db_path = config_store.cache_path(DB_FILE)
         self._lock = threading.Lock()  # guards build state below
         self._building = False
         self._last_error: str | None = None
@@ -108,7 +108,7 @@ class ImdbService:
                 return False
             self._building = True
             self._last_error = None
-        threading.Thread(target=self._build_safe, daemon=True).start()
+        threading.Thread(target=self._build_safe, name='gaps-imdb', daemon=True).start()
         return True
 
     def _build_safe(self) -> None:

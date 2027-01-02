@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { SettingsLoad } from '../settings-load.component';
 import { TvdbService, TvdbConfig } from '../../../services/tvdb.service';
 
 @Component({
@@ -35,8 +36,14 @@ export class TvdbSettingsComponent implements OnInit {
     this.showPin = !this.showPin;
   }
 
+  readonly initial = new SettingsLoad();
+
   ngOnInit(): void {
-    this.tvdb.getConfig().subscribe({
+    this.loadSettings();
+  }
+
+  loadSettings(): void {
+    this.initial.read(this.tvdb.getConfig()).subscribe({
       next: (cfg) => (this.config = cfg),
       error: () => {},
     });

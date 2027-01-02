@@ -1,4 +1,7 @@
-<div class="plex-settings">
+@if (!initial.ready) {
+  <app-settings-load [failed]="initial.failed" (retry)="loadActiveServer()" />
+}
+<div class="plex-settings" *ngIf="initial.ready">
 
   <ng-template #availableLibraries>
     <section class="library-preview mb-3" *ngIf="librariesLoaded" [attr.aria-label]="'plex.availableLibraries' | translate">

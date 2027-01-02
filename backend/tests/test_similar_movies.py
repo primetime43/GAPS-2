@@ -4,6 +4,11 @@ from unittest.mock import Mock
 from flask import Flask
 from requests.exceptions import Timeout
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.recommendations import recommendations_bp
 from app.services.tmdb_service import TmdbService
 
@@ -92,6 +97,11 @@ class SimilarMoviesTests(unittest.TestCase):
         for call in self.service._session.get.call_args_list:
             self.assertEqual(call.args[0], 'https://api.themoviedb.org/3/tv/100/recommendations')
 
+    @expected_logs(
+        'app.services.tmdb_service',
+        'TMDB recommendations lookup failed for 100 (Timeout)',
+        'TMDB recommendations lookup failed for 100 (ValueError)',
+    )
     def test_later_page_failures_discard_partial_results_for_movies_and_tv(self):
         for lookup in (self.service.find_similar_movies, self.service.find_similar_shows):
             for failed_page in (2, 3):

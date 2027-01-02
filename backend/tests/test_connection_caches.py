@@ -1,3 +1,4 @@
+from xml.etree import ElementTree as ET
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -62,10 +63,11 @@ class ConnectionCacheTests(unittest.TestCase):
                         item = SimpleNamespace(title=name, year=2020, thumb=None, ratingKey=item_id,
                                                guids=[SimpleNamespace(id=f'tmdb://{item_id}'),
                                                       SimpleNamespace(id=f'tvdb://{item_id}')])
-                        return Mock(search=Mock(return_value=[item]))
+                        return Mock(search=Mock(return_value=[item]), findItems=Mock(return_value=[item]))
 
                     server = Mock()
                     server.library.section.side_effect = section
+                    server.query.return_value = ET.fromstring('<MediaContainer totalSize="1"><Video/></MediaContainer>')
                     with patch.object(service, '_get_server', return_value=server), ThreadPoolExecutor(2) as pool:
                         first = pool.submit(load_scan_library_cache, app, 'plex', ['A', 'B'], media_type)
                         try:

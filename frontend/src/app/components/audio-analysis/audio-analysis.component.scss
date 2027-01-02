@@ -18,7 +18,6 @@
 .audio-section-heading,
 .audio-tags,
 .audio-profile-bar,
-.audio-profile-actions,
 .audio-results-toolbar,
 .audio-toolbar-actions {
   display: flex;
@@ -34,18 +33,19 @@
 
 .profile-picker {
   flex: 1 1 16rem;
-  max-width: 24rem;
+  max-width: 22.5rem;
   min-width: 0;
 
-  select { text-overflow: ellipsis; }
+  label { color: #ced1d4; margin-bottom: .3125rem; }
+  select { text-overflow: ellipsis; min-height: 2.5rem; padding-block: .375rem; }
 }
 
 .audio-profile-bar {
   justify-content: space-between;
   align-items: flex-end;
+  gap: 1rem;
 }
 
-.audio-profile-actions,
 .audio-toolbar-actions {
   gap: .5rem;
 }
@@ -75,9 +75,10 @@
   max-width: 100%;
 }
 
-.audio-scan-progress {
-  flex: 1 1 15rem;
-  min-width: 0;
+@media (max-width: 767px) {
+  .profile-picker { flex: 1 1 100%; max-width: none; }
+  .profile-picker select { min-height: 44px; }
+  .audio-profile-actions { width: 100%; }
 }
 
 .audio-result-summary {
@@ -274,6 +275,15 @@
     border-radius: 5px;
     box-shadow: 0 2px 5px rgb(0 0 0 / 35%);
   }
+}
+
+// Keep a real intersection target at the end of long collections. Keyboard
+// focus reveals the existing fallback button without clipping the observer.
+app-card-loader.audio-more:not(:focus-within) {
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  margin: 0 !important;
 }
 
 .audio-group-card:not(.audio-group-expanded) .audio-group-toggle {

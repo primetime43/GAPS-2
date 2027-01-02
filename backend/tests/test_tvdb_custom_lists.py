@@ -20,6 +20,7 @@ class TvdbCustomListsTests(unittest.TestCase):
                 patch('app.services.scan_progress.config_store.get', return_value=None):
             self.service = TvdbService('https://api4.thetvdb.com/v4')
         self.addCleanup(self.service._session.close)
+        self.addCleanup(self.service._disk.close)
         self.service._request = Mock()
         self.custom = {'id': 17543, 'name': 'Digimon', 'score': 100, 'isOfficial': False}
         self.service._series_cache = {
@@ -110,6 +111,7 @@ class TvdbCustomListsTests(unittest.TestCase):
                 patch('app.services.scan_progress.config_store.get', return_value=None):
             reloaded = TvdbService('https://api4.thetvdb.com/v4')
         self.addCleanup(reloaded._session.close)
+        self.addCleanup(reloaded._disk.close)
         self.assertEqual(reloaded._series_cache[72241]['lists'][0]['score'], 25)
 
     def test_mixed_list_includes_only_unique_tv_series(self):

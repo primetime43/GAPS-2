@@ -9,6 +9,7 @@ import { FormsModule } from '@angular/forms';
 import { AppRoutingModule } from './app-routing.module';
 import { AppComponent } from './app.component';
 import { ScanControlsComponent } from './components/scan-controls/scan-controls.component';
+import { ScanActionComponent, ScanPanelComponent } from './components/scan-panel/scan-panel.component';
 
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { RouteReuseStrategy } from '@angular/router';
@@ -18,6 +19,8 @@ import { RecommendedComponent } from './components/recommended/recommended.compo
 import { MissingTabsComponent } from './components/missing-tabs/missing-tabs.component';
 import { CardLoaderComponent } from './components/result-pagination/card-loader.component';
 import { ResultPaginationComponent } from './components/result-pagination/result-pagination.component';
+import { SettingsLoadComponent } from './components/settings/settings-load.component';
+import { ResultLoadingComponent } from './components/result-pagination/result-loading.component';
 import { ActorsComponent } from './components/actors/actors.component';
 import { SimilarComponent } from './components/similar/similar.component';
 import { IndexComponent } from './index/index.component';
@@ -66,7 +69,8 @@ import { EpisodeRunSummaryComponent } from './components/schedule-history/episod
         UpdateSettingsComponent
     ],
     bootstrap: [AppComponent], imports: [ConfirmModalComponent, ScheduleHistoryComponent, EpisodeRunSummaryComponent, DiscoveryHeaderComponent, MissingTabsComponent,
-        ResultPaginationComponent, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
+        SettingsLoadComponent, ScanActionComponent, ScanPanelComponent,
+        ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, BrowserModule, ScanControlsComponent, TranslatePipe,
         AppRoutingModule,
         ReactiveFormsModule,
         FormsModule], providers: [

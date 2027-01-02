@@ -1,17 +1,24 @@
+import tempfile
 from copy import deepcopy
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
 
 from flask import Flask
+
+if __package__:
+    from .expected_logs import expected_storage
+else:
+    from expected_logs import expected_storage
 
 from app.models.media_connection import ItemServerConnection
 
 from app.blueprints.audio_analysis import audio_analysis_bp
 from app.services.audio_analysis import PROFILES_KEY, AudioAnalysisService, classify, classify_versions, language_code, result_key
-from app.services.audio_inventory import AUDIO_ITEM_LIMIT, ItemAudioInventory, plex_items
+from app.services.audio_inventory import AudioInventoryError, ItemAudioInventory, plex_items
 from app.services.schedule_service import ScheduleService
 
 
@@ -69,16 +76,20 @@ class AudioInventoryTests(TestCase):
             ])],
         )
         section = Mock()
-        section.search.return_value = [movie]
-        section.collections.return_value = [SimpleNamespace(title='Saga', thumb='/saga')]
+        section._buildSearchKey.side_effect = lambda libtype: libtype
+        section.findItems.side_effect = [[movie], [SimpleNamespace(ratingKey=10, title='Saga', thumb='/saga')]]
+        query = Mock(return_value=ET.fromstring('<MediaContainer size="1" totalSize="1"><Video/></MediaContainer>'))
         plex = Mock()
         plex.get_active_server.return_value = ACTIVE
         plex._get_server.return_value = SimpleNamespace(
-            _token='not-in-urls', _baseurl='http://example.test', machineIdentifier='plex-server',
+            query=query, _token='not-in-urls', _baseurl='http://example.test', machineIdentifier='plex-server',
             library=SimpleNamespace(section=lambda _: section),
         )
         [row] = list(plex_items(plex, 'Movies', 'movie'))
-        section.search.assert_called_once_with(libtype='movie', maxresults=AUDIO_ITEM_LIMIT + 1)
+        self.assertEqual([call.args[0] for call in query.call_args_list], ['movie', 'collection'])
+        self.assertEqual(query.call_args_list[0].kwargs['headers'],
+                         {'X-Plex-Container-Start': '0', 'X-Plex-Container-Size': '500'})
+        section.search.assert_not_called()
         self.assertEqual(row['versions'], [{'height': 1080, 'streams': ['fre']}, {'height': 720, 'streams': ['eng']}])
         [collection] = row['collections']
         self.assertEqual((collection['id'], collection['name']), ('saga', 'Saga'))
@@ -86,6 +97,19 @@ class AudioInventoryTests(TestCase):
         self.assertEqual(row['webUrl'],
                          'https://app.plex.tv/desktop/#!/server/plex-server/details?key=%2Flibrary%2Fmetadata%2F12')
         self.assertNotIn('not-in-urls', row['posterUrl'])
+
+    def test_plex_rejects_malformed_or_partial_inventory(self):
+        section = Mock()
+        section.findItems.side_effect = lambda data, **kw: list(data)
+        plex = Mock()
+        plex.get_active_server.return_value = ACTIVE
+        server = plex._get_server.return_value
+        server.library.section.return_value = section
+        for xml in ('<Error/>', '<MediaContainer offset="1"/>', '<MediaContainer size="1"/>',
+                    '<MediaContainer totalSize="1"/>', '<MediaContainer totalSize="bad"/>'):
+            with self.subTest(xml=xml), self.assertRaises(AudioInventoryError):
+                server.query.return_value = ET.fromstring(xml)
+                list(plex_items(plex, 'Movies', 'movie'))
 
     def test_emby_and_jellyfin_use_audio_streams_and_ignore_virtual_items(self):
         for source in ('emby', 'jellyfin'):
@@ -101,11 +125,16 @@ class AudioInventoryTests(TestCase):
                                {'Type': 'Video', 'Height': 720},
                                {'Type': 'Audio', 'Language': 'fra'}, {'Type': 'Subtitle', 'Language': 'en'},
                            ]}, {'Id': 'another-source', 'MediaStreams': []}]}
-                provider._fetch_all_items.side_effect = [
-                    ([episode, {'Id': 'not-owned', 'LocationType': 'Virtual'}], None),
-                    ([{'Id': 'show', 'ProductionYear': 2012, 'ImageTags': {'Primary': 'tag'}}], None),
-                ]
-                [row] = list(ItemAudioInventory(source, provider, False).library_items('TV', 'tv'))
+                def response(items):
+                    return SimpleNamespace(status_code=200, json=lambda: dict(Items=items, TotalRecordCount=len(items)))
+
+                with patch('requests.get', side_effect=[
+                    response([{'Id': 'show', 'ProductionYear': 2012, 'ImageTags': {'Primary': 'tag'}}]),
+                    response([episode, {'Id': 'not-owned', 'LocationType': 'Virtual'}]),
+                ]) as get:
+                    [(rows, total)] = ItemAudioInventory(source, provider).episode_pages('TV', 500, lambda: None)
+                    [row] = rows
+                    self.assertEqual(total, 2)
                 self.assertEqual(row['versions'], [{'height': 720, 'streams': ['fra']}, {'height': None, 'streams': []}])
                 self.assertEqual((row['seriesId'], row['season'], row['episode'], row['year']), ('show', 2, 1, 2012))
                 self.assertIn(f'source={source}', row['posterUrl'])
@@ -113,28 +142,14 @@ class AudioInventoryTests(TestCase):
                 for field, item_id in [('webUrl', 'ep'), ('seriesWebUrl', 'show'), ('seasonWebUrl', 'season')]:
                     self.assertEqual(row[field],
                                      f'http://example.test/media/web/index.html#{route}?id={item_id}&serverId=local-server')
-                query = provider._fetch_all_items.call_args_list[0].args[1]
+                query = get.call_args.kwargs['params']
                 self.assertEqual(query['ExcludeLocationTypes'], 'Virtual')
-
-    def test_collection_memberships_are_loaded_from_owned_movies(self):
-        service = Mock(_user_id=None, _api_key='not-in-urls')
-        service.connection_snapshot.return_value = ItemServerConnection('http://example.test', 'fixture-key')
-        service.fetch_libraries.return_value = (ACTIVE['libraries'], None)
-        service._fetch_all_items.side_effect = [
-            ([{'Id': 'set', 'Name': 'Saga', 'ImageTags': {'Primary': 'cover'}}], None),
-            ([{'Id': 'movie-1'}, {'Id': 'other'}], None),
-        ]
-        inventory = ItemAudioInventory('emby', service, True)
-        inventory.load_collections({'movie-1'})
-        self.assertEqual(list(inventory.collections), ['movie-1'])
-        [collection] = inventory.collections['movie-1']
-        self.assertEqual((collection['id'], collection['name']), ('set', 'Saga'))
-        self.assertIn('itemId=set&tag=cover', collection['posterUrl'])
-        self.assertEqual(service._fetch_all_items.call_args.args[1]['ParentId'], 'set')
 
 
 class AudioProfileTests(TestCase):
     def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch('app.services.config_store.data_dir', return_value=folder))
         self.store = {}
         get = patch('app.services.audio_analysis.config_store.get',
                     side_effect=lambda key, default=None: deepcopy(self.store.get(key, default)))
@@ -199,9 +214,14 @@ class AudioProfileTests(TestCase):
         self.assertEqual(original['settings']['preferred'], 'fr')
         self.assertEqual(original['rows'][0]['status'], 'compliant')
         self.assertEqual(self.client.put(first_url, json=CONFIG | {'preferred': 'de'}).status_code, 200)
-        inventory.side_effect = OSError()
-        self.service.start('plex', ACTIVE, first['id'], scheduled=True)
+        inventory.side_effect = OSError('private.invalid/?X-Plex-Token=secret')
+        with self.assertLogs('app.services.storage_errors') as logs:
+            self.service.start('plex', ACTIVE, first['id'], scheduled=True)
         failed = self.client.get(first_url).json
+        self.assertEqual(failed['errorKey'], 'audio.error.plex')
+        self.assertEqual(failed['lastRun']['errorKey'], 'audio.error.plex')
+        self.assertIn('operation=audio.inventory category=plex', str(logs.output))
+        self.assertNotIn('private.invalid', str(logs.output) + str(failed))
         self.assertTrue(failed['error'])
         self.assertEqual(failed['result'], original)
         self.assertEqual(failed['profile']['preferred'], 'de')
@@ -214,6 +234,48 @@ class AudioProfileTests(TestCase):
         self.assertEqual(self.client.put(f'{first_url}/exclusions', json={
             'key': 'item/1', 'excluded': False,
         }).json, {})
+
+    @expected_storage('audio.inventory', 'plex')
+    def test_plex_short_pages_optional_artwork_and_failed_refresh(self):
+        profile = self.create()
+        url = f"{self.path}/{profile['id']}"
+        server = self.app.plex_service._get_server.return_value
+        server._token, server.machineIdentifier = 'fixture', 'local'
+        section = server.library.section.return_value
+        section._buildSearchKey.side_effect = lambda libtype: libtype
+
+        def parse(data, initpath):
+            return [SimpleNamespace(ratingKey=item.get('id'), title='Test', thumb=None,
+                                    collections=[SimpleNamespace(tag='Saga')], media=[],
+                                    isPartialObject=lambda: False) for item in data]
+
+        starts = []
+
+        def fetch(key, headers):
+            if key == 'collection':
+                return ET.fromstring('<MediaContainer totalSize="1"/>')
+            start = int(headers['X-Plex-Container-Start'])
+            starts.append(start)
+            return ET.fromstring(f'<MediaContainer totalSize="2" offset="{start}"><Video id="{start+1}"/></MediaContainer>')
+
+        section.findItems.side_effect = parse
+        server.query.side_effect = fetch
+        self.service.start('plex', ACTIVE, profile['id'], scheduled=True)
+        previous = self.client.get(url).json['result']
+        self.assertEqual(starts, [0, 1])
+        self.assertEqual([row['id'] for row in previous['rows']], ['1', '2'])
+        self.assertEqual(previous['rows'][0]['collections'], [dict(id='saga', name='Saga')])
+        self.assertEqual(self.client.put(url + '/exclusions', json=dict(key='collection/saga', excluded=True)).json,
+                         {'collection/saga': 'Saga'})
+        for page in ('<MediaContainer totalSize="2"/>',
+                     '<MediaContainer totalSize="2"><Video id="1"/></MediaContainer>'):
+            with self.subTest(page=page):
+                server.query.side_effect = [fetch('movie', {'X-Plex-Container-Start': '0'}),
+                                            ET.fromstring('<MediaContainer totalSize="0"/>'), ET.fromstring(page)]
+                self.service.start('plex', ACTIVE, profile['id'], scheduled=True)
+                failed = self.client.get(url).json
+                self.assertEqual(failed['lastRun']['status'], 'failed')
+                self.assertEqual(failed['result'], previous)
 
     def test_independent_schedules_restore_and_are_removed_with_profiles(self):
         schedule = {'preset': 'weekly', 'day': 'thu', 'hour': 5, 'minute': 30, 'zone': 'UTC'}
@@ -331,6 +393,9 @@ class AudioProfileTests(TestCase):
             self.assertTrue(started.wait(1))
             self.assertEqual(self.client.post(f'{second_url}/scan').status_code, 202)
             self.assertEqual(self.client.get(second_url).json['progress']['phase'], 'queued')
+            monitored = self.client.get(second_url, query_string={'paged': 'true', 'monitor': 'true'}).json
+            self.assertEqual(monitored['progress']['trigger'], 'manual')
+            self.assertIsNone(monitored['result'])
             self.assertEqual(self.client.delete(f'{second_url}/scan').status_code, 202)
             self.assertEqual(self.client.get(second_url).json['lastRun']['status'], 'cancelled')
         finally:
@@ -363,7 +428,7 @@ class AudioProfileTests(TestCase):
         original = self.client.get(url).json['result']
         reached, proceed = Event(), Event()
 
-        def blocked(*args, report_total):
+        def blocked(*args, report_total, check):
             report_total(2)
             yield deepcopy(row)
             reached.set()

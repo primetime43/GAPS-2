@@ -8,6 +8,7 @@ import { TranslatePipe } from '../pipes/translate.pipe';
 import { EpisodeRunSummaryComponent } from '../components/schedule-history/episode-run-summary.component';
 
 describe('IndexComponent', () => {
+  const currentYear = new Date().getFullYear();
   let component: IndexComponent;
   let fixture: ComponentFixture<IndexComponent>;
   let httpMock: HttpTestingController;
@@ -184,8 +185,8 @@ describe('IndexComponent', () => {
   }
 
   it('shows independent schedules and converts offset timestamps to browser local time', () => {
-    const movieTime = new Date(2026, 9, 1, 4).toISOString();
-    const tvTime = new Date(2026, 9, 2, 18, 30).toISOString();
+    const movieTime = new Date(currentYear, 9, 1, 4).toISOString();
+    const tvTime = new Date(currentYear, 9, 2, 18, 30).toISOString();
     flushInitRequests({ schedule: {
       movie: { enabled: true, preset: 'monthly', next_run: movieTime.replace('T', ' '), libraries: ['Films'] },
       tv: { enabled: true, preset: 'weekly', next_run: tvTime, libraries: ['Shows'] },
@@ -206,13 +207,13 @@ describe('IndexComponent', () => {
   });
 
   it('matches the latest scheduled run to each media type, independent of history order', () => {
-    const movie = scheduledRun('movie', new Date(2026, 8, 1, 4).toISOString(), 334);
-    const tv = scheduledRun('tv', new Date(2026, 8, 2, 5).toISOString(), 188);
+    const movie = scheduledRun('movie', new Date(currentYear, 8, 1, 4).toISOString(), 334);
+    const tv = scheduledRun('tv', new Date(currentYear, 8, 2, 5).toISOString(), 188);
     flushInitRequests({ schedule: {
       movie: { enabled: true, preset: 'monthly', next_run: null },
       tv: { enabled: true, preset: 'weekly', next_run: null },
       last_run: tv,
-      run_history: [scheduledRun('movie', '2026-08-01T00:00:00Z', 1), tv, movie],
+      run_history: [scheduledRun('movie', new Date(currentYear, 7, 1).toISOString(), 1), tv, movie],
     } });
     fixture.detectChanges();
     const rows = fixture.nativeElement.querySelectorAll('.schedule-row');
@@ -287,7 +288,7 @@ describe('IndexComponent', () => {
     flushInitRequests();
     component.refreshScanSummaries();
     httpMock.expectOne(`${environment.apiUrl}/schedule`).flush({
-      movie: { enabled: true, preset: 'daily', next_run: new Date(2026, 9, 2, 4).toISOString() },
+      movie: { enabled: true, preset: 'daily', next_run: new Date(currentYear, 9, 2, 4).toISOString() },
       tv: { enabled: false },
     });
     httpMock.expectOne(`${environment.apiUrl}/scan-history?limit=3`).flush({ lastMovie: null, lastTv: null });
@@ -297,7 +298,7 @@ describe('IndexComponent', () => {
 
   function activity(overrides: any = {}) {
     return {
-      id: 'scan-1', timestamp: new Date(2026, 8, 24, 4).toISOString(), mediaType: 'movie',
+      id: 'scan-1', timestamp: new Date(currentYear, 8, 24, 4).toISOString(), mediaType: 'movie',
       libraries: ['Films'], totalOwned: 500, missing: 42, status: 'success', trigger: 'manual', message: '',
       ...overrides,
     };
@@ -384,7 +385,7 @@ describe('IndexComponent', () => {
     expect(fixture.nativeElement.querySelector('.activity-count').textContent).toContain('12 missing');
   });
   it('uses the same local date format, including the year for older schedule and activity entries', () => {
-    const year = new Date().getFullYear() - 1;
+    const year = currentYear - 1;
     const timestamp = new Date(year, 8, 24, 4).toISOString();
     flushInitRequests({
       schedule: { movie: { enabled: false }, tv: { enabled: false }, run_history: [scheduledRun('movie', timestamp, 42)] },

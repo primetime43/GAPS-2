@@ -1,14 +1,22 @@
 import logging
 from flask import Blueprint, jsonify, request, current_app
-from app.services import config_store
+from app.services import config_store, movie_pages
 from app.services.media_servers import collect_tv_inventory, media_service_for, load_library_cache, load_scan_library_cache
 from app.blueprints import ignored_helpers
+from app.blueprints.scan_response import scan_response
 
 logger = logging.getLogger(__name__)
 
 tvdb_bp = Blueprint('tvdb', __name__)
 
 _MASK = '••••••'
+
+
+def _show_response(provider, gaps, **choices):
+    result = dict(gaps=gaps or [], **choices)
+    if request.args.get('paged') == 'true':
+        result = movie_pages.open_results(result, single=True, series=provider)
+    return jsonify(result)
 
 
 def _get_service(source: str):
@@ -135,7 +143,7 @@ def get_gaps_for_show():
             gap['recommendationSource'] = source_name
             gap['franchiseName'] = ''
             gap['libraries'] = source_libraries
-        return jsonify(gaps=gaps or [], hasOfficialList=True, customLists=[])
+        return _show_response('tmdb', gaps, hasOfficialList=True, customLists=[])
 
     choices, error = current_app.tvdb_service.get_lists_for_show(series_id)
     if error:
@@ -159,7 +167,7 @@ def get_gaps_for_show():
     source_libraries = [name for name in names if series_id in cache.get(name, {}).get('tvdbIds', [])]
     for gap in gaps:
         gap['libraries'] = source_libraries
-    return jsonify(gaps=gaps, **choices)
+    return _show_response('tvdb', gaps, **choices)
 
 
 @tvdb_bp.route('/scan', methods=['POST'])
@@ -226,7 +234,9 @@ def scan_progress():
     if request.args.get('summary') == 'true':
         progress = {key: value for key, value in progress.items() if key != 'gaps'}
         progress['provider'] = provider
-    return jsonify(progress)
+    elif request.args.get('paged') == 'true' and progress.get('status') == 'done':
+        progress = movie_pages.open_results(progress, series=provider)
+    return scan_response(progress)
 
 
 @tvdb_bp.route('/scan/cancel', methods=['POST'])

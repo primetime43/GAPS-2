@@ -1,7 +1,7 @@
 import { ExportService } from '../../services/export.service';
 import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ActiveServerService } from '../../services/active-server.service';
 import { CompletenessStatus, TvCompletenessService } from '../../services/tv-completeness.service';
 import { TvCompletenessComponent } from './tv-completeness.component';
@@ -39,7 +39,7 @@ describe('TV completeness', () => {
 
   beforeEach(() => {
     localStorage.removeItem(includeSpecialsKey);
-    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'scan', 'setExclusion']);
+    service = jasmine.createSpyObj('TvCompletenessService', ['status', 'summary', 'scan', 'cancel', 'setExclusion', 'details', 'seasonBatch']);
     service.status.and.returnValue(of(status));
     TestBed.configureTestingModule({
       imports: [TvCompletenessComponent],
@@ -51,6 +51,232 @@ describe('TV completeness', () => {
         }) } },
       ],
     });
+  });
+
+  it('stops only the observed run, waits for confirmation and reloads without starting', fakeAsync(() => {
+    const active = { ...status, runId: 'live', scanning: true, manual: true, result: null };
+    service.status.and.returnValues(of(active), of({ ...active, cancelling: true }),
+      of({ ...status, cancelledRunId: 'live' }), of(status));
+    service.cancel.and.returnValue(of({ cancelled: true }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.stopScan();
+    fixture.componentInstance.stopScan();
+    expect(service.cancel).toHaveBeenCalledOnceWith('jellyfin', 'live');
+    tick(2000);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.refresh')).toBeNull();
+    tick(2000);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Scan stopped');
+    fixture.nativeElement.querySelector('.refresh').click();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(4);
+    expect(service.scan).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('follows the active libraries and never retries a stale stop on the next run', fakeAsync(() => {
+    const active = { ...status, runId: 'old', scanning: true, manual: true, result: null };
+    service.status.and.returnValues(of({ ...active, activeLibraries: ['TV'] }),
+      of({ ...active, runId: 'next', activeLibraries: ['Archive'] }), of(status));
+    service.cancel.and.returnValue(throwError(() => ({ status: 409 })));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const tv = fixture.nativeElement.querySelector('#episode-scan-lib-TV');
+    expect(tv.checked).toBeTrue();
+    fixture.componentInstance.stopScan();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeTrue();
+    tick(2000);
+    fixture.detectChanges();
+    expect(tv.checked).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.btn-outline-danger').disabled).toBeFalse();
+    tick(2000);
+    expect(service.cancel).toHaveBeenCalledOnceWith('jellyfin', 'old');
+    expect(fixture.componentInstance.scanning).toBeFalse();
+    fixture.destroy();
+  }));
+
+  it('keeps the existing page on return unless a new scan is available', fakeAsync(() => {
+    service.summary.and.returnValues(of({ scanning: false, completedAt: status.result!.completedAt }),
+      of({ scanning: false, completedAt: 'new' }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.checkForUpdates();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(1);
+    fixture.componentInstance.checkForUpdates();
+    tick();
+    expect(service.status).toHaveBeenCalledTimes(2);
+    expect(service.scan).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('allows another stop after a network error without losing progress', fakeAsync(() => {
+    service.status.and.returnValue(of({ ...status, scanning: true, runId: 'one' }));
+    service.cancel.and.returnValue(throwError(() => ({ status: 503 })));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.stopScan();
+    expect(fixture.componentInstance.error).toContain('Could not cancel');
+    tick(2000);
+    expect(fixture.componentInstance.scanning).toBeTrue();
+    fixture.componentInstance.stopScan();
+    expect(service.cancel).toHaveBeenCalledTimes(2);
+    fixture.destroy();
+  }));
+
+  it('batches expansion and cancels outstanding batches when collapsed', () => {
+    const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
+    component.server = { source: 'jellyfin', server: 'Test' } as any;
+    const rows = Array.from({ length: 50 }, (_, i) => ({
+      ...status.result!.shows[0], position: i + 1, tmdbId: i + 1, seasons: [],
+    }));
+    const first = new Subject<any>();
+    service.seasonBatch.and.returnValue(first);
+    component.togglePageShows(rows);
+    expect(service.seasonBatch.calls.count()).toBe(1);
+    expect(service.seasonBatch.calls.first().args[1]['details']).toBe('1,2,3,4,5,6,7,8,9,10');
+    component.togglePageShows(rows);
+    first.next({ details: { '1': status.result!.shows[0].seasons } });
+    first.complete();
+    expect(rows[0].seasons.length).toBe(0);
+    expect(service.seasonBatch.calls.count()).toBe(1);
+    const details = Object.fromEntries(rows.map(row => [row.position, status.result!.shows[0].seasons]));
+    service.seasonBatch.and.returnValue(of({ details }));
+    component.togglePageShows(rows);
+    expect(service.seasonBatch.calls.count()).toBe(6);
+    expect(rows[49].seasons.length).toBe(3);
+    expect(service.details).not.toHaveBeenCalled();
+  });
+
+  it('uses inline detail when expanding twice and keeps the top pager stationary', fakeAsync(() => {
+    const row = { ...status.result!.shows[0], position: 1 };
+    const window = {
+      snapshotId: 'generation', shows: [row], years: [2020], excludedYears: [],
+      exclusionCount: 0, exclusionLibraries: [], issueCount: 0,
+      counts: { missing: 1, owned: 1, all: 2 }, total: 70, page: 1,
+    };
+    service.status.and.returnValue(of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    const key = row.tmdbId + '/' + row.library;
+    for (let i = 0; i < 2; i++) {
+      component.toggleShow(key);
+      component.toggleSeason(key, row.seasons[2].number);
+      component.toggleShow(key);
+    }
+    expect(service.details).not.toHaveBeenCalled();
+    const scroll = spyOn(HTMLElement.prototype, 'scrollIntoView');
+    component.goToPage(2);
+    expect(scroll).not.toHaveBeenCalled();
+    component.sortColumn('name');
+    expect(component.options.descending).toBeFalse();
+    component.sortColumn('name');
+    expect(component.options.descending).toBeTrue();
+    fixture.destroy();
+  }));
+
+  it('reads a page and loads only expanded episode details', fakeAsync(() => {
+    const row = { ...status.result!.shows[0], position: 1, seasons: [] as any[] };
+    const window = {
+      snapshotId: 'generation', shows: [row], years: [2020], excludedYears: [],
+      exclusionCount: 0, exclusionLibraries: [], issueCount: 0,
+      counts: { missing: 90, owned: 100, all: 190 }, total: 70, page: 1,
+    };
+    service.status.and.returnValue(of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    expect(component.visibleCount).toBe(70);
+    expect(component.episodeCounts.missing).toBe(90);
+    expect(service.details).not.toHaveBeenCalled();
+    const season = status.result!.shows[0].seasons[2];
+    service.details.and.returnValues(
+      of({ seasons: [{ ...season, episodes: [], visible: 1, total: 2 }], episodes: [], details: [] }),
+      of({ seasons: [], episodes: [season.episodes[1]], details: [] }));
+    const key = row.tmdbId + '/' + row.library;
+    component.toggleShow(key);
+    expect(component.seasonRows(row)[0].count).toBe(1);
+    component.toggleSeason(key, season.number);
+    expect(row.seasons[0].episodes[0].name).toBe('Aired Episode');
+    component.toggleShow(key);
+    expect(row.seasons.length).toBe(0);
+    component.page = 2;
+    expect(service.status.calls.mostRecent().args[1]?.['page']).toBe(2);
+    fixture.destroy();
+  }));
+
+  it('keeps an expired page retry cancellable and clears a failed read after recovery', fakeAsync(() => {
+    const window = {
+      snapshotId: 'old', shows: [], years: [], excludedYears: [], exclusionCount: 0,
+      exclusionLibraries: [], issueCount: 0, counts: { missing: 0, owned: 0, all: 0 }, total: 0, page: 1,
+    };
+    const retry = new Subject<CompletenessStatus>();
+    service.status.and.returnValues(of({ ...status, window }), throwError(() => ({ status: 409 })),
+      retry, throwError(() => ({ status: 503 })), of({ ...status, window }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const c = fixture.componentInstance;
+    c.page = 2;
+    expect(retry.observed).toBeTrue();
+    c.loadMoreCards();
+    expect(service.status).toHaveBeenCalledTimes(3);
+    c.page = 1;
+    expect(retry.observed).toBeFalse();
+    expect(c.error).toBeTruthy();
+    c.page = 1;
+    expect(c.error).toBe('');
+    fixture.destroy();
+  }));
+
+  it('clamps the server page, retries an expired snapshot and discards a late filter', fakeAsync(() => {
+    const window = {
+      snapshotId: 'old', shows: [], years: [], excludedYears: [], exclusionCount: 0,
+      exclusionLibraries: [], issueCount: 0, counts: { missing: 0, owned: 0, all: 0 }, total: 0, page: 1,
+    };
+    const late = new Subject<CompletenessStatus>();
+    service.status.and.returnValues(of({ ...status, window }), late, throwError(() => ({ status: 409 })),
+      of({ ...status, window: { ...window, snapshotId: 'new' } }));
+    const fixture = TestBed.createComponent(TvCompletenessComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.query = 'first';
+    component.page = 1;
+    component.query = 'second';
+    component.page = 3;
+    late.next({ ...status, window });
+    expect(component.page).toBe(1);
+    expect(component.status?.window?.snapshotId).toBe('new');
+    expect(service.status.calls.mostRecent().args[1]?.['snapshotId']).toBeUndefined();
+    fixture.destroy();
+  }));
+
+  it('keeps both directions of each table sort free of lost or duplicate rows', () => {
+    const component = TestBed.createComponent(TvCompletenessComponent).componentInstance;
+    component.status = status;
+    for (const key of ['name', 'library', 'episodes', 'seasons'] as const) {
+      component.options.sort = key;
+      component.options.descending = false;
+      const ascending = component.visibleShows.map(show => show.name);
+      component.options.descending = true;
+      const descending = component.visibleShows.map(show => show.name);
+      expect(ascending.length).toBe(2);
+      expect([...descending].sort()).toEqual([...ascending].sort());
+      if (key === 'name') expect(descending).toEqual([...ascending].reverse());
+    }
   });
 
   it('sorts series globally and exports the filtered episodes even when collapsed', async () => {
@@ -491,7 +717,7 @@ describe('TV completeness', () => {
   }));
 
   it('polls a manual scan until the results are ready', fakeAsync(() => {
-    service.status.and.returnValues(of(status), of({ ...status, scanning: true }), of(status));
+    service.status.and.returnValues(of(status), of({ ...status, scanning: true, manual: true, result: null }), of(status));
     service.scan.and.returnValue(of({ scanning: true }));
     const fixture = TestBed.createComponent(TvCompletenessComponent);
     fixture.detectChanges();
@@ -500,8 +726,13 @@ describe('TV completeness', () => {
     tick();
     expect(service.scan).toHaveBeenCalledOnceWith('jellyfin', ['TV']);
     expect(fixture.componentInstance.scanning).toBeTrue();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.episode-results')).toBeNull();
+    expect(service.status.calls.mostRecent().args[1]?.['monitor']).toBeTrue();
     tick(2000);
     expect(fixture.componentInstance.scanning).toBeFalse();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.episode-results')).toBeTruthy();
   }));
 
   it('keeps the visible gaps if saving an exclusion fails', fakeAsync(() => {

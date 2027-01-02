@@ -1,3 +1,4 @@
+import { OrphanCleanupComponent } from '../orphan-cleanup/orphan-cleanup.component';
 import { confirmationMode } from '../../services/exclusion-confirmations';
 import { collectionName } from '../../i18n/collection-name';
 import { CommonModule } from '@angular/common';
@@ -5,7 +6,7 @@ import { Component, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timer } from 'rxjs';
+import { catchError, exhaustMap, forkJoin, of, Subscription, switchMap, timeout, timer } from 'rxjs';
 import { ConfirmModalComponent } from '../confirm-modal/confirm-modal.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ActiveServer, ActiveServerService } from '../../services/active-server.service';
@@ -19,17 +20,25 @@ import { ExportFormat, ExportRow, ExportService } from '../../services/export.se
 import { SortDirection } from '../../services/gap-view.service';
 import {
   AudioExclusion, AudioFilters, AudioGroup, AudioSort, audioExclusions, audioItemIdentity, audioResults,
-  DEFAULT_AUDIO_FILTERS, excludedAudio, itemKey, sortAudioGroups,
+  DEFAULT_AUDIO_FILTERS, excludedAudio, expandInlineEpisodes, itemKey, sortAudioGroups,
 } from './audio-results';
 import { AudioSettingHelpComponent } from './audio-setting-help.component';
 import { CardLoaderComponent, CARD_BATCH_SIZE } from '../result-pagination/card-loader.component';
+import { PageRead } from '../result-pagination/page-read-retry';
+import { ResultSearch } from '../result-pagination/result-search';
 import { ResultPaginationComponent } from '../result-pagination/result-pagination.component';
+import { ResultLoadingComponent } from '../result-pagination/result-loading.component';
+import { ScanActionComponent, ScanPanelComponent } from '../scan-panel/scan-panel.component';
 
+type AudioSeason = AudioGroup['seasons'][number];
+type AudioScopes = Record<string, { libraries: string[]; count: number }>;
 type AudioDisplay = 'cards' | 'table';
 
 @Component({
+  host: { '(input)': 'resultSearch.commit($event)', '(keydown.enter)': 'resultSearch.commit($event)' },
   selector: 'app-audio-analysis',
-  imports: [ CommonModule, FormsModule, RouterLink, ConfirmModalComponent, TranslatePipe, AudioSettingHelpComponent, ResultPaginationComponent, CardLoaderComponent],
+  imports: [CommonModule, FormsModule, RouterLink, OrphanCleanupComponent, ConfirmModalComponent, TranslatePipe,
+    AudioSettingHelpComponent, ResultPaginationComponent, ResultLoadingComponent, CardLoaderComponent, ScanActionComponent, ScanPanelComponent],
   templateUrl: './audio-analysis.component.html',
   styleUrl: './audio-analysis.component.scss',
 })
@@ -67,7 +76,7 @@ export class AudioAnalysisComponent {
   private newView() {
     return {
       filters: { ...DEFAULT_AUDIO_FILTERS }, sort: 'title' as AudioSort, direction: 'asc' as SortDirection,
-      page: 1, cardLimit: CARD_BATCH_SIZE, results: this.emptyResults(), open: new Set<string>(), seasons: new Set<string>(),
+      loadedGrouped: true, total: 0, unavailable: false, page: 1, cardLimit: CARD_BATCH_SIZE, results: this.emptyResults(), open: new Set<string>(), seasons: new Set<string>(),
       collapsed: new Set<string>(), complete: new Set<string>(),
     };
   }
@@ -87,14 +96,16 @@ export class AudioAnalysisComponent {
         ? 'audio.oneSeasonRule' : 'audio.seasonRules', { count: group.excludedSeasons }));
       return parts.join(' · ');
     }
-    return group.rows.length === group.count ? count(group.count)
-      : this.i18n.translate('audio.shownEpisodes', { shown: group.rows.length, total: group.count });
+    const shown = group.shown ?? group.rows.length;
+    return shown === group.count ? count(group.count)
+      : this.i18n.translate('audio.shownEpisodes', { shown, total: group.count });
   }
 
   get rangeLabel(): string {
-    if (this.results.groups.some(group => group.unavailable)) return 'pagination.range';
+    if (this.snapshotId ? this.view.unavailable : this.results.groups.some(group => group.unavailable)) return 'pagination.range';
     if (this.result?.settings.kind === 'tv') return this.grouped ? 'pagination.shows' : 'audio.episodeRange';
     if (!this.grouped) return 'audio.movieRange';
+    if (this.snapshotId) return this.totalGroups === this.results.collections ? 'audio.collectionRange' : 'audio.groupRange';
     return this.results.groups.every(group => group.exclusion.startsWith('collection/'))
       ? 'audio.collectionRange' : 'audio.groupRange';
   }
@@ -155,19 +166,28 @@ export class AudioAnalysisComponent {
   }
 
   rulesFor(item: AudioItem): AudioExclusion[] {
+    if (this.snapshotId) return (item as AudioItem & { rules?: AudioExclusion[] }).rules ?? [];
     return this.itemRules.get(audioItemIdentity(item)) ?? [];
   }
 
   requestCollection(key: string, title: string, exclude: boolean): void {
+    if (this.snapshotId) {
+      this.lookupScope(key, (libs, count) => this.confirmScope(key, title, exclude, libs, count));
+      return;
+    }
     const rows = this.result?.rows.filter(item => item.collections.some(c => 'collection/' + c.id === key)) ?? [];
     const sources = [...new Set(rows.map(item => item.library))];
+    this.confirmScope(key, title, exclude, sources, rows.length);
+  }
+
+  private confirmScope(key: string, title: string, exclude: boolean, sources: string[], size: number): void {
     if (confirmationMode('audioMovies') === 'off' && sources.length === 1) {
       this.applyExclusion(key, exclude);
       return;
     }
     const libraries = sources.sort().join(', ');
-    const count = this.i18n.translate(this.resultCountKey('movie', rows.length), { count: rows.length });
-    const scope = rows.length ? count + ' · ' + libraries : this.i18n.translate('audio.metadataUnavailable');
+    const count = this.i18n.translate(this.resultCountKey('movie', size), { count: size });
+    const scope = size ? count + ' · ' + libraries : this.i18n.translate('audio.metadataUnavailable');
     const message = this.i18n.translate(exclude ? 'audio.excludeScope' : 'audio.restoreScope',
       { name: title, scope, profile: this.selectedProfile?.name ?? '' });
     this.pendingCollection = { key, exclude, message };
@@ -190,6 +210,9 @@ export class AudioAnalysisComponent {
   resultLanguages: AudioLanguage[] = [];
   display: AudioDisplay = 'table';
   progress: AudioProgress | null = null;
+  protected get manualScan(): boolean {
+    return this.progress?.trigger === 'manual';
+  }
   lastRun: AudioRun | null = null;
   readonly pageSize = 50;
   loading = true;
@@ -199,7 +222,246 @@ export class AudioAnalysisComponent {
   editing = false;
   showFilters = false;
   error = '';
-  showExclusions = false;
+  private snapshotId?: string;
+  protected refreshingSnapshot = false;
+  private pageRequest?: Subscription;
+  private statusRequest?: Subscription;
+  private scopes: AudioScopes = {};
+  private childRequests = new Subscription();
+  readonly fetching = new Set<AudioGroup | AudioSeason>();
+  protected readonly detailReads = new WeakMap<AudioGroup | AudioSeason, PageRead>();
+  protected readonly nextPage = new PageRead();
+  protected readonly resultSearch = new ResultSearch();
+  protected pageFailed = false;
+  cleanup?: { total: number; version: string; automatic: boolean };
+  protected inFlight = false;
+  private firstPagePending = false;
+
+  protected get openingProfile(): boolean {
+    return this.loading || (this.firstPagePending && this.inFlight);
+  }
+
+  protected get replacingGroups(): boolean {
+    return !!this.snapshotId && this.view.loadedGrouped !== this.grouped;
+  }
+
+  cleanOrphans(version: string): void {
+    if (!this.server || !this.snapshotId || this.busy || this.inFlight) return;
+    this.beginSnapshotRefresh();
+    const id = this.id;
+    this.api.cleanOrphans(this.server.source, id, version, this.filters.query, this.snapshotId)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: () => {
+          if (id === this.id) this.fetchStatus(id);
+        },
+        error: () => {
+          if (id === this.id) this.fetchStatus(id, false, 'cleanup.changed');
+        },
+      });
+  }
+  private excluded = false;
+
+  get showExclusions() { return this.excluded; }
+  set showExclusions(value: boolean) {
+    if (value === this.excluded) return;
+    this.excluded = value;
+    if (this.snapshotId) this.loadPage();
+  }
+
+  get totalGroups() {
+    return this.snapshotId ? this.view.total : this.results.groups.length;
+  }
+
+  private query(page = 1) {
+    const inline = this.display === 'table';
+    const kind = this.result?.settings.kind;
+    return { inline, compact: inline && kind === 'tv', kind, filters: { ...this.filters }, page, display: this.display, excluded: this.showExclusions,
+      sort: this.sort, direction: this.sortDirection, snapshotId: this.snapshotId };
+  }
+
+  private cancelPage(): void {
+    this.pageRequest?.unsubscribe();
+    this.childRequests.unsubscribe();
+    this.childRequests = new Subscription();
+    this.fetching.clear();
+    this.inFlight = false;
+  }
+
+  // Exclusions change the page token. Accept view changes during the write
+  // and query only the latest view when the replacement token arrives.
+  private beginSnapshotRefresh(): void {
+    this.cancelPage();
+    this.statusRequest?.unsubscribe();
+    this.polling?.unsubscribe();
+    this.busy = true;
+    this.refreshingSnapshot = true;
+    this.inFlight = true;
+  }
+
+  private endSnapshotRefresh(): void {
+    if (!this.refreshingSnapshot) return;
+    this.refreshingSnapshot = false;
+    this.busy = false;
+    this.inFlight = false;
+  }
+
+  private pageError(error: { error?: { errorKey?: string } }, child?: AudioGroup | AudioSeason): void {
+    if (child) this.fetching.delete(child);
+    else this.inFlight = false;
+    if (error.error?.errorKey === 'audio.error.exclusionMissing') {
+      this.pendingCollection = null;
+      this.beginSnapshotRefresh();
+      this.fetchStatus(this.id);
+    } else {
+      if (!child) this.pageFailed = true;
+      this.error = error.error?.errorKey || 'audio.error.request';
+    }
+  }
+
+  protected loadPage(append = false, typing = false): void {
+    if (!this.server || !this.snapshotId || this.manualScan || this.refreshingSnapshot || (append && this.inFlight)) return;
+    const view = this.view;
+    if (!append) this.cancelPage();
+    this.pageFailed = false;
+    this.inFlight = true;
+    this.error = '';
+    const grouped = this.grouped;
+    const page = this.display === 'table' ? view.page : append ? view.cardLimit / CARD_BATCH_SIZE + 1 : 1;
+    this.pageRequest = this.api.resultsPage<ReturnType<typeof audioResults> & {
+      cleanup?: { total: number; version: string; automatic: boolean };
+      page: number; total: number; unavailable: boolean; codes: string[]; scopes: AudioScopes;
+    }>(this.server.source, this.id, this.query(page)).pipe(
+      this.resultSearch.wait(typing), this.nextPage.track(append), takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: data => {
+        this.inFlight = false;
+        this.firstPagePending = false;
+        this.scopes = append ? { ...this.scopes, ...data.scopes } : data.scopes;
+        this.cleanup = data.cleanup;
+        view.loadedGrouped = grouped;
+        view.total = data.total;
+        view.unavailable = data.unavailable;
+        if (this.display === 'table') view.page = data.page;
+        else view.cardLimit = data.page * CARD_BATCH_SIZE;
+        expandInlineEpisodes(data.groups);
+        if (append && data.page === page) data.groups = [...view.results.groups, ...data.groups];
+        view.results = data;
+        for (const group of data.groups) this.restoreSeasons(group);
+        const settings = this.result!.settings;
+        const codes = new Set([...data.codes, ...settings.required]);
+        if (settings.preferred) codes.add(settings.preferred);
+        this.resultLanguages = this.localizedLanguages(codes);
+      },
+      error: error => this.pageError(error),
+    });
+  }
+
+  private restoreSeasons(group: AudioGroup): void {
+    for (const season of group.seasons) {
+      if (!season.rows.length && this.openSeasons.has(group.key + season.key)) this.moreTv(group, season);
+    }
+  }
+
+  toggleSeason(group: AudioGroup, season: AudioSeason): void {
+    const key = group.key + season.key;
+    this.toggle(this.openSeasons, key);
+    if (this.openSeasons.has(key) && !season.rows.length) this.moreTv(group, season);
+  }
+
+  moreSeasons(group: AudioGroup): boolean {
+    return !!this.snapshotId
+      && group.seasons.reduce((sum, s) => sum + (s.count ?? s.rows.length), 0) < (group.shown ?? 0);
+  }
+
+  moreTv(group: AudioGroup, season?: AudioSeason): void {
+    const target = season ?? group;
+    if (!this.server || !this.snapshotId || this.refreshingSnapshot || !this.grouped || this.fetching.has(target)) return;
+    this.error = '';
+    this.fetching.add(target);
+    const read = new PageRead();
+    this.detailReads.set(target, read);
+    const cursor = season ? { season: season.number, offset: season.rows.length } : { offset: group.seasons.length };
+    this.childRequests.add(this.api.resultsPage<{ rows: AudioItem[]; seasons: AudioSeason[]; scopes: AudioScopes }>(
+      this.server.source, this.id, { ...this.query(), group: group.key, ...cursor },
+    ).pipe(read.track(), takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: data => {
+        Object.assign(this.scopes, data.scopes);
+        this.fetching.delete(target);
+        if (season) season.rows.push(...data.rows);
+        else {
+          group.seasons.push(...data.seasons);
+          this.restoreSeasons(group);
+        }
+      },
+      error: error => this.pageError(error, target),
+    }));
+  }
+
+  needsChildren(group: AudioGroup): boolean {
+    const total = this.completeCollections.has(group.key) ? group.count : group.shown ?? group.rows.length;
+    return !!this.snapshotId && this.result?.settings.kind === 'movie'
+      && this.collectionItems(group).length < total;
+  }
+
+  moreChildren(group: AudioGroup): void {
+    if (!this.server || this.refreshingSnapshot || this.fetching.has(group) || !this.needsChildren(group)) return;
+    this.error = '';
+    const items = this.collectionItems(group);
+    const complete = this.completeCollections.has(group.key);
+    this.fetching.add(group);
+    const read = new PageRead();
+    this.detailReads.set(group, read);
+    this.childRequests.add(this.api.resultsPage<{ rows: AudioItem[]; scopes: AudioScopes }>(this.server.source, this.id, {
+      ...this.query(), group: group.key, complete, offset: items.length,
+    }).pipe(read.track(), takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: data => {
+        Object.assign(this.scopes, data.scopes);
+        this.fetching.delete(group);
+        items.push(...data.rows);
+      },
+      error: error => this.pageError(error, group),
+    }));
+  }
+
+  private lookupScope(key: string, callback: (libraries: string[], count: number) => void): void {
+    if (!this.server) return;
+    const scope = this.scopes[key];
+    if (scope) callback([...scope.libraries], scope.count);
+  }
+
+  private downloadResults(format: ExportFormat): void {
+    if (!this.server) return;
+    const columns = ['audio.titleColumn', 'common.year', 'common.library', 'audio.collection', 'audio.audioColumn',
+      'common.status', 'audio.detailsColumn'];
+    if (this.result?.settings.kind === 'tv') {
+      columns.splice(3, 1, 'common.tvShow', 'audio.seasonColumn', 'audio.episodeColumn');
+    }
+    if (this.showExclusions) columns.push('tvCompleteness.exclusions');
+    const keys = ['version', 'compliant', 'issues', 'undetermined', 'missingNames', 'noKnownLanguage',
+      'notMultilingual', 'needsLanguages', 'metadataUnavailable', 'unspecifiedLanguage', 'untitled', 'unnamedCollection',
+      'season', 'specials', 'unknownSeason', 'unknownShow'];
+    const labels = Object.fromEntries(keys.map(k => [k, this.i18n.translate('audio.' + k, {
+      number: '#', names: '#', count: '#',
+    })]));
+    const languages = Object.fromEntries(this.resultLanguages.map(l => [l.code, this.languageName(l.code)]));
+    this.api.downloadResults(this.server.source, this.id, {
+      ...this.query(), format, language: this.i18n.language, labels, languages,
+      columns: columns.map(k => this.i18n.translate(k)),
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: file => {
+        const link = document.createElement('a');
+        link.download = `gaps-audio-${new Date().toISOString().slice(0, 10)}.${format}`;
+        link.href = URL.createObjectURL(file);
+        try {
+          link.click();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        }
+      },
+      error: () => { this.error = 'audio.exportFailed'; },
+    });
+  }
+
   exclusionEntries: AudioExclusion[] = [];
   exclusionPage = 1;
   exclusionQuery = '';
@@ -294,7 +556,7 @@ export class AudioAnalysisComponent {
   }
 
   get pageCount(): number {
-    return Math.max(1, Math.ceil(this.results.groups.length / this.pageSize));
+    return Math.max(1, Math.ceil(this.totalGroups / this.pageSize));
   }
 
   get firstEntry(): number {
@@ -302,24 +564,34 @@ export class AudioAnalysisComponent {
   }
 
   get lastEntry(): number {
-    return Math.min(this.page * this.pageSize, this.results.groups.length);
+    return Math.min(this.page * this.pageSize, this.totalGroups);
   }
 
   get pageGroups(): AudioGroup[] {
+    // Never render old show headers as episodes while the new page is loading.
+    if (this.snapshotId) return this.replacingGroups ? [] : this.results.groups;
     return this.display === 'cards'
       ? this.results.groups.slice(0, this.view.cardLimit)
       : this.results.groups.slice(this.firstEntry - 1, this.lastEntry);
   }
 
   get hasMoreCards(): boolean {
-    return this.view.cardLimit < this.results.groups.length;
+    return (!this.inFlight || this.nextPage.state === 'loading') && this.view.cardLimit < this.totalGroups;
   }
 
   loadMoreCards(): void {
+    if (this.snapshotId) return this.loadPage(true);
     this.view.cardLimit += CARD_BATCH_SIZE;
   }
 
   select(id: string): void {
+    this.endSnapshotRefresh();
+    this.cancelPage();
+    this.pageFailed = false;
+    this.cleanup = undefined;
+    this.snapshotId = undefined;
+    this.scopes = {};
+    this.statusRequest?.unsubscribe();
     this.polling?.unsubscribe();
     this.id = id;
     this.editing = !id;
@@ -356,6 +628,7 @@ export class AudioAnalysisComponent {
     this.excludedView.filters.grouped = this.lastGrouping;
     this.rebuild();
     this.loading = !!id;
+    this.firstPagePending = !!id;
     if (id) {
       this.writeStorage(this.serverKey(), id);
       this.fetchStatus(id, true);
@@ -439,6 +712,19 @@ export class AudioAnalysisComponent {
     });
   }
 
+  protected currentLibraryNumber(scan: AudioProgress): number {
+    // At the last batch, processed includes the library still displayed.
+    const index = this.selectedProfile?.libraries.indexOf(scan.library) ?? -1;
+    return index >= 0 ? index + 1 : Math.min(scan.total, scan.processed + 1);
+  }
+
+  refreshResults(): void {
+    if (!this.server || !this.id || this.progress || this.loading || this.busy || this.inFlight) return;
+    this.error = '';
+    this.beginSnapshotRefresh();
+    this.fetchStatus(this.id);
+  }
+
   runSavedScan(): void {
     const profile = this.selectedProfile;
     if (profile && !this.busy && !this.progress && !this.loading) this.startScan(profile);
@@ -450,9 +736,13 @@ export class AudioAnalysisComponent {
     this.error = '';
     this.api.scan(this.server.source, profile.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
+        if (this.id !== profile.id) return;
         this.busy = false;
         this.editing = false;
-        this.progress = { processed: 0, total: profile.libraries.length, library: '', itemsProcessed: 0,
+        this.statusRequest?.unsubscribe();
+        this.cancelPage();
+        this.clearScanResults();
+        this.progress = { trigger: 'manual', processed: 0, total: profile.libraries.length, library: '', itemsProcessed: 0,
           libraryItemsProcessed: 0, libraryItemsTotal: null, cancelling: false, phase: 'library' };
         this.watchProgress(profile.id, true);
       },
@@ -463,7 +753,7 @@ export class AudioAnalysisComponent {
   cancelScan(): void {
     if (!this.server || !this.progress || this.progress.cancelling || this.busy) return;
     this.busy = true;
-    this.api.cancel(this.server.source, this.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.api.cancel(this.server.source, this.id).pipe(timeout(15000), takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
         if (this.progress) this.progress = { ...this.progress, cancelling: true };
         this.busy = false;
@@ -489,12 +779,23 @@ export class AudioAnalysisComponent {
   }
 
   setExclusion(key: string, excluded: boolean, title = ''): void {
+    if (this.snapshotId) {
+      this.lookupScope(key, libraries => this.confirmItem(key, excluded, title, libraries,
+        this.result?.settings.kind === 'tv' ? 'audioShows' : 'audioMovies'));
+      return;
+    }
     const kind = this.result?.settings.kind ?? this.selectedProfile?.kind ?? 'movie';
     const view = kind === 'tv' ? 'audioShows' : 'audioMovies';
     const [rule] = audioExclusions(this.result, { [key]: title }, kind);
-    const libraries = rule.libraries;
+    this.confirmItem(key, excluded, title, rule.libraries, view);
+  }
+
+  private confirmItem(key: string, excluded: boolean, title: string, libraries: string[],
+                      view: 'audioShows' | 'audioMovies'): void {
     if (libraries.length > 1 || confirmationMode(view) !== 'off') {
-      const item = key.startsWith('item/') ? this.result?.rows.find(row => itemKey(row) === key) : undefined;
+      const item = key.startsWith('item/') ? this.result?.rows.find(row => itemKey(row) === key)
+        ?? this.pageGroups.flatMap(g => [...g.rows, ...g.seasons.flatMap(s => s.rows)])
+          .find(row => itemKey(row) === key) : undefined;
       const target = item?.seriesTitle
         ? [item.seriesTitle, this.episodeNumber(item), item.title].filter(Boolean).join(' · ')
         : title || key;
@@ -512,24 +813,31 @@ export class AudioAnalysisComponent {
   private applyExclusion(key: string, excluded: boolean): void {
     if (!this.server || this.busy) return;
     const id = this.id;
-    this.busy = true;
+    if (this.snapshotId) this.beginSnapshotRefresh();
+    else this.busy = true;
     this.error = '';
-    this.api.exclude(this.server.source, id, key, excluded).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    const update = this.snapshotId
+      ? this.api.exclude(this.server.source, id, key, excluded, this.snapshotId)
+      : this.api.exclude(this.server.source, id, key, excluded);
+    update.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: exclusions => {
-        this.busy = false;
         if (this.id !== id) return;
+        if (this.snapshotId) return this.fetchStatus(id);
+        this.busy = false;
         this.exclusions = exclusions;
         this.refreshExclusions();
         this.rebuild();
       },
       error: error => {
-        this.busy = false;
-        if (this.id === id) this.report(error);
+        if (this.id !== id) return;
+        if (!this.snapshotId) return this.report(error);
+        const key = error.error?.errorKey || 'audio.error.request';
+        this.fetchStatus(id, false, key === 'audio.error.exclusionMissing' ? '' : key);
       },
     });
   }
 
-  changeFilters(): void {
+  changeFilters(typing = false): void {
     if (!this.showExclusions) {
       this.writeStorage(this.filterKey(), this.filters);
       if (this.scanView.filters.grouped !== this.lastGrouping) {
@@ -542,7 +850,7 @@ export class AudioAnalysisComponent {
     this.view.page = 1;
     this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
-    this.rebuild();
+    this.rebuild(typing);
   }
 
   clearLanguageCount(input: HTMLInputElement): void {
@@ -553,6 +861,7 @@ export class AudioAnalysisComponent {
 
   setDisplay(display: AudioDisplay): void {
     this.display = display;
+    if (this.snapshotId) this.loadPage();
     this.saveLayout();
   }
 
@@ -568,10 +877,11 @@ export class AudioAnalysisComponent {
   }
 
   private applySort(): void {
-    sortAudioGroups(this.results.groups, this.sort, this.sortDirection);
+    if (!this.snapshotId) sortAudioGroups(this.results.groups, this.sort, this.sortDirection);
     this.view.page = 1;
     this.view.cardLimit = CARD_BATCH_SIZE;
     this.completeCollections.clear();
+    if (this.snapshotId) this.loadPage();
     this.saveLayout();
   }
 
@@ -580,8 +890,10 @@ export class AudioAnalysisComponent {
   }
 
   async exportResults(format: ExportFormat): Promise<void> {
+    if (this.refreshingSnapshot) return;
     const scanned = this.result;
     if (!scanned || !this.results.count) return;
+    if (this.snapshotId) return this.downloadResults(format);
     const items = new Map<string, AudioItem>();
     for (const group of this.results.groups) {
       for (const item of group.rows) items.set(audioItemIdentity(item), item);
@@ -622,10 +934,16 @@ export class AudioAnalysisComponent {
     return rows;
   }
 
-  goToPage(page: number, anchor: HTMLElement): void {
+  sortColumn(key: AudioSort): void {
+    if (this.sort === key) this.toggleSortDirection();
+    else this.setSort(key);
+  }
+
+  goToPage(page: number, anchor?: HTMLElement): void {
     this.view.page = Math.min(Math.max(page, 1), this.pageCount);
     this.completeCollections.clear();
-    anchor.scrollIntoView({ block: 'start' });
+    if (this.snapshotId) this.loadPage();
+    anchor?.scrollIntoView({ block: 'start' });
   }
 
   posterFailed(image: HTMLImageElement, fallback?: string | null): void {
@@ -728,20 +1046,49 @@ export class AudioAnalysisComponent {
     return details.join(' · ');
   }
 
-  private fetchStatus(id: string, restoreDraft = false): void {
+  private fetchStatus(id: string, restoreDraft = false, editError = ''): void {
     if (!this.server) return;
-    this.api.status(this.server.source, id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.statusRequest?.unsubscribe();
+    this.statusRequest = this.api.status(this.server.source, id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: state => {
         if (this.id !== id) return;
+        this.endSnapshotRefresh();
         this.receive(state);
+        if (editError) this.error = editError;
         if (restoreDraft) this.draft = this.newSettings(state.profile);
         this.watchProgress(id, !!state.progress);
       },
-      error: error => { if (this.id === id) this.report(error); },
+      error: error => {
+        if (this.id !== id) return;
+        const refresh = this.refreshingSnapshot;
+        this.endSnapshotRefresh();
+        this.report(error);
+        if (refresh) this.watchProgress(id, false);
+      },
     });
   }
 
+  private clearScanResults(): void {
+    this.snapshotId = undefined;
+    this.pendingCollection = null;
+    this.result = null;
+    for (const view of [this.scanView, this.excludedView]) {
+      view.total = 0;
+      view.results = this.emptyResults();
+      view.complete.clear();
+    }
+    this.firstPagePending = true;
+  }
+
   private receive(state: AudioStatus): void {
+    this.cancelPage();
+    if (this.snapshotId !== state.snapshotId) {
+      this.pendingCollection = null;
+      this.scanView.total = this.excludedView.total = 0;
+      this.scanView.results = this.emptyResults();
+      this.excludedView.results = this.emptyResults();
+    }
+    this.snapshotId = state.snapshotId;
     this.progress = state.progress;
     this.lastRun = state.lastRun ?? state.profile.lastRun ?? null;
     this.error = state.errorKey || (state.error ? 'audio.error.read' : '');
@@ -753,6 +1100,7 @@ export class AudioAnalysisComponent {
     this.result = state.result;
     this.loading = false;
     this.profiles = this.profiles.map(profile => profile.id === state.profile.id ? state.profile : profile);
+    if (this.manualScan) return this.clearScanResults();
     for (const language of state.languageLabels ?? []) this.discoveredLanguages.set(language.code, language);
     const codes = new Set(state.result?.rows.flatMap(item => item.languages) ?? []);
     if (state.result) {
@@ -773,8 +1121,10 @@ export class AudioAnalysisComponent {
     ).subscribe({
       next: state => {
         if (!state) return;
+        const wasManual = this.manualScan;
         this.progress = state.progress;
-        if (!!state.progress !== active || state.lastRun?.completedAt !== this.lastRun?.completedAt) {
+        if (wasManual && !this.manualScan) this.loading = true;
+        if (wasManual !== this.manualScan || !!state.progress !== active || state.lastRun?.completedAt !== this.lastRun?.completedAt) {
           this.polling?.unsubscribe();
           this.fetchStatus(id);
         }
@@ -783,7 +1133,8 @@ export class AudioAnalysisComponent {
     });
   }
 
-  private rebuild(): void {
+  private rebuild(typing = false): void {
+    if (this.snapshotId) return this.loadPage(false, typing);
     const scan = this.scanView;
     scan.results = this.result ? audioResults(this.result, scan.filters, this.exclusions, scan.sort, scan.direction) : this.emptyResults();
     scan.page = Math.min(scan.page, Math.max(1, Math.ceil(scan.results.groups.length / this.pageSize)));

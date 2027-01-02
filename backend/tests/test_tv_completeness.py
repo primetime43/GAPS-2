@@ -1,18 +1,281 @@
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import date, timedelta
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
 from flask import Flask
 
+if __package__:
+    from .expected_logs import expected_logs
+else:
+    from expected_logs import expected_logs
+
 from app.blueprints.tv_completeness import tv_completeness_bp
+from app.services import config_store, episode_store, movie_store
 from app.services.media_servers import load_item_episodes
 from app.services.notification_service import NotificationService
 from app.services.plex_service import PlexService
 from app.services.schedule_service import HISTORY_KEY, ScheduleService
-from app.services.tv_completeness import TvCompletenessService, server_scope
+from app.services.tv_completeness import CompletenessError, RESULTS_KEY, TvCompletenessService, server_scope
 from app.services.tmdb_service import TmdbEpisodeMetadataError, TmdbService
+
+
+class EpisodeStorageTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(folder)
+        self.enterContext(patch.multiple(config_store, _DATA_DIR=folder, _cache={}, _fernet=None,
+                                         _CONFIG_FILE=str(self.root / 'config.enc'),
+                                         _KEY_FILE=str(self.root / '.config.key')))
+        self.tmdb = Mock(api_key='fixture')
+        self.tmdb.get_tv_scan_metadata.return_value = dict(name='Title', posterUrl=None, seasons=[1])
+        self.tmdb.get_tv_season_episodes.return_value = [
+            dict(episode_number=i, air_date='2020-01-01') for i in (1, 2)]
+        self.service = TvCompletenessService(self.tmdb)
+
+    def media(self, name):
+        active = dict(server=name, serverUrl='http://lab.invalid/' + name)
+        media = Mock(_api_key='fixture')
+        media.get_active_server.return_value = active
+        media.get_show_inventory.return_value = (dict(shows=[dict(serverId='1', name=name, tmdbId=42)]), None)
+        media.get_library_episodes.return_value = ({}, None)
+        return media, active, server_scope('jellyfin', active, media)
+
+    def test_bulk_seeds_keep_first_edition_order_and_all_ranges(self):
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            shows = [dict(serverId=str(i), tmdbId=600-i, name=str(i)) for i in range(501)]
+            shows.extend([dict(serverId='extra', tmdbId=600, name='later'),
+                          dict(serverId='bad', tmdbId=700, name='invalid')])
+            catalog.items(dict(Id=str(i), SeriesId=str(i), ParentIndexNumber=1, IndexNumber=1)
+                          for i in range(501))
+            catalog.items([dict(Id='other', SeriesId='extra', ParentIndexNumber=1, IndexNumber=5),
+                           dict(Id='bad', SeriesId='bad')])
+            catalog.library('Z', shows, None)
+            catalog.library('A', shows[:1], None)
+            self.assertEqual(list(catalog.ids()), list(range(600, 99, -1)))
+            editions, ownership = catalog.page([600, 100])
+            self.assertEqual(editions[600], [('Z', '0', None), ('A', '0', None)])
+            self.assertIn((1, 1), ownership[600, 'Z'])
+            self.assertIn((1, 5), ownership[600, 'Z'])
+            self.assertNotIn((600, 'A'), ownership)
+            self.assertIn((1, 1), ownership[100, 'Z'])
+            self.assertEqual(db.execute('SELECT id FROM unchecked').fetchall(), [('700',)])
+
+    def test_sorted_results_reopen_without_temporary_keys_and_keep_ties(self):
+        key = RESULTS_KEY + '_' + 'a' * 64
+        data = [dict(name=('z', 'ß', 'SS')[i % 3], library=('Z', 'A')[i % 2],
+                     tmdbId=i, overview='x' * (530000 if i == 130 else 1)) for i in range(259)]
+        expected = sorted(data, key=lambda row: (row['name'].casefold(), row['library']))
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            for row in data:
+                catalog.add(row)
+            ordered = catalog.ordered()
+            self.assertEqual(list(ordered), expected)
+            self.assertEqual(catalog.pending, [])
+            self.assertFalse(ordered.db.execute('SELECT 1 FROM sqlite_temp_master').fetchone())
+            config_store.put(key, dict(shows=ordered))
+        reopened = config_store.get(key)['shows']
+        self.assertIsNotNone(reopened.path)
+        self.assertEqual(list(reopened), expected)
+
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
+    def test_partial_output_batch_is_not_published_on_failure(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])
+        before = self.service.status(scope)['result']
+        with patch.object(episode_store.Catalog, 'flush', side_effect=OSError('full')):
+            _, error = self.service.run_scheduled('jellyfin', media, active, ['New'])
+        self.assertIsNotNone(error)
+        self.assertEqual(self.service.status(scope)['result'], before)
+
+    def test_ranges_do_not_expand_and_invalid_editions_are_skipped(self):
+        with closing(movie_store.workspace()) as db:
+            catalog = episode_store.Catalog(db)
+            catalog.items([
+                dict(Id='a', SeriesId='1', ParentIndexNumber=0, IndexNumber=2, IndexNumberEnd=10**9),
+                dict(Id='b', SeriesId='1', ParentIndexNumber=0, IndexNumber=1),
+                dict(Id='c', SeriesId='1', IsVirtualItem=True),
+                dict(Id='d', SeriesId='2', ParentIndexNumber=0, IndexNumber=0),
+                dict(Id='e', SeriesId='2'),
+            ])
+            catalog.library('TV', [dict(serverId=s, tmdbId=42, name='X') for s in ('1', '2')], None)
+            _, ownership = catalog.page([42])
+            owned = ownership[42, 'TV']
+            self.assertIn((0, 10**9), owned)
+            self.assertIn((0, 1), owned)
+            self.assertNotIn((0, 0), owned)
+            self.assertEqual(db.execute('SELECT count(*) FROM unchecked').fetchone()[0], 1)
+
+    def test_concurrent_scopes_keep_readers_and_reject_duplicate_scan(self):
+        first, second = self.media('A'), self.media('B')
+        rendezvous = threading.Barrier(3, timeout=10)
+        release = threading.Event()
+
+        def wait_for_both(key):
+            rendezvous.wait()
+            self.assertTrue(release.wait(10))
+            return dict(name='Title', posterUrl=None, seasons=[1])
+
+        self.tmdb.get_tv_scan_metadata.side_effect = wait_for_both
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(self.service.run_scheduled, 'jellyfin', media, active, [active['server']])
+                    for media, active, _ in (first, second)]
+            try:
+                rendezvous.wait()
+                for media, active, scope in (first, second):
+                    self.assertTrue(self.service.status(scope)['scanning'])
+                    self.assertIsNone(self.service.manual_progress(scope))
+                    with self.assertRaises(CompletenessError):
+                        self.service.start('jellyfin', media, active, ['TV'])
+            finally:
+                release.set()
+            for job in jobs:
+                self.assertIsNone(job.result()[1])
+        for name, (_, _, scope) in zip(('A', 'B'), (first, second)):
+            self.assertEqual(self.service.status(scope)['result']['shows'][0]['library'], name)
+
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
+    def test_legacy_and_active_reader_survive_failure_and_replacement(self):
+        media, active, scope = self.media('A')
+        config_store.put(RESULTS_KEY, {scope: dict(shows=[], checkedCount=9)})
+        path = self.root / (RESULTS_KEY + '.json')
+        previous = path.read_bytes()
+        self.assertEqual(self.service.status(scope)['result']['checkedCount'], 9)
+
+        def scan(name):
+            return self.service.run_scheduled('jellyfin', media, active, [name])
+
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
+            self.assertIsNotNone(scan('fail')[1])
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertIsNone(scan('first')[1])
+        reopened = TvCompletenessService(self.tmdb)
+        reader = reopened.status(scope)['result']['shows']
+        with patch.object(config_store.Catalog, 'write', side_effect=OSError('full')):
+            self.assertIsNotNone(scan('fail')[1])
+        self.assertEqual(reopened.status(scope)['result']['libraries'], ['first'])
+        self.assertIsNone(scan('second')[1])
+        self.assertEqual(reader[0]['library'], 'first')
+        self.assertEqual(reopened.status(scope)['result']['libraries'], ['second'])
+        self.assertFalse(path.exists())
+
+    def test_stop_during_inventory_preserves_saved_sqlite_and_only_targets_the_observed_run(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['previous'])[1])
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.register_blueprint(tv_completeness_bp, url_prefix='/episodes')
+        client = app.test_client()
+        cancel = '/episodes/scan/cancel?source=jellyfin'
+        self.assertEqual(client.post(cancel, json={}).status_code, 400)
+        self.assertEqual(client.post(cancel, json={'runId': 'stale'}).status_code, 409)
+        started, release = threading.Event(), threading.Event()
+
+        workers = []
+
+        def page(library, *, sink):
+            workers.append(threading.current_thread())
+            started.set()
+            self.assertTrue(release.wait(10))
+            sink.items([])
+            self.fail('unexpected next page')
+
+        media.get_library_episodes.side_effect = page
+        with patch('app.services.tv_completeness.orphans.publish') as publish:
+            self.assertEqual(client.post('/episodes/scan?source=jellyfin', json={'libraries': ['A']}).status_code, 202)
+            try:
+                self.assertTrue(started.wait(10))
+                progress = client.get('/episodes?source=jellyfin&paged=true&monitor=true').json
+                self.assertEqual(progress['activeLibraries'], ['A'])
+                self.assertEqual(client.get('/episodes?source=jellyfin&summary=true').json, {'scanning': True})
+                token = progress['runId']
+                self.assertEqual(client.post(cancel, json={'runId': 'old'}).status_code, 409)
+                self.assertFalse(self.service.cancel('other', token))
+                self.assertEqual(client.post(cancel, json={'runId': token}).status_code, 202)
+                self.assertTrue(self.service.manual_progress(scope)['cancelling'])
+            finally:
+                release.set()
+                for worker in workers:
+                    worker.join(10)
+                    self.assertFalse(worker.is_alive())
+            publish.assert_not_called()
+        status = self.service.status(scope)
+        self.assertFalse(status['scanning'])
+        self.assertIsNone(status['error'])
+        self.assertEqual(status['cancelledRunId'], token)
+        self.assertEqual(status['result']['libraries'], ['previous'])
+        self.assertEqual(client.get('/episodes?source=jellyfin&summary=true').json,
+                         dict(scanning=False, completedAt=status['result']['completedAt']))
+        self.assertEqual(client.post(cancel, json={'runId': token}).status_code, 409)
+        media.get_library_episodes.side_effect = None
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['new'])[1])
+        self.assertNotIn('cancelledRunId', self.service.status(scope))
+
+    def test_cancel_scheduled_between_seasons_skips_email_and_publication(self):
+        media, active, scope = self.media('B')
+        self.tmdb.get_tv_scan_metadata.return_value['seasons'] = [1, 2, 3]
+
+        def season(key, number):
+            self.assertTrue(self.service.cancel(scope, self.service.status(scope)['runId']))
+            return []
+
+        self.tmdb.get_tv_season_episodes.side_effect = season
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.notification_service = Mock()
+        scheduler = ScheduleService.__new__(ScheduleService)
+        scheduler._app = app
+        with patch.object(scheduler, '_record_last_run') as record:
+            scheduler._run_episode_scan(['TV'], 'jellyfin')
+        self.tmdb.get_tv_season_episodes.assert_called_once_with(42, 1)
+        self.assertEqual(record.call_args.kwargs['status'], 'skipped')
+        app.notification_service.email_tv_completeness.assert_not_called()
+        self.assertIsNone(self.service.status(scope)['result'])
+
+    def test_late_cancel_cannot_publish_or_clear_exclusions(self):
+        media, active, scope = self.media('C')
+        with patch('app.services.tv_completeness.threading.Thread') as thread:
+            self.service.start('jellyfin', media, active, ['TV'])
+        job = thread.call_args.kwargs
+        token = self.service.manual_progress(scope)['runId']
+
+        def switch():
+            self.assertTrue(self.service.cancel(scope, token))
+            return active
+
+        media.get_active_server.side_effect = switch
+        with patch.object(self.service, '_scan', return_value={'_absent': {'42'}}), \
+                patch.object(config_store, 'put') as put, patch('app.services.tv_completeness.orphans.publish') as publish:
+            job['target'](*job['args'])
+            publish.assert_not_called()
+            put.assert_not_called()
+        self.assertEqual(self.service.status(scope)['cancelledRunId'], token)
+
+    def test_streamed_exclusions_are_reversible_after_restart(self):
+        media, active, scope = self.media('A')
+        self.assertIsNone(self.service.run_scheduled('jellyfin', media, active, ['TV'])[1])
+        app = Flask(__name__)
+        app.jellyfin_service = media
+        app.tv_completeness_service = self.service
+        app.register_blueprint(tv_completeness_bp, url_prefix='/api/tv-completeness')
+        client = app.test_client()
+        url = '/api/tv-completeness/exclusions?source=jellyfin'
+        with client.put(url, json=dict(tmdbId=42, exclude=True)) as response:
+            self.assertTrue(response.is_streamed)
+            self.assertEqual(response.json['result']['shows'], [])
+        app.tv_completeness_service = TvCompletenessService(self.tmdb)
+        self.assertEqual(app.tv_completeness_service.status(scope)['result']['incompleteCount'], 0)
+        with client.put(url, json=dict(tmdbId=42, exclude=False)) as response:
+            self.assertEqual(response.json['result']['shows'][0]['missingEpisodeCount'], 2)
 
 
 class TvCompletenessTests(unittest.TestCase):
@@ -20,6 +283,8 @@ class TvCompletenessTests(unittest.TestCase):
         self.active = {'server': 'Test', 'server_url': 'http://media.example'}
         self.media = Mock()
         self.media.get_active_server.return_value = self.active
+        self.media.get_show_inventory.side_effect = self.inventory
+        self.media.get_library_episodes.side_effect = self.episodes
         self.tmdb = Mock(api_key='configured')
         self.tmdb.get_tv_scan_metadata.return_value = {
             'name': 'Série localisée',
@@ -36,10 +301,29 @@ class TvCompletenessTests(unittest.TestCase):
         self.service = TvCompletenessService(self.tmdb)
         self.scope = server_scope('jellyfin', self.active)
         self.saved = {}
+        # The scoped episode rule view shares the configuration cache directly.
+        # Isolate it as well as the mocked history and result sidecars below.
+        self.enterContext(patch.multiple(config_store, _cache={}, _episode_views={},
+                                         _encrypt_and_write=Mock()))
         for method, effect in [('get', self.saved.get), ('put', self.saved.__setitem__)]:
             patcher = patch(f'app.services.tv_completeness.config_store.{method}', side_effect=effect)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def inventory(self, library, *, refresh, cache_result):
+        self.assertTrue(refresh)
+        self.assertFalse(cache_result)
+        rows, error = self.media.get_shows(library, fresh=refresh)
+        return {'shows': rows}, error
+
+    def episodes(self, library, *, sink):
+        data, error = self.media.episode_rows(library)
+        for series, owned in data.items():
+            if owned is None:
+                sink.items([dict(SeriesId=series)])
+            else:
+                sink.items(dict(SeriesId=series, ParentIndexNumber=s, IndexNumber=e) for s, e in owned)
+        return {}, error
 
     def scan(self):
         self.media.get_shows.side_effect = [
@@ -47,7 +331,7 @@ class TvCompletenessTests(unittest.TestCase):
               {'name': 'Unmatched', 'serverId': 'unknown'}], None),
             ([{'name': 'Series', 'imdbId': 'tt123', 'serverId': 'two'}], None),
         ]
-        self.media.get_library_episodes.side_effect = [
+        self.media.episode_rows.side_effect = [
             ({'one': {(1, 1)}}, None), ({'two': {(1, 2), (2, 1)}}, None),
         ]
         return self.service.run_scheduled('jellyfin', self.media, self.active, ['TV', 'Archive'])
@@ -61,6 +345,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         with patch('app.services.config_store.data_dir', return_value=folder.name):
             tmdb = TmdbService('https://tmdb.invalid', 'https://images.invalid')
+        self.addCleanup(tmdb._movie_db.db.close)
         tmdb._api_key = 'test-key'
         tmdb._session.close()
         tmdb._session = Mock()
@@ -74,7 +359,7 @@ class TvCompletenessTests(unittest.TestCase):
             {'name': f'Show {number}', 'tmdbId': number, 'serverId': str(number)}
             for number in ({'TV': [1, 2, 3], 'Archive': [2]}[library])
         ], None)
-        self.media.get_library_episodes.return_value = ({}, None)
+        self.media.episode_rows.return_value = ({}, None)
         return tmdb
 
     def test_dated_episodes_library_inventory_and_unique_count(self):
@@ -139,6 +424,7 @@ class TvCompletenessTests(unittest.TestCase):
         status = self.service.set_exclusion(self.scope, 42, 1, 3, True)
         self.assertEqual(status['result']['incompleteCount'], 0)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_failed_rescan_keeps_last_results(self):
         result, _ = self.scan()
         self.media.get_shows.side_effect = None
@@ -146,6 +432,22 @@ class TvCompletenessTests(unittest.TestCase):
         _, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
         self.assertIn('Could not load shows', error)
         self.assertEqual(self.service.status(self.scope)['result'], result)
+
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (OSError)')
+    def test_manual_progress_never_loads_a_result_and_is_cleared_on_failure(self):
+        with patch('app.services.tv_completeness.threading.Thread') as worker:
+            self.service.start('jellyfin', self.media, self.active, ['TV'])
+        with patch('app.services.tv_completeness._saved', side_effect=AssertionError('unexpected saved scan read')):
+            progress = self.service.manual_progress(self.scope)
+            self.assertTrue(progress['manual'])
+            self.assertTrue(progress['scanning'])
+            self.assertIsNone(progress['result'])
+            self.assertIsNone(self.service.manual_progress('different server'))
+        job = worker.call_args.kwargs
+        with patch.object(self.service, '_scan', side_effect=OSError('interrupted')):
+            job['target'](*job['args'])
+        self.assertIsNone(self.service.manual_progress(self.scope))
+        self.assertFalse(self.service.status(self.scope)['scanning'])
 
     def test_manual_season_failure_skips_only_that_show_and_rechecks_it_next_scan(self):
         failure = self.response(404)
@@ -233,6 +535,7 @@ class TvCompletenessTests(unittest.TestCase):
         self.assertIn('Show 1 (TMDB 1) · TV · HTTP 404', result['uncheckedDetails'])
         self.assertIn('Show 2 (TMDB 2) · TV · Season 1 · Invalid TMDB episode list', result['uncheckedDetails'])
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_global_provider_failure_keeps_last_successful_results(self):
         tmdb = self.prepare_episode_scan(lambda *_, **__: self.response(data={'seasons': []}))
         libraries = ['TV', 'Archive']
@@ -247,6 +550,7 @@ class TvCompletenessTests(unittest.TestCase):
                 self.assertIn(detail, error)
                 self.assertEqual(self.service.status(self.scope)['result'], prior)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_all_show_or_season_404s_preserve_results_in_manual_and_scheduled_scans(self):
         failed_lookup = None
 
@@ -329,7 +633,7 @@ class TvCompletenessTests(unittest.TestCase):
                     self.media.get_shows.side_effect = None
                     self.media.get_shows.return_value = ([], None)
                 else:
-                    self.media.get_library_episodes.return_value = ({str(n): {(1, 1)} for n in range(1, 4)}, None)
+                    self.media.episode_rows.return_value = ({str(n): {(1, 1)} for n in range(1, 4)}, None)
                 result, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
                 self.assertIsNone(error)
                 self.assertEqual(result['checkedCount'], 0 if empty else 3)
@@ -349,9 +653,10 @@ class TvCompletenessTests(unittest.TestCase):
                 tmdb.get_tv_season_episodes(42, season)
         self.assertEqual(tmdb._session.get.call_count, 3)
 
+    @expected_logs('app.services.tv_completeness', 'TV completeness scan failed (CompletenessError)')
     def test_unnumbered_server_episodes_do_not_create_false_gaps(self):
         self.media.get_shows.return_value = ([{'name': 'Series', 'tmdbId': 42, 'serverId': 'one'}], None)
-        self.media.get_library_episodes.return_value = ({'one': None}, None)
+        self.media.episode_rows.return_value = ({'one': None}, None)
         result, error = self.service.run_scheduled('jellyfin', self.media, self.active, ['TV'])
         self.assertIsNone(result)
         self.assertIn('1 show could not be checked', error)
@@ -417,7 +722,9 @@ class TvCompletenessTests(unittest.TestCase):
     def test_scheduled_zero_missing_counts_distinguish_partial_complete_and_empty_libraries(self):
         def fetch(url, **_):
             if failure_status and url.endswith('/tv/1'):
-                return self.response(failure_status)
+                # This test checks the recorded status. A mocked sleep with a
+                # real retry deadline would accumulate calls in a tight loop.
+                return self.response(failure_status, headers={'Retry-After': '0'})
             return self.response(data={'seasons': []})
 
         self.prepare_episode_scan(fetch)
